@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Worldbook assistant",
+    "description": "Keeps a traceable worldbuilding compendium where plain-text setting entries are the only source of truth and the SQLite file is just an index of which file and which lines hold each entry. Ten independent tools: wb_read (reads the .txt by line range with a rev watermark), wb_search (content snippets or index browsing), wb_write (six-step write order with a write lease, baseRev and content-hash checks), wb_delete (soft delete into a trash folder), wb_append (chunked appends under 2000 characters), wb_export / wb_mindmap (paths only, never touching an existing product when validation fails), wb_graph (16 core relations plus free labels), wb_evolution (timeline from the revision ledger) and wb_validate (deterministic checks and a work order). Groups keep each task's corpus apart: a session can only reach its bound group and gets GROUP_FORBIDDEN across groups. Graph and evolution are off by default; enable them in 工作区/工作日志/features.json.",
+    "detail": "docs/DETAIL.md"
+  }
+}

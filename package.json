@@ -5,7 +5,8 @@
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.5.0",
+    "dsh": ">=0.2.0"
   },
   "exports": {
     ".": "./index.js",
@@ -38,7 +39,8 @@
     "sqlite"
   ],
   "scripts": {
-    "test": "node test/run.mjs"
+    "test": "node test/run.mjs",
+    "migrate": "node scripts/migrate-2.1.0.mjs"
   },
   "dsh": {
     "bundle": {
