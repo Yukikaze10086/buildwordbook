@@ -438,15 +438,18 @@ export function apply(ctx, config) {
   ]
   for (const definition of definitions) ctx.tools.register(definition)
 
-  // 技能：bundle 自带的 skills/ 不在宿主的扫描根里，必须自己注册 provider
-  ctx.inject(['skills'], (skillCtx) => {
+  // 技能：bundle 自带的 skills/ 不在宿主的扫描根里，必须自己注册 provider。
+  // 用 ctx.inject 是因为 skills 是可选服务：它缺席时插件仍应正常激活（工具照旧可用）。
+  const registerSkills = (skillCtx) => {
     try {
       const provider = makeBundledSkillProvider({ skillRoot: SKILL_ROOT, providerName: 'worldbook-bundle' })
       skillCtx.skills.registerProvider(provider)
     } catch (error) {
       if (typeof ctx.logger?.warn === 'function') ctx.logger.warn(`[worldbook] 技能 provider 注册失败：${error.message}`)
     }
-  })
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['skills'], registerSkills)
+  else if (ctx.skills?.registerProvider) registerSkills(ctx)
 
   if (typeof ctx.logger?.info === 'function') {
     ctx.logger.info(`[worldbook] 2.1.0 已注册 10 个工具；组绑定在 ${CONFIG.dataDir}`)
