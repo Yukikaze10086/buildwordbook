@@ -1,0 +1,162 @@
+// 十个工具的 parameters（标准 JSON Schema）。
+//
+// 单独成文件的两个理由：① index.js 回到"只做注册与转发"（施工 §4：≤300 行）；
+// ② schema 是给模型看的契约，改它比改逻辑频繁，分开 diff 更清楚。
+//
+// 约定：`required` 写在对象层（2.0 踩过"作者方言 required:true 写在属性内"的坑，
+// 那种写法需要 defineTool 编译；2.1 直接给标准 JSON Schema，不经编译）。
+
+export const READ = {
+  type: 'object',
+  properties: {
+    detail: { type: 'string', enum: ['brief', 'full', 'children'], description: 'brief=只要简介；full=整条；children=子条目清单' },
+    sid: { type: 'string', description: '条目 sid（优先）' },
+    name: { type: 'string' },
+    category: { type: 'string', description: '分类 id 或中文名：world/geography/species/organization/artifact/history/other' },
+    subPath: { type: 'array', items: { type: 'string' } },
+    fields: { type: 'array', items: { type: 'string' }, description: '只要这些字段：简介/详情/用户原文/AI 补充' },
+    maxChars: { type: 'integer', description: '本次最多回多少字（默认 6000）' },
+    range: { type: 'string', description: '行区间，如 "12-40"' },
+  },
+  required: ['detail'],
+}
+
+export const SEARCH = {
+  type: 'object',
+  properties: {
+    q: { type: 'string' },
+    category: { type: 'string' },
+    mode: { type: 'string', enum: ['content', 'index'] },
+    limit: { type: 'integer' },
+    snippetChars: { type: 'integer' },
+  },
+}
+
+export const WRITE = {
+  type: 'object',
+  properties: {
+    action: { type: 'string', enum: ['create', 'update', 'section', 'move', 'variant'], description: 'create/update/section 写正文；move 改名或换分类；variant 记一条并行想法' },
+    markdown: { type: 'string', description: '条目文档正文（第一行必须是「# 条目名」）' },
+    reason: { type: 'string', description: '为什么改（必填，会进台账）' },
+    target: {
+      type: 'object',
+      properties: {
+        sid: { type: 'string' },
+        category: { type: 'string' },
+        name: { type: 'string' },
+        subPath: { type: 'array', items: { type: 'string' } },
+      },
+      additionalProperties: false,
+    },
+    baseRev: { type: 'integer', description: '既有条目必填：先 wb_read 拿 rev' },
+    mode: { type: 'string', enum: ['replace', 'section'], description: 'replace=整篇替换；section=只换 anchor 那个字段' },
+    anchor: { type: 'string', description: 'mode=section 时的字段定位，如「详情」或「生理结构/详情」' },
+    newName: { type: 'string', description: 'action=move：新条目名' },
+    category: { type: 'string', description: 'action=move：新分类' },
+    subPath: { type: 'array', items: { type: 'string' } },
+    variant: {
+      type: 'object',
+      properties: { label: { type: 'string' }, rationale: { type: 'string' }, status: { type: 'string', enum: ['draft', 'adopted', 'rejected'] } },
+      additionalProperties: false,
+    },
+  },
+  required: ['action', 'reason'],
+}
+
+export const DELETE = {
+  type: 'object',
+  properties: {
+    reason: { type: 'string' },
+    sid: { type: 'string' },
+    name: { type: 'string' },
+    category: { type: 'string' },
+    subPath: { type: 'array', items: { type: 'string' } },
+    baseRev: { type: 'integer' },
+    hard: { type: 'boolean', description: 'true=真删（默认软删，可恢复）' },
+    force: { type: 'boolean', description: '有子条目时也要删，就连带软删子树' },
+  },
+  required: ['reason'],
+}
+
+export const APPEND = {
+  type: 'object',
+  properties: {
+    sid: { type: 'string' },
+    name: { type: 'string' },
+    category: { type: 'string' },
+    markdown_text: { type: 'string', description: '这一段追加内容（≤2000 字）' },
+    anchor: { type: 'string', description: '追加到哪个子条目末尾（省略=顶层条目末尾）' },
+    baseRev: { type: 'integer' },
+    reason: { type: 'string' },
+  },
+  required: ['markdown_text', 'reason'],
+}
+
+export const EXPORT = {
+  type: 'object',
+  properties: {
+    format: { type: 'string', enum: ['html', 'json', 'markdown'] },
+    outDir: { type: 'string', description: '必填：解析后必须落在 成品/ 之内' },
+    exclude: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['format', 'outDir'],
+}
+
+export const MINDMAP = {
+  type: 'object',
+  properties: {
+    format: { type: 'string', enum: ['html', 'mermaid', 'freemind', 'md', 'json'] },
+    root: { type: 'string', description: '只画某一支（条目名或分类名）' },
+    out: { type: 'string', description: '输出目录（默认 成品/）' },
+  },
+  required: ['format'],
+}
+
+export const GRAPH = {
+  type: 'object',
+  properties: {
+    action: { type: 'string', enum: ['query', 'link', 'unlink', 'stats', 'export', 'rebuild-mentions'] },
+    sid: { type: 'string' },
+    name: { type: 'string' },
+    category: { type: 'string' },
+    subPath: { type: 'array', items: { type: 'string' } },
+    depth: { type: 'integer', enum: [1, 2] },
+    core: { type: 'string' },
+    label: { type: 'string' },
+    source: { type: 'object', properties: { sid: { type: 'string' }, name: { type: 'string' }, category: { type: 'string' } }, additionalProperties: false },
+    target: { type: 'object', properties: { sid: { type: 'string' }, name: { type: 'string' }, category: { type: 'string' } }, additionalProperties: false },
+    relation: {
+      type: 'object',
+      properties: { core: { type: 'string' }, label: { type: 'string' } },
+      additionalProperties: false,
+    },
+    reason: { type: 'string' },
+    includeMention: { type: 'boolean' },
+    out: { type: 'string' },
+  },
+  required: ['action'],
+}
+
+export const EVOLUTION = {
+  type: 'object',
+  properties: {
+    sid: { type: 'string' },
+    name: { type: 'string' },
+    category: { type: 'string' },
+    all: { type: 'boolean', description: 'true=整个组的时间线' },
+    out: { type: 'string', description: '写成 markdown 的路径（必须落在 成品/ 内）' },
+  },
+}
+
+export const VALIDATE = {
+  type: 'object',
+  properties: {
+    scope: { type: 'string', enum: ['entry', 'chapter'] },
+    sid: { type: 'string' },
+    name: { type: 'string' },
+    category: { type: 'string' },
+    text: { type: 'string', description: '给一段候选正文一起校验' },
+    strictness: { type: 'string', enum: ['normal', 'strict'] },
+  },
+  required: ['scope'],
+}
