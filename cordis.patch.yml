@@ -1,0 +1,16 @@
+# 本 bundle 的加载器补丁：把一个插件行插入当前 profile。
+# 插件不导出 Config（零运行时依赖），这些键由 index.js 在 apply() 里校验兜底；
+# 在这里显式写出来，便于你在 profile 的 cordis.patch.yml 里直接覆盖同名键。
+#
+# 注意：id 沿用 2.0 的 `worldbook`，因此升级时应当**先卸载 2.0 的 bundle**。
+# 新旧并存会重复注册工具名 `wb_*`、技能 `worldbook` 与路由 `/api/worldbook`。
+- insert:
+    - id: worldbook
+      name: dsh-worldbook
+      config:
+        # 仓库：用户投料与分享链接（相对会话工作区）
+        repoDir: 大肥鱼仓库
+        # 工作室：设定条目、草稿、工作日志、成品都放这里
+        studioDir: 大肥鱼工作室
+        # 导出成品的默认标题（wb_export 仍要求显式 outDir）
+        title: 世界观设定书
