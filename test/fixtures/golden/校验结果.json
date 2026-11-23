@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "errors": [],
+  "warnings": [],
+  "stats": {
+    "sections": 5,
+    "entries": 12,
+    "children": 7,
+    "withSummary": 12,
+    "sources": 13,
+    "quotes": 16,
+    "aiSupplement": 9
+  }
+}

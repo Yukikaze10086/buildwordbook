@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>灵潮纪 · 世界观设定书 · 思维导图</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#1f2328;--dim:#6b7280;--line:#d8dee4;--card:#f6f8fa;--accent:#1a7f37}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--dim:#8b949e;--line:#30363d;--card:#161b22;--accent:#3fb950}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+header{position:sticky;top:0;z-index:5;padding:12px 18px;background:var(--bg);border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+h1{margin:0;font-size:16px}
+.meta{color:var(--dim);font-size:12px}
+input[type=search]{margin-left:auto;min-width:200px;padding:5px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+main{padding:16px 18px 60px}
+.cat{margin:0 0 18px}
+.catHead{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;color:var(--accent)}
+.catHead .n{color:var(--dim);font-weight:400;font-size:12px}
+.sec{margin:6px 0 6px 14px;border-left:2px solid var(--line);padding-left:12px}
+.secName{font-weight:600}
+.entry{margin:2px 0 2px 14px}
+.entry>summary{cursor:pointer}
+.child{margin:2px 0 2px 22px;color:var(--dim)}
+.childName{color:var(--fg)}
+mark{background:var(--accent);color:var(--bg);border-radius:2px}
+.hide{display:none}
+.empty{color:var(--dim);padding:24px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>灵潮纪 · 世界观设定书 · 思维导图</h1>
+  <span class="meta">大类 5 · 条目 5 · 子条目 7 · 由条目文档抬头生成（零 token）</span>
+  <input type="search" id="q" placeholder="搜索条目名…" autocomplete="off">
+</header>
+<main>
+<p class="meta"><a href="#cat-world">世界观</a> · <a href="#cat-geography">世界地理</a> · <a href="#cat-species">种族与生命</a> · <a href="#cat-artifact">器物与技术</a> · <a href="#cat-other">其他</a></p>
+<section class="cat" data-cat="world">
+  <div class="catHead"><span>世界观</span><span class="n">1 条</span></div>
+  <div class="sec">
+  <div class="secName">世界法则</div>
+  <details class="entry" data-q="灵潮"><summary>▸ 灵潮</summary><div class="child">└ <span class="childName">涨落周期</span></div><div class="child">└ <span class="childName">灯塔</span></div></details>
+</div>
+</section>
+<section class="cat" data-cat="geography">
+  <div class="catHead"><span>世界地理</span><span class="n">1 条</span></div>
+  <div class="sec">
+  <div class="secName">大陆</div>
+  <details class="entry" data-q="东境"><summary>▸ 东境</summary><div class="child">└ <span class="childName">针林</span></div></details>
+</div>
+</section>
+<section class="cat" data-cat="species">
+  <div class="catHead"><span>种族与生命</span><span class="n">1 条</span></div>
+  <div class="sec">
+  <div class="secName">种族</div>
+  <details class="entry" data-q="天使"><summary>▸ 天使</summary><div class="child">└ <span class="childName">生理结构</span></div><div class="child">└ <span class="childName">社会习俗</span></div></details>
+</div>
+</section>
+<section class="cat" data-cat="artifact">
+  <div class="catHead"><span>器物与技术</span><span class="n">1 条</span></div>
+  <div class="sec">
+  <div class="secName">器物</div>
+  <details class="entry" data-q="断罪之剑"><summary>▸ 断罪之剑</summary><div class="child">└ <span class="childName">刃体</span></div><div class="child">└ <span class="childName">保管</span></div></details>
+</div>
+</section>
+<section class="cat" data-cat="other">
+  <div class="catHead"><span>其他</span><span class="n">1 条</span></div>
+  <div class="sec">
+  <div class="secName">未归类</div>
+  <div class="entry">· 旧闻</div>
+</div>
+</section>
+</main>
+<script>
+(function(){
+  var q = document.getElementById('q');
+  if(!q) return;
+  var cats = [].slice.call(document.querySelectorAll('.cat'));
+  q.addEventListener('input', function(){
+    var term = q.value.trim().toLowerCase();
+    cats.forEach(function(cat){
+      var shown = 0;
+      [].slice.call(cat.querySelectorAll('.entry')).forEach(function(el){
+        var name = (el.getAttribute('data-q') || el.textContent || '').toLowerCase();
+        var hit = term === '' || name.indexOf(term) !== -1;
+        el.classList.toggle('hide', !hit);
+        if(hit) shown++;
+        if(hit && el.tagName === 'DETAILS') el.open = term !== '';
+      });
+      [].slice.call(cat.querySelectorAll('.sec')).forEach(function(sec){
+        var any = [].slice.call(sec.querySelectorAll('.entry')).some(function(el){ return !el.classList.contains('hide') });
+        sec.classList.toggle('hide', !any);
+      });
+      cat.classList.toggle('hide', shown === 0);
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "generatedAt": "2026-11-23T19:08:47.037Z",
+  "title": "灵潮纪 · 世界观设定书",
+  "counts": {
+    "categories": 5,
+    "sections": 5,
+    "entries": 5,
+    "children": 7
+  },
+  "categories": [
+    {
+      "id": "world",
+      "name": "世界观",
+      "sections": [
+        {
+          "name": "世界法则",
+          "entries": [
+            {
+              "title": "灵潮",
+              "key": "灵潮",
+              "children": [
+                {
+                  "title": "涨落周期",
+                  "key": "灵潮｜涨落周期"
+                },
+                {
+                  "title": "灯塔",
+                  "key": "灵潮｜灯塔"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "geography",
+      "name": "世界地理",
+      "sections": [
+        {
+          "name": "大陆",
+          "entries": [
+            {
+              "title": "东境",
+              "key": "东境",
+              "children": [
+                {
+                  "title": "针林",
+                  "key": "东境｜针林"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "species",
+      "name": "种族与生命",
+      "sections": [
+        {
+          "name": "种族",
+          "entries": [
+            {
+              "title": "天使",
+              "key": "天使",
+              "children": [
+                {
+                  "title": "生理结构",
+                  "key": "天使｜生理结构"
+                },
+                {
+                  "title": "社会习俗",
+                  "key": "天使｜社会习俗"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "artifact",
+      "name": "器物与技术",
+      "sections": [
+        {
+          "name": "器物",
+          "entries": [
+            {
+              "title": "断罪之剑",
+              "key": "断罪之剑",
+              "children": [
+                {
+                  "title": "刃体",
+                  "key": "断罪之剑｜刃体"
+                },
+                {
+                  "title": "保管",
+                  "key": "断罪之剑｜保管"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "other",
+      "name": "其他",
+      "sections": [
+        {
+          "name": "未归类",
+          "entries": [
+            {
+              "title": "旧闻",
+              "key": "旧闻",
+              "children": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,764 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>灵潮纪 · 世界观设定书</title>
+<style>
+:root{
+  --bg:#f7f6f3; --panel:#fffefb; --side:#f1efe9; --ink:#23211e; --muted:#6b6660; --line:#e0dcd4;
+  --base:#1f6f43; --base-bg:#eef7f1; --cand:#8a5a00; --cand-bg:#fdf4e3;
+  --supp:#2d5b8e; --supp-bg:#eef3fa; --note:#6b5b8a; --note-bg:#f4f1f9;
+  --warn:#a3321f; --warn-bg:#fdeeea; --accent:#2d5b8e; --accent-bg:#e8f0fa;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#1a1917; --panel:#232220; --side:#1f1e1c; --ink:#eae7e1; --muted:#a09a92; --line:#3a3733;
+    --base:#79d3a1; --base-bg:#1d2a23; --cand:#e0b062; --cand-bg:#2b2519;
+    --supp:#8fb8e8; --supp-bg:#1b232e; --note:#b9a6e0; --note-bg:#241f2e;
+    --warn:#e8896f; --warn-bg:#2e1f1b; --accent:#8fb8e8; --accent-bg:#1b232e;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.75 -apple-system,"Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+a{color:var(--accent)}
+.app{display:grid;grid-template-columns:330px minmax(0,1fr);min-height:100vh}
+.side{background:var(--side);border-right:1px solid var(--line);position:sticky;top:0;height:100vh;
+  display:flex;flex-direction:column;overflow:hidden}
+.sideHead{padding:16px 16px 12px;border-bottom:1px solid var(--line);flex:none}
+.sideHead h1{margin:0 0 6px;font-size:17px;line-height:1.4}
+.sideMeta{color:var(--muted);font-size:12px;margin-bottom:10px;line-height:1.7}
+.sideMeta b{color:var(--ink);font-weight:600}
+#q{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);
+  color:var(--ink);font-size:13.5px}
+#q:focus{outline:2px solid var(--accent);outline-offset:1px}
+.qCount{font-size:11.5px;color:var(--muted);margin-top:6px;min-height:16px;line-height:1.45}
+.qCount.hit{color:var(--accent);font-weight:600}
+.qCount.none{color:var(--warn)}
+.legend{display:flex;gap:6px;flex-wrap:wrap;font-size:11px;margin-top:8px}
+.chip{padding:1px 7px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+.chip.base{color:var(--base);background:var(--base-bg);border-color:var(--base)}
+.chip.cand{color:var(--cand);background:var(--cand-bg);border-color:var(--cand)}
+.chip.supp{color:var(--supp);background:var(--supp-bg);border-color:var(--supp)}
+.chip.note{color:var(--note);background:var(--note-bg);border-color:var(--note)}
+.now{flex:none;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--accent-bg);
+  font-size:12.5px;display:flex;gap:8px;align-items:baseline}
+.now b{font-size:11px;font-weight:700;letter-spacing:.04em;flex:none;color:var(--accent)}
+.now span{color:var(--ink);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+nav.sideNav{flex:1;min-height:0;overflow:auto;padding:10px 10px 40px}
+.navCat{margin-bottom:12px}
+.navCatHead{font-size:11.5px;font-weight:700;letter-spacing:.06em;color:var(--muted);
+  padding:4px 6px;display:flex;justify-content:space-between}
+.navSec{margin:0 0 2px}
+.navSecLink{display:block;padding:5px 8px;border-radius:6px;font-size:13px;font-weight:600;
+  color:var(--ink);text-decoration:none;cursor:pointer}
+.navSecLink:hover{background:var(--panel)}
+.navSecLink.active{background:var(--accent-bg);color:var(--accent)}
+.navEntryList{list-style:none;margin:2px 0 6px;padding:0 0 0 8px}
+.navEntryLink{display:block;padding:3px 8px;border-radius:6px;font-size:12.5px;color:var(--muted);
+  text-decoration:none;border-left:2px solid transparent;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;cursor:pointer}
+.navEntryLink:hover{background:var(--panel);color:var(--ink)}
+.navEntryLink.active{color:var(--accent);background:var(--accent-bg);border-left-color:var(--accent);font-weight:600}
+/* 两级目录：父条目下的子条目 */
+.navChildList{padding-left:10px;margin:0}
+.navChild>.navEntryLink{font-size:11.5px;padding-left:10px}
+.navAppendix{display:block;margin-top:12px;padding:6px 8px;font-size:12.5px;color:var(--muted);
+  text-decoration:none;cursor:pointer}
+.navAppendix:hover{color:var(--accent)}
+.navEmpty{padding:24px 8px;color:var(--muted);font-size:13px;text-align:center;line-height:1.7}
+.main{min-width:0;padding:0 0 80px}
+.catWrap{max-width:900px;margin:0 auto;padding:26px 28px 0}
+.catHead{margin:0 0 4px;font-size:24px}
+.catDesc{color:var(--muted);font-size:13px;margin:0 0 18px;padding-bottom:12px;border-bottom:2px solid var(--line)}
+.section{margin:0 0 30px}
+.section>h3{font-size:17px;margin:0 0 12px}
+.entry{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:15px 17px;margin-bottom:14px}
+.entryHead{margin-bottom:8px}
+.entryTitle{margin:0;font-size:16px}
+.entryKey{display:inline-block;margin-top:2px;color:var(--muted);font-size:11px;
+  font-family:ui-monospace,Consolas,monospace}
+.badge{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;padding:1px 7px;
+  border-radius:999px;margin-bottom:6px}
+.badge.base{color:var(--base);background:var(--base-bg);border:1px solid var(--base)}
+/* —— 四段式条目：简介 / 详情 —— */
+.entrySummary{margin:0 0 10px;padding:8px 12px;border-left:3px solid var(--line);background:var(--bg);
+  border-radius:0 8px 8px 0;color:var(--muted);font-size:13.5px;white-space:pre-wrap}
+.entryDetail{padding:11px 13px;border-left:4px solid var(--base);background:var(--base-bg);
+  border-radius:0 8px 8px 0;white-space:pre-wrap}
+/* —— 子条目：结构与父条目同构，只在视觉上缩进一层 —— */
+.children{margin-top:12px}
+.childEntry{margin:14px 0 0;padding:11px 13px;border-left:3px solid var(--line);background:var(--bg);
+  border-radius:0 8px 8px 0}
+.childEntry:first-child{margin-top:6px}
+.childTitle{margin:0 0 8px;font-size:14.5px}
+.childEntry .entrySummary{padding:6px 10px;font-size:13px}
+.childEntry .entryDetail{padding:9px 11px;border-left-width:3px}
+.canon{padding:11px 13px;border-left:4px solid var(--base);background:var(--base-bg);
+  border-radius:0 8px 8px 0;white-space:pre-wrap}
+details{margin-top:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+details>summary{cursor:pointer;padding:7px 11px;font-size:13px;font-weight:600;user-select:none}
+details>summary::marker{color:var(--muted)}
+details .inner{padding:2px 13px 13px}
+details.srcBlock{border-left:4px solid var(--accent)}
+details.srcBlock>summary{color:var(--accent)}
+details.cand{border-left:4px solid var(--cand)} details.cand>summary{color:var(--cand)}
+details.supp{border-left:4px solid var(--supp)} details.supp>summary{color:var(--supp)}
+details.note{border-left:4px solid var(--note)} details.note>summary{color:var(--note)}
+details.rev{border-left:4px solid var(--muted)}
+.decision{margin-top:9px;padding:9px 12px;border:1px solid var(--line);border-left:4px solid var(--base);
+  border-radius:0 8px 8px 0;background:var(--base-bg)}
+.decRow{font-size:12.5px;margin-top:3px}
+.decRow b{color:var(--base)}
+.srcHead{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.srcRefs{list-style:none;margin:6px 0 0;padding:0}
+.srcRefs>li{padding:6px 0 4px;border-bottom:1px dashed var(--line)}
+.srcRefs>li:last-child{border-bottom:0}
+.srcLayer{font-size:11.5px;color:var(--muted);margin-left:6px}
+.srcTime{font-size:11.5px;color:var(--muted);margin-left:8px}
+.srcRow{padding:7px 0;border-bottom:1px dashed var(--line)}
+.srcRow:last-child{border-bottom:0}
+.srcName{font-size:13px;font-weight:600;word-break:break-all}
+.srcUse{font-size:11.5px;color:var(--muted);margin-left:8px}
+.srcQuote{font-size:12px;color:var(--muted);margin-top:4px}
+.item{padding:7px 0;border-bottom:1px dashed var(--line);white-space:pre-wrap}
+.item:last-child{border-bottom:0}
+.refs{margin-top:6px;font-size:12px;color:var(--muted)}
+code.ref{font-family:ui-monospace,Consolas,monospace;background:var(--bg);border:1px solid var(--line);
+  border-radius:5px;padding:1px 6px;margin:2px 4px 0 0;display:inline-block;word-break:break-all;font-size:11.5px}
+blockquote{margin:5px 0 0;padding:7px 11px;border-left:3px solid var(--line);background:var(--bg);
+  color:var(--muted);font-size:12.5px;white-space:pre-wrap;border-radius:0 6px 6px 0}
+.conflict{margin-top:10px;padding:11px 13px;border-left:4px solid var(--warn);background:var(--warn-bg);
+  border-radius:0 8px 8px 0}
+.conflict .label{display:block;font-size:12px;font-weight:700;color:var(--warn);margin-bottom:5px}
+.tl-note{color:var(--muted);font-size:13px;margin:0 0 12px}
+.tl-item{padding:8px 0;border-bottom:1px dashed var(--line)}
+.tl-item:last-child{border-bottom:0}
+.tl-when{font:12px ui-monospace,Consolas,monospace;color:var(--muted);margin-bottom:4px}
+.tl-flag{display:inline-block;margin-left:8px;padding:1px 6px;border-radius:999px;
+  border:1px solid var(--cand);color:var(--cand);background:var(--cand-bg);font-size:11px}
+.tl-to{font-size:12.5px;margin-top:4px;color:var(--muted)}
+.banner{max-width:900px;margin:22px auto 0;padding:0 28px}
+.banner .box{padding:9px 13px;border-radius:8px;font-size:13px}
+.banner .ok{background:var(--base-bg);color:var(--base);border:1px solid var(--base)}
+.banner .bad{background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn)}
+.sideToggle{display:none}
+mark{background:#ffe680;color:#23211e;padding:0 2px;border-radius:3px}
+mark.cur{background:#ffab3d;box-shadow:0 0 0 2px rgba(255,171,61,.35)}
+@media (prefers-color-scheme: dark){ mark{background:#7a6420;color:#f3efe6} mark.cur{background:#b57a1e} }
+[hidden]{display:none !important}
+.empty{padding:40px 22px;color:var(--muted);text-align:center;line-height:1.8}
+@media (max-width:900px){
+  .app{grid-template-columns:1fr}
+  .side{position:fixed;inset:0 auto 0 0;width:86vw;max-width:360px;z-index:40;
+    transform:translateX(-102%);transition:transform .18s ease;box-shadow:0 0 30px rgba(0,0,0,.25)}
+  body.navOpen .side{transform:none}
+  body.navOpen::after{content:'';position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:30}
+  .sideToggle{display:inline-flex;align-items:center;gap:6px;position:fixed;left:12px;bottom:12px;z-index:50;
+    padding:9px 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);
+    font-size:13.5px;font-weight:600;box-shadow:0 2px 10px rgba(0,0,0,.15);cursor:pointer}
+  .catWrap,.banner{padding-left:16px;padding-right:16px}
+}
+@media print{
+  .side,.sideToggle,.now{display:none}
+  .app{display:block}
+  .catWrap,.banner{max-width:none;padding:0}
+  details{break-inside:avoid}
+  .entry{border:0;padding:0 0 12px}
+  html{scroll-padding-top:0}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side" id="side">
+    <div class="sideHead">
+      <h1>灵潮纪 · 世界观设定书</h1>
+      <div class="sideMeta">
+        生成于 <b>2026-11-24 03:08</b><br>
+        来源 <b>5</b> · 设定域 <b>5</b> · 条目 <b>5</b><br>
+        世界观 1 · 世界地理 1 · 种族与生命 1 · 器物与技术 1 · 其他 1
+      </div>
+      <input id="q" type="search" placeholder="搜索标题、简介、详情与 AI 内容…（按 / 聚焦，回车跳下一个）" autocomplete="off">
+      <div class="qCount" id="qCount"></div>
+      <div class="legend">
+        <span class="chip base">基准</span>
+        <span class="chip cand">候选</span>
+        <span class="chip supp">AI 补充</span>
+        <span class="chip note">注释</span>
+      </div>
+    </div>
+    <div class="now"><b>当前</b><span id="nowLabel">—</span></div>
+    <nav class="sideNav" id="nav">
+      <section class="navCat" data-cat="world">
+  <div class="navCatHead"><span>世界观</span><span>1</span></div>
+  <div class="navSec">
+  <a class="navSecLink" href="#sec-0">世界法则</a>
+  <ul class="navEntryList"><li><a class="navEntryLink" href="#k-灵潮">灵潮</a><ul class="navEntryList navChildList"><li class="navChild"><a class="navEntryLink" href="#k-灵潮-涨落周期">涨落周期</a></li><li class="navChild"><a class="navEntryLink" href="#k-灵潮-灯塔">灯塔</a></li></ul></li></ul>
+</div>
+</section><section class="navCat" data-cat="geography">
+  <div class="navCatHead"><span>世界地理</span><span>1</span></div>
+  <div class="navSec">
+  <a class="navSecLink" href="#sec-1">大陆</a>
+  <ul class="navEntryList"><li><a class="navEntryLink" href="#k-东境">东境</a><ul class="navEntryList navChildList"><li class="navChild"><a class="navEntryLink" href="#k-东境-针林">针林</a></li></ul></li></ul>
+</div>
+</section><section class="navCat" data-cat="species">
+  <div class="navCatHead"><span>种族与生命</span><span>1</span></div>
+  <div class="navSec">
+  <a class="navSecLink" href="#sec-2">种族</a>
+  <ul class="navEntryList"><li><a class="navEntryLink" href="#k-天使">天使</a><ul class="navEntryList navChildList"><li class="navChild"><a class="navEntryLink" href="#k-天使-生理结构">生理结构</a></li><li class="navChild"><a class="navEntryLink" href="#k-天使-社会习俗">社会习俗</a></li></ul></li></ul>
+</div>
+</section><section class="navCat" data-cat="artifact">
+  <div class="navCatHead"><span>器物与技术</span><span>1</span></div>
+  <div class="navSec">
+  <a class="navSecLink" href="#sec-3">器物</a>
+  <ul class="navEntryList"><li><a class="navEntryLink" href="#k-断罪之剑">断罪之剑</a><ul class="navEntryList navChildList"><li class="navChild"><a class="navEntryLink" href="#k-断罪之剑-刃体">刃体</a></li><li class="navChild"><a class="navEntryLink" href="#k-断罪之剑-保管">保管</a></li></ul></li></ul>
+</div>
+</section><section class="navCat" data-cat="other">
+  <div class="navCatHead"><span>其他</span><span>1</span></div>
+  <div class="navSec">
+  <a class="navSecLink" href="#sec-4">未归类</a>
+  <ul class="navEntryList"><li><a class="navEntryLink" href="#k-旧闻">旧闻</a></li></ul>
+</div>
+</section>
+      
+    </nav>
+  </aside>
+  <main class="main" id="content">
+    <div class="banner"><div class="box ok">溯源校验通过：所有基准均引用用户侧来源，所有 AI 内容均引用 AI 侧来源。共 5 条条目 · 7 个子条目。</div></div>
+    <div class="catWrap">
+  <h2 class="catHead">世界观</h2>
+  <p class="catDesc">这个世界怎么运转：底层结构、宇宙形态、能量与规则体系、世界法则与禁忌、力量体系与修炼。</p>
+  <section class="section" id="sec-0"><h3>世界法则</h3><article class="entry" id="k-灵潮">
+  <header class="entryHead">
+    <h4 class="entryTitle">灵潮</h4>
+    <code class="entryKey">灵潮</code>
+    
+  </header>
+  <p class="entrySummary">世界的底座不是大地而是「灵潮」——一层缓慢涌动的能量海，所有人造物都漂浮在它的压强之上。</p>
+  <div class="entryDetail"><span class="badge base">详情</span>灵潮每天涨落两次，涨潮时一切以灵为燃料的技术都更强，退潮时反之。潮汐的相位由三座灯塔记录，灯塔之间以钟声对时，因此「同时」在这个世界是一个可以被听见的概念。
+
+灵潮的压强会随海拔下降：越往低处走，空气里的灵越稠密，人也越容易「过热」。所以城镇普遍建在半山腰，而不是谷底——谷底只有矿场和流放营。</div>
+  <details class="srcBlock"><summary>来源与引用 · 1 个来源 / 1 条引用</summary><div class="inner"><div class="srcRow">
+  <div class="srcHead"><span class="srcName">大肥鱼仓库/投递/世界观初稿.txt</span><span class="chip note">来源待考</span><code class="ref">大肥鱼仓库/投递/世界观初稿.txt</code><span class="srcUse">行 12-28</span><span class="srcUse">引用 1 条</span></div>
+  <ul class="srcRefs"><li><code class="ref">#12-28</code><blockquote>我想要的底层设定是一个会涨落的能量海，不是静态的以太。</blockquote></li></ul>
+</div></div></details>
+  <details class="supp"><summary>AI 补充（2）</summary><div class="inner"><div class="item">把散落的三段描述统一成「涨落 + 压强」两条可观测规则，未引入新机制。<span class="srcLayer">AI 忠实整理</span></div><div class="item">补了灯塔对时与城镇选址两条推论，来源是同一段原文里的两个句子。<span class="srcLayer">AI 扩写</span></div></div></details>
+  
+  <details class="rev"><summary>其他条目中提到（3）</summary><div class="inner"><div class="item"><span class="srcLayer">世界地理｜大陆｜东境.txt</span><blockquote>灵潮最稠密的一片大陆，海拔低、灵压高，城镇只能贴着山脊长成一条线。 东境的地形是被灵…</blockquote></div><div class="item"><span class="srcLayer">世界地理｜大陆｜东境.txt</span><blockquote>…海拔低、灵压高，城镇只能贴着山脊长成一条线。 东境的地形是被灵潮压出来的：低处的岩石在高压下缓慢结晶，形成向天空生长的六棱石柱群，当地人叫「针林…</blockquote></div><div class="item"><span class="srcLayer">世界观｜世界法则｜天使.txt</span><blockquote>作为**世界法则**的「天使」不是种族，而是一类被灵潮抬升到一定高度后自发成形的能量构型。 任何在涨潮期持续暴露于高压灵中的活物，都有…</blockquote></div></div></details>
+  <details class="children"><summary>子条目：涨落周期、灯塔</summary><div class="inner"><section class="childEntry" id="k-灵潮-涨落周期">
+  <h5 class="childTitle">涨落周期</h5>
+  <p class="entrySummary">约十二小时一次涨潮，误差由灯塔钟声吸收。</p>
+  <div class="entryDetail"><span class="badge base">详情</span>涨落不是正弦波：涨得慢，退得快。退潮末尾有约二十分钟的「静水」，此时一切灵驱动的器械停摆，也正因如此，静水是地下交易与刺杀最集中的时间段。</div>
+  <details class="srcBlock"><summary>来源与引用 · 1 个来源 / 1 条引用</summary><div class="inner"><div class="srcRow">
+  <div class="srcHead"><span class="srcName">大肥鱼仓库/投递/世界观初稿.txt</span><span class="chip note">来源待考</span><code class="ref">大肥鱼仓库/投递/世界观初稿.txt</code><span class="srcUse">行 30-36</span><span class="srcUse">引用 1 条</span></div>
+  <ul class="srcRefs"><li><code class="ref">#30-36</code><blockquote>退潮的最后一段大家都停机，这段时间干什么都不留痕迹。</blockquote></li></ul>
+</div></div></details>
+  
+  
+  
+  
+</section>
+  <section class="childEntry" id="k-灵潮-灯塔">
+  <h5 class="childTitle">灯塔</h5>
+  <p class="entrySummary">三座记录潮汐的灯塔，同时是这个世界唯一可信的时钟。</p>
+  <div class="entryDetail"><span class="badge base">详情</span>灯塔以整块灵晶为芯，钟声的传播距离决定了「同一时刻」的实际边界。出了钟声范围的地方，时间就只能靠商队带来——于是偏远村庄的时间总是慢上几天。</div>
+  <details class="srcBlock"><summary>来源与引用 · 1 个来源 / 1 条引用</summary><div class="inner"><div class="srcRow">
+  <div class="srcHead"><span class="srcName">大肥鱼仓库/投递/世界观初稿.txt</span><span class="chip note">来源待考</span><code class="ref">大肥鱼仓库/投递/世界观初稿.txt</code><span class="srcUse">行 40-44</span><span class="srcUse">引用 1 条</span></div>
+  <ul class="srcRefs"><li><code class="ref">#40-44</code><blockquote>灯塔的钟声就是这里的时间，听不到钟声的地方就没有统一的时间。</blockquote></li></ul>
+</div></div></details>
+  
+  
+  
+  
+</section></div></details>
+  
+  
+  
+  
+  
+  
+</article></section>
+</div><div class="catWrap">
+  <h2 class="catHead">世界地理</h2>
+  <p class="catDesc">这些都发生在哪里：大陆、区域、场所、环境、气候、位置关系。</p>
+  <section class="section" id="sec-1"><h3>大陆</h3><article class="entry" id="k-东境">
+  <header class="entryHead">
+    <h4 class="entryTitle">东境</h4>
+    <code class="entryKey">东境</code>
+    
+  </header>
+  <p class="entrySummary">灵潮最稠密的一片大陆，海拔低、灵压高，城镇只能贴着山脊长成一条线。</p>
+  <div class="entryDetail"><span class="badge base">详情</span>东境的地形是被灵潮压出来的：低处的岩石在高压下缓慢结晶，形成向天空生长的六棱石柱群，当地人叫「针林」。针林不可通行，但它会把潮声放大，于是沿着针林边缘修的路自带报时功能。
+
+东境没有平原农业，所有粮食来自山脊梯田与谷底的菌床。菌床养在流放营旁边，这是东境最不愿被提起的安排。</div>
+  <details class="srcBlock"><summary>来源与引用 · 1 个来源 / 1 条引用</summary><div class="inner"><div class="srcRow">
+  <div class="srcHead"><span class="srcName">大肥鱼仓库/投递/地理笔记.txt</span><span class="chip note">来源待考</span><code class="ref">大肥鱼仓库/投递/地理笔记.txt</code><span class="srcUse">行 4-18</span><span class="srcUse">引用 1 条</span></div>
+  <ul class="srcRefs"><li><code class="ref">#4-18</code><blockquote>东边全是石头柱子，柱子会放大潮声。吃的靠梯田和谷底的菌。</blockquote></li></ul>
+</div></div></details>
+  
+  
+  
+  <details class="children"><summary>子条目：针林</summary><div class="inner"><section class="childEntry" id="k-东境-针林">
+  <h5 class="childTitle">针林</h5>
+  <p class="entrySummary">六棱石柱群，放大潮声，不可通行。</p>
+  <div class="entryDetail"><span class="badge base">详情</span>针林的柱距约一步半，柱间永远是湿的。有人试过在柱顶架桥，桥在第一次涨潮时被低频震塌——从此「在针林上修东西」成了形容徒劳的固定短语。</div>
+  <details class="srcBlock"><summary>来源与引用 · 1 个来源 / 1 条引用</summary><div class="inner"><div class="srcRow">
+  <div class="srcHead"><span class="srcName">大肥鱼仓库/投递/地理笔记.txt</span><span class="chip note">来源待考</span><code class="ref">大肥鱼仓库/投递/地理笔记.txt</code><span class="srcUse">行 22-27</span><span class="srcUse">引用 1 条</span></div>
+  <ul class="srcRefs"><li><code class="ref">#22-27</code><blockquote>有人在上面架桥，涨潮就塌了。</blockquote></li></ul>
+</div></div></details>
+  
+  
+  
+  
+</section></div></details>
+  
+  
+  
+  
+  
+  
+</article></section>
+</div><div class="catWrap">
+  <h2 class="catHead">种族与生命</h2>
+  <p class="catDesc">谁活在这个世界里：种族、物种、血统、生命形态、生理构造。</p>
+  <section class="section" id="sec-2"><h3>种族</h3><article class="entry" id="k-天使">
+  <header class="entryHead">
+    <h4 class="entryTitle">天使</h4>
+    <code class="entryKey">天使</code>
+    <span class="chip note" title="脚本机械合并：语义融合由 agent 在阶段②完成">同名 2 篇</span>
+  </header>
+  <p class="entrySummary">情绪驱动显形的羽翼种族，社会结构围绕「能否在公开场合保持羽翼收拢」建立。</p>
+  <div class="entryDetail"><span class="badge base">详情</span>天使的羽翼并不总是可见。平静时它们折进肩胛的浅窝，只在情绪越过某条线时才完全展开——愤怒、羞耻、极端的喜悦，都会让羽翼自行弹开。因此天使文化里「收得住」是一种教养，也是一种权力：能面不改色的人被认为更可靠。
+
+羽翼的展开不可完全抑制，只能延缓，所以贵族之间的谈判常在低光、低温、安静的房间里进行，以压低情绪波动。</div>
+  <details class="srcBlock"><summary>来源与引用 · 2 个来源 / 3 条引用</summary><div class="inner"><div class="srcRow">
+  <div class="srcHead"><span class="srcName">大肥鱼仓库/投递/天使.txt</span><span class="chip note">来源待考</span><code class="ref">大肥鱼仓库/投递/天使.txt</code><span class="srcUse">引用 2 条</span></div>
+  <ul class="srcRefs"><li><blockquote>天使族的羽翼在情绪激动时才会完全展开。</blockquote></li><li><code class="ref">#8-14</code><blockquote>收得住翅膀是教养，谈判都在很安静的房间里。</blockquote></li></ul>
+</div><div class="srcRow">
+  <div class="srcHead"><span class="srcName">大肥鱼仓库/投递/世界观初稿.txt</span><span class="chip note">来源待考</span><code class="ref">大肥鱼仓库/投递/世界观初稿.txt</code><span class="srcUse">行 60-72</span><span class="srcUse">引用 1 条</span></div>
+  <ul class="srcRefs"><li><code class="ref">#60-72</code><blockquote>抬升出来的东西没有固定形状，你期待它是什么样它就是什么样。</blockquote></li></ul>
+</div></div></details>
+  <details class="supp"><summary>AI 补充（3）</summary><div class="inner"><div class="item">把原文两处描述统一为「显形程度随情绪变化」，未引入新机制。<span class="srcLayer">AI 忠实整理</span></div><div class="item">由「情绪越低越稳定」推出低光低温的谈判惯例，属于推断，原文未明说。<span class="srcLayer">AI 推理</span></div><div class="item">把「形状由期待提供」推到「研究被误当神学」，这一步是推断，原文未展开。<span class="srcLayer">AI 推理</span></div></div></details>
+  <details class="rev"><summary>其他版本（1）· 主体取自 种族与生命｜种族｜天使.txt</summary><div class="inner"><div class="item"><span class="srcLayer">世界观｜世界法则｜天使.txt</span><div class="srcQuote">作为**世界法则**的「天使」不是种族，而是一类被灵潮抬升到一定高度后自发成形的能量构型。</div><blockquote>任何在涨潮期持续暴露于高压灵中的活物，都有极小的概率被「抬升」——身上的灵压局部塌缩，形成一个自我维持的环形构型。构型的外形高度依赖观察者的期待，因此历史记载里的天使总是长得像宗教画里的样子。
+
+这一点让「天使」的研究长期被误当成神学问题。现行的解释是：构型本身没有形状，形状是观测者提供的。</blockquote></div></div></details>
+  <details class="rev"><summary>其他条目中提到（3）</summary><div class="inner"><div class="item"><span class="srcLayer">世界观｜世界法则｜天使.txt</span><blockquote>作为**世界法则**的「天使」不是种族，而是一类被灵潮抬升到一定高度后自发成形的能量构型。 任何在涨潮期持续…</blockquote></div><div class="item"><span class="srcLayer">世界观｜世界法则｜天使.txt</span><blockquote>…的环形构型。构型的外形高度依赖观察者的期待，因此历史记载里的天使总是长得像宗教画里的样子。 这一点让「天使」的研究长期被误当成神学问题。现行的…</blockquote></div><div class="item"><span class="srcLayer">世界观｜世界法则｜天使.txt</span><blockquote>…因此历史记载里的天使总是长得像宗教画里的样子。 这一点让「天使」的研究长期被误当成神学问题。现行的解释是：构型本身没有形状，形状是观测者提供的…</blockquote></div></div></details>
+  <details class="children"><summary>子条目：生理结构、社会习俗</summary><div class="inner"><section class="childEntry" id="k-天使-生理结构">
+  <h5 class="childTitle">生理结构</h5>
+  <p class="entrySummary">肩胛浅窝、羽轴与气囊式的三次换羽。</p>
+  <div class="entryDetail"><span class="badge base">详情</span>羽轴中空，与肺相连，因此展开羽翼时呼吸会变深，声音也会轻微下移——这是「他在生气」最可靠的听感证据，比表情可靠。
+
+换羽分三次：脱羽、气囊充气、羽轴硬化。换羽期天使无法飞行，通常会闭门不出，社会为此保留了一整套「换羽假」的惯例。</div>
+  <details class="srcBlock"><summary>来源与引用 · 1 个来源 / 1 条引用</summary><div class="inner"><div class="srcRow">
+  <div class="srcHead"><span class="srcName">大肥鱼仓库/投递/天使.txt</span><span class="chip note">来源待考</span><code class="ref">大肥鱼仓库/投递/天使.txt</code><span class="srcUse">行 20-26</span><span class="srcUse">引用 1 条</span></div>
+  <ul class="srcRefs"><li><code class="ref">#20-26</code><blockquote>羽轴是空心的，跟肺连着，所以张翅膀的时候呼吸会变重。</blockquote></li></ul>
+</div></div></details>
+  
+  
+  
+  
+</section>
+  <section class="childEntry" id="k-天使-社会习俗">
+  <h5 class="childTitle">社会习俗</h5>
+  <p class="entrySummary">换羽假、静室谈判与「不许在婚礼上哭」的禁忌。</p>
+  <div class="entryDetail"><span class="badge base">详情</span>换羽假每月一天，不可累积，也不可转让。婚礼上不许哭不是情感规训，而是实用主义：羽翼展开会撞倒烛台，历史上烧过三座礼堂。</div>
+  <details class="srcBlock"><summary>来源与引用 · 1 个来源 / 1 条引用</summary><div class="inner"><div class="srcRow">
+  <div class="srcHead"><span class="srcName">大肥鱼仓库/投递/天使.txt</span><span class="chip note">来源待考</span><code class="ref">大肥鱼仓库/投递/天使.txt</code><span class="srcUse">行 30-34</span><span class="srcUse">引用 1 条</span></div>
+  <ul class="srcRefs"><li><code class="ref">#30-34</code><blockquote>婚礼不许哭，因为翅膀会把蜡烛全打翻。</blockquote></li></ul>
+</div></div></details>
+  <details class="supp"><summary>AI 补充（1）</summary><div class="inner"><div class="item">把「烧过三座礼堂」写成历史后果，用作禁忌的来历；原文只有禁忌本身。<span class="srcLayer">AI 扩写</span></div></div></details>
+  
+  
+  
+</section></div></details>
+  
+  
+  
+  
+  
+  
+</article></section>
+</div><div class="catWrap">
+  <h2 class="catHead">器物与技术</h2>
+  <p class="catDesc">他们用什么：造物、装备、道具、器械、材料。</p>
+  <section class="section" id="sec-3"><h3>器物</h3><article class="entry" id="k-断罪之剑">
+  <header class="entryHead">
+    <h4 class="entryTitle">断罪之剑</h4>
+    <code class="entryKey">断罪之剑</code>
+    
+  </header>
+  <p class="entrySummary">一把只在退潮静水期才有锋刃的处刑兵器，刃体由灵压差维持。</p>
+  <div class="entryDetail"><span class="badge base">详情</span>断罪之剑的刃不是磨出来的，是「压」出来的——刃体在两块反向结晶之间夹了七年，取出时只有一指宽，退潮静水期会自行张开到三指。涨潮时刃体闭合，看起来像一块无锋的铁条。
+
+因此处刑必须在静水期进行。这不是仪式，而是物理约束：涨潮时刃不开，砍不断。历史上唯一一次在涨潮行刑，受刑者活了下来，剑却从中间裂开，此后它被供在司法厅，不再使用。
+
+剑柄缠着二十七圈旧麻绳，每一圈代表一次未执行的赦免。这个计数没有人维护，绳断了也没人换——它已经比它记录的那些赦免活得更久。
+
+关于它的来历有三种说法，且都缺少证据：一说是第一代司法官用自己的佩剑改铸；一说是从更东边的岛上买来的进口货；一说是从针林里挖出来的，因为刃体的结晶方式和针林同源。第三种说法在学界最不受待见，但它能解释为什么刃体在涨落之间的形变与针林的共振频率一致。
+
+保管条例一共十一条，其中最不必要的一条是第九条：「不得在雨天取出」。写这条的人显然不知道静水期的潮声会盖过雨声，也不知道雨天的灵压反而更稳定。但它仍然有效，因为没人愿意为了废除一条无害的条例去开一次会。
+
+使用者名录上只有四个名字，最后一个是空的。空名字不是遗漏：按惯例，剑要为「下一位」留一个位置，好让它不必在每次换代时重写铭牌。这个惯例在第四次换代时被打破过一次，铭牌重写了，字迹至今清晰可见——和它旁边三个被反复覆盖的名字形成对比。</div>
+  <details class="srcBlock"><summary>来源与引用 · 1 个来源 / 3 条引用</summary><div class="inner"><div class="srcRow">
+  <div class="srcHead"><span class="srcName">大肥鱼仓库/投递/器物札记.txt</span><span class="chip note">来源待考</span><code class="ref">大肥鱼仓库/投递/器物札记.txt</code><span class="srcUse">行 6-19</span><span class="srcUse">引用 3 条</span></div>
+  <ul class="srcRefs"><li><code class="ref">#6-19</code><blockquote>这剑的刃是夹出来的，退潮才张开。涨潮砍不动，所以行刑只能在静水。</blockquote></li><li><code class="ref">#24-28</code><blockquote>柄上缠了二十七圈绳，说是赦免的次数，没人管。</blockquote></li><li><code class="ref">#33-40</code><blockquote>来历有三种说法，第三种是从针林挖的。保管条例十一条，第九条最没用。</blockquote></li></ul>
+</div></div></details>
+  <details class="supp"><summary>AI 补充（2）</summary><div class="inner"><div class="item">条例第九条的批评与「雨天潮声盖过雨声」的推断是新增的评论，属补充层。<span class="srcLayer">AI 扩写</span><span class="srcLayer">整理：把三段原文按「刃体物理 / 绳与赦免 / 来历与条例」重组，事实未增。</span></div><div class="item">刃体形变与针林共振频率一致这一点，是第三条来历说法的旁证，原文只说「同源」。<span class="srcLayer">AI 推理</span></div></div></details>
+  
+  
+  <details class="children"><summary>子条目：刃体、保管</summary><div class="inner"><section class="childEntry" id="k-断罪之剑-刃体">
+  <h5 class="childTitle">刃体</h5>
+  <p class="entrySummary">两块反向结晶夹七年而成，静水期张开到三指。</p>
+  <div class="entryDetail"><span class="badge base">详情</span>刃体的形变幅度随灵压差变化，因此它实际上是一把可以被读数的剑：张得越开，说明潮位降得越低。老狱卒用它来判断行刑窗口还剩多久。</div>
+  <details class="srcBlock"><summary>来源与引用 · 1 个来源 / 1 条引用</summary><div class="inner"><div class="srcRow">
+  <div class="srcHead"><span class="srcName">大肥鱼仓库/投递/器物札记.txt</span><span class="chip note">来源待考</span><code class="ref">大肥鱼仓库/投递/器物札记.txt</code><span class="srcUse">行 42-45</span><span class="srcUse">引用 1 条</span></div>
+  <ul class="srcRefs"><li><code class="ref">#42-45</code><blockquote>老狱卒看刃开多宽就知道还剩多久。</blockquote></li></ul>
+</div></div></details>
+  
+  
+  
+  
+</section>
+  <section class="childEntry" id="k-断罪之剑-保管">
+  <h5 class="childTitle">保管</h5>
+  <p class="entrySummary">十一条保管条例，第九条「不得在雨天取出」至今无人废除。</p>
+  <div class="entryDetail"><span class="badge base">详情</span>条例存放在司法厅的石匣里，与剑分开放置。理由是：如果剑丢了，条例至少还能证明它存在过。</div>
+  <details class="srcBlock"><summary>来源与引用 · 1 个来源 / 1 条引用</summary><div class="inner"><div class="srcRow">
+  <div class="srcHead"><span class="srcName">大肥鱼仓库/投递/器物札记.txt</span><span class="chip note">来源待考</span><code class="ref">大肥鱼仓库/投递/器物札记.txt</code><span class="srcUse">行 48-51</span><span class="srcUse">引用 1 条</span></div>
+  <ul class="srcRefs"><li><code class="ref">#48-51</code><blockquote>条例和剑分开存，剑丢了条例还能证明有这回事。</blockquote></li></ul>
+</div></div></details>
+  
+  
+  
+  
+</section></div></details>
+  
+  
+  
+  
+  
+  
+</article></section>
+</div><div class="catWrap">
+  <h2 class="catHead">其他</h2>
+  <p class="catDesc">六个内容类都不确定时先放这里 —— 它不是内容类型，是认知状态，列出来等你归类，可以清空。</p>
+  <section class="section" id="sec-4"><h3>未归类</h3><article class="entry" id="k-旧闻">
+  <header class="entryHead">
+    <h4 class="entryTitle">旧闻</h4>
+    <code class="entryKey">旧闻</code>
+    
+  </header>
+  <p class="entrySummary">还没能归类的零散传闻，先放在这里等归类。</p>
+  <div class="entryDetail"><span class="badge base">详情</span>旧闻是三份来源拼起来的：一份商队口述、一份灯塔日志边角、一份没有署名的行刑记录。三份都提到同一件事——静水期开始的时刻，最近十年每年都比前一年早一点点。
+
+如果这件事是真的，那么「同时」这个概念的物理基础正在变薄，而不是制度上的问题。</div>
+  <details class="srcBlock"><summary>来源与引用 · 1 个来源 / 1 条引用</summary><div class="inner"><div class="srcRow">
+  <div class="srcHead"><span class="srcName">大肥鱼仓库/投递/旧闻剪贴.txt</span><span class="chip note">来源待考</span><code class="ref">大肥鱼仓库/投递/旧闻剪贴.txt</code><span class="srcUse">行 3-9</span><span class="srcUse">引用 1 条</span></div>
+  <ul class="srcRefs"><li><code class="ref">#3-9</code><blockquote>静水开始得越来越早，十年了，每年都早一点点。</blockquote></li></ul>
+</div></div></details>
+  <details class="supp"><summary>AI 补充（1）</summary><div class="inner"><div class="item">由「每年更早」推出「同时的物理基础在变薄」，是推断而非原文结论。<span class="srcLayer">AI 推理</span></div></div></details>
+  
+  
+  
+  
+  
+  
+  
+  
+  
+</article></section>
+</div>
+    <div class="catWrap"><details><summary>本文件的权威性规则</summary><div class="inner"><ul><li><b>entry</b>：每条设定在「设定条目/」里是一个独立文件，文件名即分类：{大分类}｜{子分类}｜{条目名}.txt</li><li><b>authority</b>：「详情」以用户原文为骨架、由 AI 整理润色；「用户原文」必须是用户侧来源（脚本按来源清单的 role 强制校验），AI 引入的新内容只能进「AI 补充」</li><li><b>sources</b>：定位符写到「哪个文件的哪一段」，可人工核对；匹配不到已确认来源即报错，不许凭空引用</li><li><b>quotes</b>：「用户原文」里紧跟定位符的 `&gt;` 行是原文片段，读者可据此回查</li><li><b>aiSupplement</b>：「AI 补充」按 整理（candidate）/ 扩写（supplement）/ 推理（note）标明口径</li><li><b>fusion</b>：同名条目由脚本机械合并来源并按完善度定主体；语义融合由 agent 在阶段②完成</li></ul></details>
+<details><summary>语料来源（5）</summary><div class="inner"><ul><li>大肥鱼仓库/投递/世界观初稿.txt — <code class="ref">大肥鱼仓库/投递/世界观初稿.txt</code></li><li>大肥鱼仓库/投递/地理笔记.txt — <code class="ref">大肥鱼仓库/投递/地理笔记.txt</code></li><li>大肥鱼仓库/投递/天使.txt — <code class="ref">大肥鱼仓库/投递/天使.txt</code></li><li>大肥鱼仓库/投递/器物札记.txt — <code class="ref">大肥鱼仓库/投递/器物札记.txt</code></li><li>大肥鱼仓库/投递/旧闻剪贴.txt — <code class="ref">大肥鱼仓库/投递/旧闻剪贴.txt</code></li></ul></div></details></div>
+  </main>
+</div>
+<button class="sideToggle" id="navToggle" type="button">☰ 目录</button>
+<script id="worldbook-data" type="application/json">{"title":"灵潮纪 · 世界观设定书","generatedAt":"2026-11-23T19:08:47.030Z","sections":[{"name":"世界法则","category":"world","entries":[{"key":"灵潮","title":"灵潮","summary":"世界的底座不是大地而是「灵潮」——一层缓慢涌动的能量海，所有人造物都漂浮在它的压强之上。","detail":"灵潮每天涨落两次，涨潮时一切以灵为燃料的技术都更强，退潮时反之。潮汐的相位由三座灯塔记录，灯塔之间以钟声对时，因此「同时」在这个世界是一个可以被听见的概念。\n\n灵潮的压强会随海拔下降：越往低处走，空气里的灵越稠密，人也越容易「过热」。所以城镇普遍建在半山腰，而不是谷底——谷底只有矿场和流放营。","sources":[{"title":"大肥鱼仓库/投递/世界观初稿.txt","path":"大肥鱼仓库/投递/世界观初稿.txt","url":"","kind":"unknown","role":null,"note":"行 12-28"}],"quotes":[{"text":"我想要的底层设定是一个会涨落的能量海，不是静态的以太。","source":"大肥鱼仓库/投递/世界观初稿.txt","ref":"#12-28","kind":"unknown"}],"aiSupplement":[{"text":"把散落的三段描述统一成「涨落 + 压强」两条可观测规则，未引入新机制。","kind":"candidate","source":"","ref":"","quote":""},{"text":"补了灯塔对时与城镇选址两条推论，来源是同一段原文里的两个句子。","kind":"supplement","source":"","ref":"","quote":""}],"children":[{"key":"灵潮｜涨落周期","title":"涨落周期","summary":"约十二小时一次涨潮，误差由灯塔钟声吸收。","detail":"涨落不是正弦波：涨得慢，退得快。退潮末尾有约二十分钟的「静水」，此时一切灵驱动的器械停摆，也正因如此，静水是地下交易与刺杀最集中的时间段。","sources":[{"title":"大肥鱼仓库/投递/世界观初稿.txt","path":"大肥鱼仓库/投递/世界观初稿.txt","url":"","kind":"unknown","role":null,"note":"行 30-36"}],"quotes":[{"text":"退潮的最后一段大家都停机，这段时间干什么都不留痕迹。","source":"大肥鱼仓库/投递/世界观初稿.txt","ref":"#30-36","kind":"unknown"}],"aiSupplement":[]},{"key":"灵潮｜灯塔","title":"灯塔","summary":"三座记录潮汐的灯塔，同时是这个世界唯一可信的时钟。","detail":"灯塔以整块灵晶为芯，钟声的传播距离决定了「同一时刻」的实际边界。出了钟声范围的地方，时间就只能靠商队带来——于是偏远村庄的时间总是慢上几天。","sources":[{"title":"大肥鱼仓库/投递/世界观初稿.txt","path":"大肥鱼仓库/投递/世界观初稿.txt","url":"","kind":"unknown","role":null,"note":"行 40-44"}],"quotes":[{"text":"灯塔的钟声就是这里的时间，听不到钟声的地方就没有统一的时间。","source":"大肥鱼仓库/投递/世界观初稿.txt","ref":"#40-44","kind":"unknown"}],"aiSupplement":[]}],"mentions":[{"file":"世界地理｜大陆｜东境.txt","snippet":"灵潮最稠密的一片大陆，海拔低、灵压高，城镇只能贴着山脊长成一条线。 东境的地形是被灵…"},{"file":"世界地理｜大陆｜东境.txt","snippet":"…海拔低、灵压高，城镇只能贴着山脊长成一条线。 东境的地形是被灵潮压出来的：低处的岩石在高压下缓慢结晶，形成向天空生长的六棱石柱群，当地人叫「针林…"},{"file":"世界观｜世界法则｜天使.txt","snippet":"作为**世界法则**的「天使」不是种族，而是一类被灵潮抬升到一定高度后自发成形的能量构型。 任何在涨潮期持续暴露于高压灵中的活物，都有…"}]}]},{"name":"大陆","category":"geography","entries":[{"key":"东境","title":"东境","summary":"灵潮最稠密的一片大陆，海拔低、灵压高，城镇只能贴着山脊长成一条线。","detail":"东境的地形是被灵潮压出来的：低处的岩石在高压下缓慢结晶，形成向天空生长的六棱石柱群，当地人叫「针林」。针林不可通行，但它会把潮声放大，于是沿着针林边缘修的路自带报时功能。\n\n东境没有平原农业，所有粮食来自山脊梯田与谷底的菌床。菌床养在流放营旁边，这是东境最不愿被提起的安排。","sources":[{"title":"大肥鱼仓库/投递/地理笔记.txt","path":"大肥鱼仓库/投递/地理笔记.txt","url":"","kind":"unknown","role":null,"note":"行 4-18"}],"quotes":[{"text":"东边全是石头柱子，柱子会放大潮声。吃的靠梯田和谷底的菌。","source":"大肥鱼仓库/投递/地理笔记.txt","ref":"#4-18","kind":"unknown"}],"aiSupplement":[],"children":[{"key":"东境｜针林","title":"针林","summary":"六棱石柱群，放大潮声，不可通行。","detail":"针林的柱距约一步半，柱间永远是湿的。有人试过在柱顶架桥，桥在第一次涨潮时被低频震塌——从此「在针林上修东西」成了形容徒劳的固定短语。","sources":[{"title":"大肥鱼仓库/投递/地理笔记.txt","path":"大肥鱼仓库/投递/地理笔记.txt","url":"","kind":"unknown","role":null,"note":"行 22-27"}],"quotes":[{"text":"有人在上面架桥，涨潮就塌了。","source":"大肥鱼仓库/投递/地理笔记.txt","ref":"#22-27","kind":"unknown"}],"aiSupplement":[]}]}]},{"name":"种族","category":"species","entries":[{"key":"天使","title":"天使","summary":"情绪驱动显形的羽翼种族，社会结构围绕「能否在公开场合保持羽翼收拢」建立。","detail":"天使的羽翼并不总是可见。平静时它们折进肩胛的浅窝，只在情绪越过某条线时才完全展开——愤怒、羞耻、极端的喜悦，都会让羽翼自行弹开。因此天使文化里「收得住」是一种教养，也是一种权力：能面不改色的人被认为更可靠。\n\n羽翼的展开不可完全抑制，只能延缓，所以贵族之间的谈判常在低光、低温、安静的房间里进行，以压低情绪波动。","sources":[{"title":"大肥鱼仓库/投递/天使.txt","path":"大肥鱼仓库/投递/天使.txt","url":"","kind":"unknown","role":null,"note":""},{"title":"大肥鱼仓库/投递/世界观初稿.txt","path":"大肥鱼仓库/投递/世界观初稿.txt","url":"","kind":"unknown","role":null,"note":"行 60-72"}],"quotes":[{"text":"天使族的羽翼在情绪激动时才会完全展开。","source":"大肥鱼仓库/投递/天使.txt","ref":"","kind":"unknown"},{"text":"收得住翅膀是教养，谈判都在很安静的房间里。","source":"大肥鱼仓库/投递/天使.txt","ref":"#8-14","kind":"unknown"},{"text":"抬升出来的东西没有固定形状，你期待它是什么样它就是什么样。","source":"大肥鱼仓库/投递/世界观初稿.txt","ref":"#60-72","kind":"unknown"}],"aiSupplement":[{"text":"把原文两处描述统一为「显形程度随情绪变化」，未引入新机制。","kind":"candidate","source":"","ref":"","quote":""},{"text":"由「情绪越低越稳定」推出低光低温的谈判惯例，属于推断，原文未明说。","kind":"note","source":"","ref":"","quote":""},{"text":"把「形状由期待提供」推到「研究被误当神学」，这一步是推断，原文未展开。","kind":"note","source":"","ref":"","quote":""}],"children":[{"key":"天使｜生理结构","title":"生理结构","summary":"肩胛浅窝、羽轴与气囊式的三次换羽。","detail":"羽轴中空，与肺相连，因此展开羽翼时呼吸会变深，声音也会轻微下移——这是「他在生气」最可靠的听感证据，比表情可靠。\n\n换羽分三次：脱羽、气囊充气、羽轴硬化。换羽期天使无法飞行，通常会闭门不出，社会为此保留了一整套「换羽假」的惯例。","sources":[{"title":"大肥鱼仓库/投递/天使.txt","path":"大肥鱼仓库/投递/天使.txt","url":"","kind":"unknown","role":null,"note":"行 20-26"}],"quotes":[{"text":"羽轴是空心的，跟肺连着，所以张翅膀的时候呼吸会变重。","source":"大肥鱼仓库/投递/天使.txt","ref":"#20-26","kind":"unknown"}],"aiSupplement":[]},{"key":"天使｜社会习俗","title":"社会习俗","summary":"换羽假、静室谈判与「不许在婚礼上哭」的禁忌。","detail":"换羽假每月一天，不可累积，也不可转让。婚礼上不许哭不是情感规训，而是实用主义：羽翼展开会撞倒烛台，历史上烧过三座礼堂。","sources":[{"title":"大肥鱼仓库/投递/天使.txt","path":"大肥鱼仓库/投递/天使.txt","url":"","kind":"unknown","role":null,"note":"行 30-34"}],"quotes":[{"text":"婚礼不许哭，因为翅膀会把蜡烛全打翻。","source":"大肥鱼仓库/投递/天使.txt","ref":"#30-34","kind":"unknown"}],"aiSupplement":[{"text":"把「烧过三座礼堂」写成历史后果，用作禁忌的来历；原文只有禁忌本身。","kind":"supplement","source":"","ref":"","quote":""}]}],"fusion":{"versions":2,"files":["种族与生命｜种族｜天使.txt","世界观｜世界法则｜天使.txt"],"primaryFile":"种族与生命｜种族｜天使.txt","others":[{"file":"世界观｜世界法则｜天使.txt","categoryName":"世界观","detail":"任何在涨潮期持续暴露于高压灵中的活物，都有极小的概率被「抬升」——身上的灵压局部塌缩，形成一个自我维持的环形构型。构型的外形高度依赖观察者的期待，因此历史记载里的天使总是长得像宗教画里的样子。\n\n这一点让「天使」的研究长期被误当成神学问题。现行的解释是：构型本身没有形状，形状是观测者提供的。","summary":"作为**世界法则**的「天使」不是种族，而是一类被灵潮抬升到一定高度后自发成形的能量构型。"}]},"mentions":[{"file":"世界观｜世界法则｜天使.txt","snippet":"作为**世界法则**的「天使」不是种族，而是一类被灵潮抬升到一定高度后自发成形的能量构型。 任何在涨潮期持续…"},{"file":"世界观｜世界法则｜天使.txt","snippet":"…的环形构型。构型的外形高度依赖观察者的期待，因此历史记载里的天使总是长得像宗教画里的样子。 这一点让「天使」的研究长期被误当成神学问题。现行的…"},{"file":"世界观｜世界法则｜天使.txt","snippet":"…因此历史记载里的天使总是长得像宗教画里的样子。 这一点让「天使」的研究长期被误当成神学问题。现行的解释是：构型本身没有形状，形状是观测者提供的…"}]}]},{"name":"器物","category":"artifact","entries":[{"key":"断罪之剑","title":"断罪之剑","summary":"一把只在退潮静水期才有锋刃的处刑兵器，刃体由灵压差维持。","detail":"断罪之剑的刃不是磨出来的，是「压」出来的——刃体在两块反向结晶之间夹了七年，取出时只有一指宽，退潮静水期会自行张开到三指。涨潮时刃体闭合，看起来像一块无锋的铁条。\n\n因此处刑必须在静水期进行。这不是仪式，而是物理约束：涨潮时刃不开，砍不断。历史上唯一一次在涨潮行刑，受刑者活了下来，剑却从中间裂开，此后它被供在司法厅，不再使用。\n\n剑柄缠着二十七圈旧麻绳，每一圈代表一次未执行的赦免。这个计数没有人维护，绳断了也没人换——它已经比它记录的那些赦免活得更久。\n\n关于它的来历有三种说法，且都缺少证据：一说是第一代司法官用自己的佩剑改铸；一说是从更东边的岛上买来的进口货；一说是从针林里挖出来的，因为刃体的结晶方式和针林同源。第三种说法在学界最不受待见，但它能解释为什么刃体在涨落之间的形变与针林的共振频率一致。\n\n保管条例一共十一条，其中最不必要的一条是第九条：「不得在雨天取出」。写这条的人显然不知道静水期的潮声会盖过雨声，也不知道雨天的灵压反而更稳定。但它仍然有效，因为没人愿意为了废除一条无害的条例去开一次会。\n\n使用者名录上只有四个名字，最后一个是空的。空名字不是遗漏：按惯例，剑要为「下一位」留一个位置，好让它不必在每次换代时重写铭牌。这个惯例在第四次换代时被打破过一次，铭牌重写了，字迹至今清晰可见——和它旁边三个被反复覆盖的名字形成对比。","sources":[{"title":"大肥鱼仓库/投递/器物札记.txt","path":"大肥鱼仓库/投递/器物札记.txt","url":"","kind":"unknown","role":null,"note":"行 6-19"}],"quotes":[{"text":"这剑的刃是夹出来的，退潮才张开。涨潮砍不动，所以行刑只能在静水。","source":"大肥鱼仓库/投递/器物札记.txt","ref":"#6-19","kind":"unknown"},{"text":"柄上缠了二十七圈绳，说是赦免的次数，没人管。","source":"大肥鱼仓库/投递/器物札记.txt","ref":"#24-28","kind":"unknown"},{"text":"来历有三种说法，第三种是从针林挖的。保管条例十一条，第九条最没用。","source":"大肥鱼仓库/投递/器物札记.txt","ref":"#33-40","kind":"unknown"}],"aiSupplement":[{"text":"条例第九条的批评与「雨天潮声盖过雨声」的推断是新增的评论，属补充层。","kind":"supplement","source":"整理：把三段原文按「刃体物理 / 绳与赦免 / 来历与条例」重组，事实未增。","ref":"","quote":""},{"text":"刃体形变与针林共振频率一致这一点，是第三条来历说法的旁证，原文只说「同源」。","kind":"note","source":"","ref":"","quote":""}],"children":[{"key":"断罪之剑｜刃体","title":"刃体","summary":"两块反向结晶夹七年而成，静水期张开到三指。","detail":"刃体的形变幅度随灵压差变化，因此它实际上是一把可以被读数的剑：张得越开，说明潮位降得越低。老狱卒用它来判断行刑窗口还剩多久。","sources":[{"title":"大肥鱼仓库/投递/器物札记.txt","path":"大肥鱼仓库/投递/器物札记.txt","url":"","kind":"unknown","role":null,"note":"行 42-45"}],"quotes":[{"text":"老狱卒看刃开多宽就知道还剩多久。","source":"大肥鱼仓库/投递/器物札记.txt","ref":"#42-45","kind":"unknown"}],"aiSupplement":[]},{"key":"断罪之剑｜保管","title":"保管","summary":"十一条保管条例，第九条「不得在雨天取出」至今无人废除。","detail":"条例存放在司法厅的石匣里，与剑分开放置。理由是：如果剑丢了，条例至少还能证明它存在过。","sources":[{"title":"大肥鱼仓库/投递/器物札记.txt","path":"大肥鱼仓库/投递/器物札记.txt","url":"","kind":"unknown","role":null,"note":"行 48-51"}],"quotes":[{"text":"条例和剑分开存，剑丢了条例还能证明有这回事。","source":"大肥鱼仓库/投递/器物札记.txt","ref":"#48-51","kind":"unknown"}],"aiSupplement":[]}]}]},{"name":"未归类","category":"other","entries":[{"key":"旧闻","title":"旧闻","summary":"还没能归类的零散传闻，先放在这里等归类。","detail":"旧闻是三份来源拼起来的：一份商队口述、一份灯塔日志边角、一份没有署名的行刑记录。三份都提到同一件事——静水期开始的时刻，最近十年每年都比前一年早一点点。\n\n如果这件事是真的，那么「同时」这个概念的物理基础正在变薄，而不是制度上的问题。","sources":[{"title":"大肥鱼仓库/投递/旧闻剪贴.txt","path":"大肥鱼仓库/投递/旧闻剪贴.txt","url":"","kind":"unknown","role":null,"note":"行 3-9"}],"quotes":[{"text":"静水开始得越来越早，十年了，每年都早一点点。","source":"大肥鱼仓库/投递/旧闻剪贴.txt","ref":"#3-9","kind":"unknown"}],"aiSupplement":[{"text":"由「每年更早」推出「同时的物理基础在变薄」，是推断而非原文结论。","kind":"note","source":"","ref":"","quote":""}],"children":[]}]}],"sources":[{"id":"大肥鱼仓库/投递/世界观初稿.txt","title":"大肥鱼仓库/投递/世界观初稿.txt","path":"大肥鱼仓库/投递/世界观初稿.txt","kind":"unknown"},{"id":"大肥鱼仓库/投递/地理笔记.txt","title":"大肥鱼仓库/投递/地理笔记.txt","path":"大肥鱼仓库/投递/地理笔记.txt","kind":"unknown"},{"id":"大肥鱼仓库/投递/天使.txt","title":"大肥鱼仓库/投递/天使.txt","path":"大肥鱼仓库/投递/天使.txt","kind":"unknown"},{"id":"大肥鱼仓库/投递/器物札记.txt","title":"大肥鱼仓库/投递/器物札记.txt","path":"大肥鱼仓库/投递/器物札记.txt","kind":"unknown"},{"id":"大肥鱼仓库/投递/旧闻剪贴.txt","title":"大肥鱼仓库/投递/旧闻剪贴.txt","path":"大肥鱼仓库/投递/旧闻剪贴.txt","kind":"unknown"}]}</script>
+<script>
+/* 页面交互框架（固定，勿逐份重写）：
+   · 目录点击 → 平滑跳跃到对应条目/分区，并同步高亮与地址栏 #锚点
+   · 搜索 → 过滤 + 高亮 + 自动跳到首个命中，回车/Shift+回车在命中之间循环
+   渲染器只负责把内容填进占位符，交互逻辑一律走这里。 */
+(function(){
+  var content = document.getElementById('content');
+  var nav = document.getElementById('nav');
+  var q = document.getElementById('q');
+  var nowLabel = document.getElementById('nowLabel');
+  var qCount = document.getElementById('qCount');
+  var body = document.body;
+  if(!content || !nav || !q) return;
+
+  var entries = Array.prototype.slice.call(content.querySelectorAll('.entry'));
+  var liveEntries = function(){ return entries.filter(function(e){ return !e.hidden; }); };
+  var detailsEls = Array.prototype.slice.call(content.querySelectorAll('details'));
+  detailsEls.forEach(function(d){ d.dataset.wasOpen = d.open ? '1' : '0'; });
+  var marks = [];
+  var hits = [];
+  var hitIndex = -1;
+  var focusedMark = null;
+  var lastApplied = null;
+  var SCROLL_OFFSET = 14;
+
+  /* ---------------- 搜索高亮 ---------------- */
+
+  function clearMarks(){
+    for (var i=0;i<marks.length;i++){
+      var m = marks[i], p = m.parentNode;
+      if (!p) continue;
+      p.replaceChild(document.createTextNode(m.textContent), m);
+      p.normalize();
+    }
+    marks = [];
+    focusedMark = null;
+  }
+
+  function highlight(node, term){
+    if (node.nodeType === 3){
+      var text = node.nodeValue, lower = text.toLowerCase(), idx = lower.indexOf(term);
+      if (idx < 0) return;
+      var frag = document.createDocumentFragment(), last = 0;
+      while (idx >= 0){
+        if (idx > last) frag.appendChild(document.createTextNode(text.slice(last, idx)));
+        var m = document.createElement('mark');
+        m.textContent = text.substr(idx, term.length);
+        frag.appendChild(m); marks.push(m);
+        last = idx + term.length;
+        idx = lower.indexOf(term, last);
+      }
+      if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+      node.parentNode.replaceChild(frag, node);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    var tag = node.tagName;
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'MARK') return;
+    var kids = Array.prototype.slice.call(node.childNodes);
+    for (var i=0;i<kids.length;i++) highlight(kids[i], term);
+  }
+
+  /* ---------------- 跳跃 ---------------- */
+
+  function navLinkFor(id){ return nav.querySelector('a[href="#' + id + '"]'); }
+
+  function openAncestors(el){
+    var p = el.parentElement;
+    while (p){
+      if (p.tagName === 'DETAILS' && !p.open) p.open = true;
+      p = p.parentElement;
+    }
+  }
+
+  function scrollTopOf(el){
+    var top = el.getBoundingClientRect().top + window.scrollY - SCROLL_OFFSET;
+    return top < 0 ? 0 : top;
+  }
+
+  function jumpTo(el){
+    if (!el) return false;
+    openAncestors(el);
+    var top = scrollTopOf(el);
+    try { window.scrollTo({ top: top, behavior: 'smooth' }); }
+    catch (e) { window.scrollTo(0, top); }
+    return true;
+  }
+
+  function setUrlHash(id){
+    if (!window.history || !window.history.replaceState) return;
+    try { window.history.replaceState(null, '', '#' + id); } catch (e) {}
+  }
+
+  /* 命中定位：把当前命中条目的第一个 <mark> 标成醒目色 */
+  function focusHit(el){
+    if (focusedMark){ focusedMark.classList.remove('cur'); focusedMark = null; }
+    if (!el) return;
+    var m = el.querySelector('mark');
+    if (m){ m.classList.add('cur'); focusedMark = m; }
+  }
+
+  function updateCount(){
+    if (!qCount) return;
+    var term = (q.value || '').trim();
+    qCount.className = 'qCount';
+    if (!term){ qCount.textContent = ''; return; }
+    if (hits.length === 0){ qCount.className = 'qCount none'; qCount.textContent = '没有命中'; return; }
+    qCount.className = 'qCount hit';
+    qCount.textContent = '命中 ' + hits.length + ' 条 · 第 ' + (hitIndex + 1) + '/' + hits.length + ' 条（回车跳下一个）';
+  }
+
+  function gotoHit(index){
+    if (hits.length === 0) return;
+    hitIndex = ((index % hits.length) + hits.length) % hits.length;
+    var el = hits[hitIndex];
+    setCurrent(el);
+    focusHit(el);
+    jumpTo(el);
+    setUrlHash(el.id);
+    updateCount();
+  }
+
+  function stepHit(delta){
+    if (hits.length === 0) return;
+    gotoHit(hitIndex < 0 ? 0 : hitIndex + delta);
+  }
+
+  /* ---------------- 过滤 ---------------- */
+
+  function apply(){
+    var term = (q.value || '').trim().toLowerCase();
+    clearMarks();
+    lastApplied = term;
+    entries.forEach(function(e){
+      var hit = !term || e.textContent.toLowerCase().indexOf(term) >= 0;
+      e.hidden = !hit;
+      var link = navLinkFor(e.id);
+      if (link) link.hidden = !hit;
+      var ds = e.querySelectorAll('details');
+      for (var i=0;i<ds.length;i++){
+        ds[i].open = term ? ds[i].textContent.toLowerCase().indexOf(term) >= 0 : ds[i].dataset.wasOpen === '1';
+      }
+    });
+    content.querySelectorAll('.section').forEach(function(sec){
+      if (sec.classList.contains('appendix')) return;
+      var inner = sec.querySelectorAll('.entry'), any = false;
+      for (var i=0;i<inner.length;i++) if (!inner[i].hidden) any = true;
+      sec.hidden = !any;
+    });
+    content.querySelectorAll('.catWrap').forEach(function(wrap){
+      if (wrap.classList.contains('appendix')) return;
+      var inner = wrap.querySelectorAll('.entry');
+      if (!inner.length) return;
+      var any = false;
+      for (var i=0;i<inner.length;i++) if (!inner[i].hidden) any = true;
+      wrap.hidden = !any;
+    });
+    nav.querySelectorAll('.navSec').forEach(function(s){
+      var inner = s.querySelectorAll('.navEntryLink'), any = false;
+      for (var i=0;i<inner.length;i++) if (!inner[i].hidden) any = true;
+      s.hidden = !any;
+    });
+    nav.querySelectorAll('.navCat').forEach(function(c){
+      var any = false;
+      c.querySelectorAll('.navSec').forEach(function(s){ if (!s.hidden) any = true; });
+      c.hidden = !any;
+    });
+    if (term) highlight(content, term);
+
+    hits = entries.filter(function(e){ return !e.hidden; });
+    hitIndex = -1;
+    if (term){
+      // 搜到就跳过去：这是「搜索即定位」的默认行为
+      if (hits.length){ gotoHit(0); return; }
+      updateCount();
+      setCurrent(null);
+      return;
+    }
+    updateCount();
+    spy();
+  }
+
+  /* ---------------- 当前位置 ---------------- */
+
+  var current = null;
+  function setCurrent(el){
+    if (current === el) return;
+    if (current){ var prev = navLinkFor(current.id); if (prev) prev.classList.remove('active'); }
+    current = el || null;
+    if (!current){ if (nowLabel) nowLabel.textContent = '—'; return; }
+    var link = navLinkFor(current.id);
+    if (link) link.classList.add('active');
+    var t = current.querySelector('.entryTitle');
+    if (nowLabel){
+      nowLabel.textContent = t ? t.textContent : current.id;
+      nowLabel.title = nowLabel.textContent;
+    }
+  }
+
+  function spy(){
+    var threshold = window.scrollY + 140, best = null, list = liveEntries();
+    for (var i=0;i<list.length;i++){
+      var top = list[i].getBoundingClientRect().top + window.scrollY;
+      if (top <= threshold) best = list[i]; else break;
+    }
+    setCurrent(best || list[0] || null);
+  }
+
+  /* ---------------- 事件 ---------------- */
+
+  var timer = null;
+  q.addEventListener('input', function(){
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(function(){ timer = null; apply(); }, 120);
+  });
+
+  q.addEventListener('keydown', function(ev){
+    if (ev.key === 'Enter'){
+      ev.preventDefault();
+      // 刚改过词还没到防抖触发：先按新词定位到第一个命中，别让回车落在旧结果上
+      if (timer){ clearTimeout(timer); timer = null; }
+      if ((q.value || '').trim().toLowerCase() !== lastApplied){ apply(); return; }
+      stepHit(ev.shiftKey ? -1 : 1);
+    } else if (ev.key === 'Escape'){
+      if (q.value){ q.value = ''; apply(); } else { q.blur(); }
+    }
+  });
+
+  window.addEventListener('scroll', function(){ if (!timer) spy(); }, {passive:true});
+  window.addEventListener('resize', spy);
+
+  document.addEventListener('keydown', function(ev){
+    if (ev.key === '/' && document.activeElement !== q){ ev.preventDefault(); q.focus(); }
+  });
+
+  var toggle = document.getElementById('navToggle');
+  if (toggle) toggle.addEventListener('click', function(){ body.classList.toggle('navOpen'); });
+
+  /* 目录点击跳跃：不依赖原生锚点，先展开折叠祖先再滚动，并同步高亮 */
+  nav.addEventListener('click', function(ev){
+    var a = ev.target;
+    while (a && a !== nav && !(a.tagName === 'A' && a.getAttribute('href') && a.getAttribute('href').charAt(0) === '#')) a = a.parentElement;
+    if (!a || a === nav) return;
+    var href = a.getAttribute('href');
+    var id = decodeURIComponent(href.slice(1));
+    var target = document.getElementById(id);
+    if (!target) return;
+    ev.preventDefault();
+    openAncestors(target);
+    if (target.classList.contains('entry')){
+      setCurrent(target);
+      focusHit(target);
+    }
+    jumpTo(target);
+    setUrlHash(id);
+    if (window.matchMedia('(max-width:900px)').matches) body.classList.remove('navOpen');
+  });
+
+  /* 正文里的锚点链接（如时间线「归入 →」）同样走跳跃逻辑 */
+  content.addEventListener('click', function(ev){
+    var a = ev.target;
+    while (a && a !== content && !(a.tagName === 'A' && a.getAttribute('href') && a.getAttribute('href').charAt(0) === '#')) a = a.parentElement;
+    if (!a || a === content) return;
+    var target = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
+    if (!target) return;
+    ev.preventDefault();
+    jumpTo(target);
+    setUrlHash(target.id);
+  });
+
+  /* 带 #锚点打开时，等布局稳定后再定位一次（字体/图片会改变高度） */
+  function jumpFromHash(){
+    var id = decodeURIComponent((window.location.hash || '').slice(1));
+    if (!id) return;
+    var el = document.getElementById(id);
+    if (el) jumpTo(el);
+  }
+  window.addEventListener('load', jumpFromHash);
+  if (document.readyState === 'complete') jumpFromHash();
+
+  apply();
+})();
+</script>
+</body>
+</html>
