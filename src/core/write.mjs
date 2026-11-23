@@ -1,0 +1,576 @@
+// 写路径（施工 §6.4）——**写序不可换**。
+//
+// ① 取写租约  ② 读旧 txt + baseRev/hash 校验  ③ 校验（失败什么都不写）
+// ④ 写 txt（.tmp → fsync → rename，**真相此刻更新**）
+// ⑤ 库事务 BEGIN IMMEDIATE：upsert + 按 file 重算全部存活行 + 台账 + source_events + current_rev
+// ⑥ 放锁
+//
+// 崩溃矩阵：
+//   崩在 ③ 前      txt 旧 库 旧   无影响
+//   崩在 ④⑤ 之间   txt 新 库 旧   下次读对账按 mtime 重建；台账补 actor='repair'
+//   崩在 ⑤ 后      txt 新 库 新   一致
+// 硬规则：库失败**不回滚 txt**，回 ok:true + warnings[{code:'INDEX_STALE'}]。
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { parseBody, parseFileName } from '../shortdoc.mjs'
+import { normalizeCategory } from '../categories.mjs'
+import { outlineOf, replaceField, sliceLines } from './outline.mjs'
+import { fileNameOf, safeSegment, entryKeyOf, newSid, ensureCategoryCode, ensureFileCode, displayId, contentHash, safeDumpName, assertInside } from './identity.mjs'
+import { acquireLock } from './lock.mjs'
+import { ensureGroupDirsFor } from './groups.mjs'
+import { reconcile } from './reconcile.mjs'
+import { appendRevision } from '../store/ledger.mjs'
+import * as dao from '../store/dao.mjs'
+import { withWriteTx } from '../store/tx.mjs'
+import { wbError, CODES, warn } from './envelope.mjs'
+import { faulted, nowIso } from './fault.mjs'
+import { relPath } from './context.mjs'
+
+export const MAX_ENTRY_CHARS = 200_000
+export const MAX_APPEND_CHARS = 2000
+
+const TS_RE = /@ts=([0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ][0-9:.]+(?:Z|[+-][0-9:]+)?)?)/
+
+function normalizeText(text) {
+  return String(text ?? '').replace(/\r\n/g, '\n').replace(/\s+$/u, '') + '\n'
+}
+
+function readIf(file) {
+  try {
+    return fs.readFileSync(file)
+  } catch {
+    return null
+  }
+}
+
+function fileRelOf(context, fileName) {
+  return context.group.dir ? `${context.group.dir}/${fileName}`.replace(/\\/g, '/') : fileName
+}
+
+function fileAbsOf(context, fileName) {
+  return context.group.dir ? assertInside(context.paths.docs, path.join(context.group.dir, fileName).replace(/\\/g, '/')) : assertInside(context.paths.docs, fileName)
+}
+
+/** 定位目标：sid 优先，其次 分类+（子路径）+名称。 */
+export function locateTarget(db, { groupId, sid, category, subPath = [], name }) {
+  if (sid) return dao.getEntryBySidInGroup(db, sid, groupId)
+  const categoryId = normalizeCategory(category)
+  if (!categoryId || !name) return null
+  const sectionPath = (subPath ?? []).filter(Boolean).join('｜')
+  return dao.findTopEntry(db, { groupId, categoryId, sectionPath, name }) ?? null
+}
+
+function conflictPackage(context, { entryKey, sid, baseRev, currentRev, oldText, newText, reason }) {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const base = path.join(context.paths.conflicts, `${entryKey ?? sid ?? 'unknown'}-${stamp}`)
+  const oldLines = String(oldText ?? '').split('\n')
+  const newLines = String(newText ?? '').split('\n')
+  const payload = {
+    at: nowIso(),
+    sid: sid ?? null,
+    entryKey: entryKey ?? null,
+    baseRev: baseRev ?? null,
+    currentRev: currentRev ?? null,
+    reason: reason ?? '',
+    diff: {
+      onlyInOld: oldLines.filter((line) => !newLines.includes(line)).slice(0, 200),
+      onlyInNew: newLines.filter((line) => !oldLines.includes(line)).slice(0, 200),
+    },
+    oldText: String(oldText ?? '').slice(0, 40000),
+    newText: String(newText ?? '').slice(0, 40000),
+  }
+  try {
+    fs.mkdirSync(path.dirname(base), { recursive: true })
+    fs.writeFileSync(`${base}.json`, JSON.stringify(payload, null, 2) + '\n', 'utf8')
+    fs.writeFileSync(
+      `${base}.md`,
+      [
+        `# 冲突包：${sid ?? entryKey}`,
+        '',
+        `- 时间：${payload.at}`,
+        `- baseRev：${baseRev ?? '(未给)'}`,
+        `- 当前 rev：${currentRev ?? '(未知)'}`,
+        `- 原因：${payload.reason}`,
+        '',
+        '## 只在旧文里',
+        ...payload.diff.onlyInOld.map((line) => `- ${line}`),
+        '',
+        '## 只在新文里',
+        ...payload.diff.onlyInNew.map((line) => `- ${line}`),
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    return `${relPath(context, base)}.md`
+  } catch {
+    return null
+  }
+}
+
+function dumpRejected(context, { markdown, errors, name }) {
+  const file = path.join(context.paths.reject, safeDumpName(name ?? 'entry'))
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, `<!-- 被拒收：${errors.join('；')} -->\n\n${markdown ?? ''}`, 'utf8')
+    return relPath(context, file)
+  } catch {
+    return null
+  }
+}
+
+/** 从 `用户原文：` 行里的 @ts 造 source_events（A-14 / 验收 47）。 */
+function collectTimestampedEvents(text, blocks) {
+  const events = []
+  for (const block of blocks) {
+    if (!block) continue
+    const body = sliceLines(text, block.startLine, block.endLine)
+    for (const line of body.split('\n')) {
+      const m = TS_RE.exec(line)
+      if (!m) continue
+      events.push({ at: m[1].replace(' ', 'T'), kind: 'file', ref: line.replace(TS_RE, '').trim().slice(0, 300) })
+    }
+  }
+  return events
+}
+
+function atomicWrite(fileAbs, text) {
+  const tmp = `${fileAbs}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`
+  const fd = fs.openSync(tmp, 'w')
+  try {
+    fs.writeFileSync(fd, text, 'utf8')
+    fs.fsyncSync(fd)
+  } finally {
+    fs.closeSync(fd)
+  }
+  fs.renameSync(tmp, fileAbs)
+  return fileAbs
+}
+
+/**
+ * 按文件重算**该文件全部存活行**的行区间（P0-2）。
+ * 一篇 txt = 父条目 + N 个子条目；只刷新被写那行是 2.0 回错正文的根因。
+ */
+function reprojectFile(db, { groupId, fileRel, text, stat }) {
+  const outline = outlineOf(text)
+  if (!outline.ok) throw wbError(CODES.UNPARSABLE_TXT, `盘上的文件解析失败：${fileRel}`, { hint: '第一行必须是「# 条目名」。' })
+  const parsed = parseBody(text, { fileName: path.basename(fileRel) })
+  const hash = contentHash(Buffer.from(text, 'utf8'))
+  const updatedAt = nowIso()
+  const mtimeMs = Math.round(stat.mtimeMs)
+  const live = dao.listEntriesByFile(db, { groupId, file: fileRel })
+
+  const parentRow = live.find((r) => r.parent_sid === null) ?? null
+  if (parentRow) {
+    dao.updateEntry(db, parentRow.sid, {
+      start_line: outline.head.startLine,
+      end_line: outline.head.endLine,
+      brief: (parsed.head?.summary ?? '').slice(0, 400),
+      mtime_ms: mtimeMs,
+      size: stat.size,
+      hash,
+      updated_at: updatedAt,
+    })
+  }
+
+  const keep = new Set()
+  const byTitle = new Map((parsed.head?.children ?? []).map((c) => [c.title, c]))
+  for (const child of outline.children) {
+    const row = live.find((r) => r.parent_sid !== null && r.name === child.title)
+    if (!row) continue
+    keep.add(row.sid)
+    dao.updateEntry(db, row.sid, {
+      start_line: child.startLine,
+      end_line: child.endLine,
+      brief: (byTitle.get(child.title)?.summary ?? '').slice(0, 400),
+      mtime_ms: mtimeMs,
+      size: stat.size,
+      hash,
+      updated_at: updatedAt,
+    })
+  }
+  for (const row of live) {
+    if (row.parent_sid === null) continue
+    if (!keep.has(row.sid)) dao.softDeleteEntry(db, row.sid, updatedAt)
+  }
+  return { outline, parsed, hash }
+}
+
+/**
+ * 提交一次条目写入（create / update / section）。
+ * @returns {{sid, displayId, rev, file, lines, warnings, created, indexStale?, draftId?}}
+ */
+export function commitEntry(context, { action = 'create', target = {}, markdown, mode = 'replace', anchor = null, baseRev = null, reason, actor = {} } = {}) {
+  if (!String(reason ?? '').trim()) {
+    throw wbError(CODES.INVALID_CONTENT, '写操作必须带 reason（为什么改）。', { hint: '例如「补上换羽假的来历」。' })
+  }
+  const db = context.db
+  if (!db) throw wbError(CODES.INTERNAL_ERROR, '写路径需要库：请以读写模式打开工作区。')
+  const groupId = context.groupId
+  const warnings = []
+
+  // 写之前先把盘上的漂移收进索引：否则"手写的新文件"会被当成不存在而静默覆盖（18b）。
+  if (db) reconcile(context, { level: 'write' })
+
+  // ── 目标解析（子条目不能单独写：它住在父条目的文件里）──────────
+  let row = locateTarget(db, { groupId, sid: target.sid, category: target.category, subPath: target.subPath, name: target.name })
+  if (row?.parent_sid) {
+    const parent = dao.getEntryBySid(db, row.parent_sid)
+    throw wbError(CODES.INVALID_CONTENT, `「${row.name}」是子条目，不是独立条目。`, {
+      hint: `写它的父条目（sid ${parent?.sid}，名字「${parent?.name}」），在正文里用「## ${row.name}」段改它。`,
+      data: { parentSid: parent?.sid ?? null },
+    })
+  }
+  if (row && action === 'create') {
+    throw wbError(CODES.DUPLICATE_NAME, `「${row.name}」已经存在（${displayId(row)}），不能重复新建。`, {
+      hint: `要改它就用 action:"update" 并带 baseRev:${row.current_rev}；要新建同名但不同分类的条目，换 category 或 subPath。`,
+      data: { existing: { sid: row.sid, displayId: displayId(row), category: row.category_id, sectionPath: row.section_path, rev: row.current_rev } },
+    })
+  }
+  if (!row && action !== 'create') {
+    throw wbError(CODES.NOT_FOUND, `找不到条目：${target.name ?? target.sid ?? '(未给目标)'}`, {
+      hint: '先用 wb_search（mode:"index"）确认是否存在；确要新建就用 action:"create"。',
+      data: { target },
+    })
+  }
+
+  const categoryId = row ? row.category_id : normalizeCategory(target.category)
+  const subPath = row ? (row.section_path ? row.section_path.split('｜') : []) : (target.subPath ?? []).filter(Boolean)
+  const entryName = row ? row.name : safeSegment(target.name, { label: '条目名' })
+  if (!categoryId) {
+    throw wbError(CODES.INVALID_NAME, `分类不合法：${target.category ?? '(未给)'}`, {
+      hint: '合法分类 id 或中文名：world/世界观、geography/世界地理、species/种族与生命、organization/组织与势力、artifact/器物与技术、history/历史与事件、other/其他。',
+    })
+  }
+
+  const fileName = fileNameOf({ categoryId, subPath, name: entryName })
+  const fileRel = fileRelOf(context, fileName)
+  const fileAbs = fileAbsOf(context, fileName)
+
+  // ── ① 写租约 ───────────────────────────────────────────────
+  const lock = acquireLock({ lockFile: path.join(context.paths.logs, '.write.lock') })
+  try {
+    // ── ② 读旧文 + baseRev / hash 校验 ──────────────────────
+    const oldBuffer = readIf(fileAbs)
+    const oldText = oldBuffer ? oldBuffer.toString('utf8') : ''
+
+    // 盘上有同名文件、但索引里没有：先判断它是好是坏，绝不静默覆盖（验收 3）
+    if (!row && oldText.trim()) {
+      const strayParse = parseBody(oldText, { fileName })
+      if (!strayParse.ok || !strayParse.head) {
+        throw wbError(CODES.UNPARSABLE_TXT, `盘上的「${fileRel}」结构不合法，拒绝覆盖。`, {
+          hint: '先修好这个文件（第一行必须是「# 条目名」），或换一个条目名/分类新建。',
+          data: { file: fileRel, errors: strayParse.errors, snippet: oldText.split('\n').slice(0, 3).join('\n') },
+        })
+      }
+      throw wbError(CODES.NEEDS_DRAFT, `盘上已有「${strayParse.head.title}」，但它还没进索引。`, {
+        hint: '先 wb_read 让它对账入库（会分配 sid），之后再用 action:"update" 带 baseRev 改。',
+        data: { draftId: dumpRejected(context, { markdown: markdown, errors: ['目标文件已被占用'], name: entryName }) },
+      })
+    }
+
+    if (row) {
+      const currentRev = Number(row.current_rev ?? 0)
+      if (baseRev === null || baseRev === undefined) {
+        throw wbError(CODES.REV_CONFLICT, `「${entryName}」已存在（rev ${currentRev}），但这次写没有带 baseRev。`, {
+          hint: `先 wb_read 拿到 rev，再带 baseRev:${currentRev} 重写。`,
+          data: { currentRev, sid: row.sid },
+        })
+      }
+      if (Number(baseRev) !== currentRev) {
+        const conflictFile = conflictPackage(context, { entryKey: row.entry_key, sid: row.sid, baseRev, currentRev, oldText, newText: markdown, reason })
+        throw wbError(CODES.REV_CONFLICT, `「${entryName}」的 rev 已经变了：你手上是 ${baseRev}，现在是 ${currentRev}。`, {
+          hint: '重新 wb_read 拿最新正文再改。',
+          data: { currentRev, sid: row.sid, conflictFile },
+        })
+      }
+      if (row.hash && oldBuffer && contentHash(oldBuffer) !== row.hash) {
+        const conflictFile = conflictPackage(context, { entryKey: row.entry_key, sid: row.sid, baseRev, currentRev, oldText, newText: markdown, reason })
+        throw wbError(CODES.REV_CONFLICT, `「${entryName}」的 txt 在库外被改过（内容 hash 与索引不一致）。`, {
+          hint: '先 wb_read 看最新正文（读会自动对账），再决定怎么改。',
+          data: { currentRev, sid: row.sid, conflictFile },
+        })
+      }
+    } else if (baseRev !== null && baseRev !== undefined) {
+      warnings.push(warn('BASE_REV_IGNORED', '新建条目不需要 baseRev，已忽略。'))
+    }
+
+    // ── 正文（replace / section）────────────────────────────
+    const markdownChars = String(markdown ?? '').length
+    if (markdownChars > MAX_ENTRY_CHARS) {
+      throw wbError(CODES.TOO_LARGE, `单次写入 ${markdownChars} 字，超过上限 ${MAX_ENTRY_CHARS}。`, { hint: '拆成多次 wb_write，或用 wb_append 分片追加。' })
+    }
+    let nextText
+    if (mode === 'section') {
+      if (!anchor) throw wbError(CODES.INVALID_CONTENT, 'mode:"section" 需要 anchor（例如「详情」，或「生理结构/详情」）。')
+      const outline = outlineOf(oldText)
+      if (!outline.ok) throw wbError(CODES.UNPARSABLE_TXT, `盘上的文件解析失败：${fileRel}`)
+      const [childName, fieldName] = String(anchor).includes('/') ? String(anchor).split('/') : [null, String(anchor)]
+      const block = childName ? outline.children.find((c) => c.title === childName) : outline.head
+      if (!block) throw wbError(CODES.NOT_FOUND, `anchor 指向的子条目不存在：${childName}`, { hint: '先 wb_read{detail:"children"} 看有哪些子条目。' })
+      const next = replaceField(oldText, block, fieldName, markdown)
+      if (next === null) throw wbError(CODES.INVALID_CONTENT, `anchor 字段不存在：${fieldName}`, { hint: '合法字段：简介 / 详情 / 用户原文 / AI 补充。' })
+      nextText = normalizeText(next)
+    } else {
+      nextText = normalizeText(markdown)
+    }
+
+    // ── ③ 校验（失败什么都不写）─────────────────────────────
+    const parsedName = parseFileName(fileName)
+    if (!parsedName.ok) {
+      const draftId = dumpRejected(context, { markdown: nextText, errors: parsedName.errors, name: entryName })
+      throw wbError(CODES.INVALID_NAME, parsedName.errors.join('；'), { hint: '文件名由分类+子路径+条目名拼出；名字里有非法字符就会这样。', data: { draftId } })
+    }
+    const parsed = parseBody(nextText, { fileName })
+    const problems = [...parsed.errors]
+    if (!parsed.head) problems.push('正文第一行必须是「# 条目名」。')
+    else if (parsed.head.title !== entryName) {
+      problems.push(`正文第一行是「# ${parsed.head.title}」，与目标条目名「${entryName}」不一致（必须完全相同）。`)
+    }
+    if (problems.length > 0) {
+      const draftId = dumpRejected(context, { markdown: nextText, errors: problems, name: entryName })
+      throw wbError(CODES.INVALID_CONTENT, problems.join('；'), { hint: '修好 markdown 结构后重试；原文已存进草稿/_拒收。', data: { draftId } })
+    }
+
+    // ── ④ 写 txt（真相此刻更新）─────────────────────────────
+    ensureGroupDirsFor(context.paths, context.group) // 惰性建组目录（验收 31）
+    fs.mkdirSync(path.dirname(fileAbs), { recursive: true })
+    faulted('fs-fail', '在 rename 之前注入故障')
+    atomicWrite(fileAbs, nextText)
+    const stat = fs.statSync(fileAbs)
+
+    // 改名/移分类留下的旧文件：**先写新，最后再删旧**（A-09）
+    const staleAbs = row?.file && row.file !== fileRel ? assertInside(context.paths.docs, row.file) : null
+
+    faulted('txt-write', '在库事务之前注入故障')
+
+    // ── ⑤ 库事务 ────────────────────────────────────────────
+    const result = withWriteTx(db, () => {
+      faulted('db-fail', '写库时注入故障')
+      const sectionPath = subPath.join('｜')
+      const key = entryKeyOf({ groupId, categoryId, sectionPath, ancestorPath: '', name: entryName })
+      let topRow = row
+      let revived = false
+
+      if (!topRow) {
+        const soft = dao.getEntryByKey(db, key)
+        if (soft) {
+          // 软删同名复活：**沿用原 sid**（验收 6；UNIQUE 只能走 UPDATE）
+          dao.updateEntry(db, soft.sid, { deleted_at: null, file: fileRel, name: entryName, category_id: categoryId, section_path: sectionPath, updated_at: nowIso() })
+          topRow = dao.getEntryBySid(db, soft.sid)
+          revived = true
+          warnings.push(warn('REVIVED', `同名的软删条目已复活（沿用 sid ${soft.sid}）。`))
+        } else {
+          // reset 之后重建：台账里还留着这个 entry_key 的 sid，优先沿用（验收 45）
+          const fromLedger = db.prepare('SELECT sid FROM revisions WHERE entry_key=? AND sid IS NOT NULL ORDER BY rev DESC LIMIT 1').get(key)?.sid
+          const sid = fromLedger && !dao.getEntryBySid(db, fromLedger) ? fromLedger : newSid(db)
+          const categoryCode = ensureCategoryCode(db, groupId, categoryId, { now: () => nowIso() })
+          const fileCode = ensureFileCode(db, `sid:${sid}`, { now: () => nowIso() })
+          dao.insertEntry(db, {
+            sid,
+            entry_key: key,
+            group_id: groupId,
+            category_code: categoryCode,
+            file_code: fileCode,
+            name: entryName,
+            category_id: categoryId,
+            section_path: sectionPath,
+            parent_sid: null,
+            level: 1,
+            ord: 0,
+            file: fileRel,
+            start_line: 1,
+            end_line: 1,
+            brief: (parsed.head.summary ?? '').slice(0, 400),
+            mtime_ms: Math.round(stat.mtimeMs),
+            size: stat.size,
+            hash: contentHash(Buffer.from(nextText, 'utf8')),
+            created_at: nowIso(),
+            updated_at: nowIso(),
+            current_rev: 0,
+          })
+          topRow = dao.getEntryBySid(db, sid)
+        }
+      } else {
+        dao.updateEntry(db, topRow.sid, { file: fileRel, updated_at: nowIso() })
+        topRow = dao.getEntryBySid(db, topRow.sid)
+      }
+
+      // rev：既有的 +1；新建/复活从 1 起
+      const currentRev = Number(topRow.current_rev ?? 0)
+      const finalRev = row ? currentRev + 1 : Math.max(1, revived ? currentRev + 1 : 1)
+      dao.updateEntry(db, topRow.sid, { current_rev: finalRev, updated_at: nowIso() })
+
+      // 按文件重算全部存活行（父 + 子）
+      const { outline } = reprojectFile(db, { groupId, fileRel, text: nextText, stat })
+      for (const [index, child] of outline.children.entries()) {
+        const exists = dao.findChildEntry(db, { groupId, parentSid: topRow.sid, name: child.title, includeDeleted: true })
+        if (exists) {
+          if (exists.deleted_at) dao.updateEntry(db, exists.sid, { deleted_at: null, updated_at: nowIso() })
+          continue
+        }
+        dao.insertEntry(db, {
+          sid: newSid(db),
+          entry_key: entryKeyOf({ groupId, categoryId, sectionPath, ancestorPath: entryName, name: child.title }),
+          group_id: groupId,
+          category_code: topRow.category_code,
+          file_code: topRow.file_code,
+          name: child.title,
+          category_id: categoryId,
+          section_path: sectionPath,
+          parent_sid: topRow.sid,
+          level: 2,
+          ord: index,
+          file: fileRel,
+          start_line: child.startLine,
+          end_line: child.endLine,
+          brief: (parsed.children?.[index]?.summary ?? '').slice(0, 400),
+          mtime_ms: Math.round(stat.mtimeMs),
+          size: stat.size,
+          hash: contentHash(Buffer.from(nextText, 'utf8')),
+          created_at: nowIso(),
+          updated_at: nowIso(),
+          current_rev: finalRev,
+        })
+      }
+
+      const revision = appendRevision(db, {
+        action: 'write',
+        sid: topRow.sid,
+        entry_key: topRow.entry_key,
+        group_id: groupId,
+        field: mode === 'section' ? anchor : null,
+        before: oldText ? oldText.slice(0, 20000) : null,
+        after: nextText.slice(0, 20000),
+        reason,
+        parent_rev: row ? currentRev : null,
+        actor: actor.actor ?? 'agent',
+        session_id: actor.sessionId ?? null,
+        batch_id: actor.batchId ?? null,
+        origin: actor.origin ?? 'refine',
+        at: nowIso(),
+      })
+
+      for (const event of collectTimestampedEvents(nextText, [outline.head, ...outline.children])) {
+        dao.insertSourceEvent(db, { entry_key: topRow.entry_key, group_id: groupId, at: event.at, kind: event.kind, ref: event.ref, quote: null, confidence: 'exact', created_at: nowIso() })
+      }
+
+      return { sid: topRow.sid, rev: Number(revision.rev ?? finalRev) }
+    })
+
+    if (staleAbs) {
+      try {
+        fs.unlinkSync(staleAbs)
+      } catch {
+        warnings.push(warn('STALE_FILE', `旧文件删不掉（可能被占用）：${relPath(context, staleAbs)}`))
+      }
+    }
+
+    const topRow = dao.getEntryBySid(db, result.sid)
+    return {
+      sid: result.sid,
+      displayId: displayId(topRow),
+      rev: result.rev,
+      file: relPath(context, fileAbs),
+      lines: [topRow.start_line, topRow.end_line],
+      warnings,
+      created: !row,
+    }
+  } catch (error) {
+    if (error?.fault === 'db-fail') {
+      return {
+        sid: null,
+        displayId: null,
+        rev: null,
+        file: relPath(context, fileAbs),
+        lines: null,
+        warnings: [warn('INDEX_STALE', 'txt 已经写好，但索引更新失败：下次读会自动对账修正。'), ...warnings],
+        created: false,
+        indexStale: true,
+      }
+    }
+    throw error
+  } finally {
+    lock.release()
+  }
+}
+
+/** 移动：改名或换分类。sid 不变；只改前缀列与文件名，不重写正文内容。 */
+export function moveEntry(context, { sid, baseRev, newName = null, category = null, subPath = null, reason } = {}) {
+  if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '移动条目必须带 reason。')
+  const db = context.db
+  const groupId = context.groupId
+  const row = dao.getEntryBySidInGroup(db, sid, groupId)
+  if (!row) throw wbError(CODES.NOT_FOUND, `找不到 sid ${sid}。`, { hint: '先 wb_search{mode:"index"} 查 sid。' })
+  if (row.parent_sid) throw wbError(CODES.INVALID_CONTENT, '这是子条目，不能单独移动；动它的父条目。')
+  if (Number(baseRev) !== Number(row.current_rev)) {
+    throw wbError(CODES.REV_CONFLICT, `baseRev 与当前 rev 不符：你给 ${baseRev ?? '(未给)'}，现在是 ${row.current_rev}。`, { hint: '先 wb_read 拿最新 rev。', data: { currentRev: row.current_rev } })
+  }
+
+  const oldAbs = assertInside(context.paths.docs, row.file)
+  const raw = readIf(oldAbs)
+  if (!raw) throw wbError(CODES.NOT_FOUND, `条目对应的 txt 不存在：${row.file}`, { hint: '先让 wb_read 触发一次对账。' })
+  const oldText = raw.toString('utf8')
+
+  const nextCategory = category ? normalizeCategory(category) : row.category_id
+  if (!nextCategory) throw wbError(CODES.INVALID_NAME, `分类不合法：${category}`)
+  const nextSubPath = subPath ? (subPath ?? []).filter(Boolean) : row.section_path ? row.section_path.split('｜') : []
+  const nextName = newName ? safeSegment(newName, { label: '条目名' }) : row.name
+  const nextFileName = fileNameOf({ categoryId: nextCategory, subPath: nextSubPath, name: nextName })
+  const nextRel = fileRelOf(context, nextFileName)
+  const nextAbs = fileAbsOf(context, nextFileName)
+  if (nextRel === row.file && nextCategory === row.category_id) {
+    return { sid: row.sid, displayId: displayId(row), rev: row.current_rev, file: row.file, lines: [row.start_line, row.end_line], warnings: [warn('NO_CHANGE', '目标与现状一致，什么都没改。')], created: false }
+  }
+
+  const retitled = /^#\s+/m.test(oldText) ? oldText.replace(/^#\s+.*$/m, `# ${nextName}`) : `# ${nextName}\n${oldText}`
+  const lock = acquireLock({ lockFile: path.join(context.paths.logs, '.write.lock') })
+  try {
+    fs.mkdirSync(path.dirname(nextAbs), { recursive: true })
+    atomicWrite(nextAbs, retitled) // 先写新
+    const stat = fs.statSync(nextAbs)
+    const result = withWriteTx(db, () => {
+      const categoryCode = ensureCategoryCode(db, groupId, nextCategory, { now: () => nowIso() })
+      const currentRev = Number(row.current_rev ?? 0) + 1
+      dao.updateEntry(db, row.sid, {
+        name: nextName,
+        category_id: nextCategory,
+        category_code: categoryCode,
+        section_path: nextSubPath.join('｜'),
+        file: nextRel,
+        start_line: 1,
+        end_line: 1,
+        mtime_ms: Math.round(stat.mtimeMs),
+        size: stat.size,
+        hash: contentHash(Buffer.from(retitled, 'utf8')),
+        updated_at: nowIso(),
+        current_rev: currentRev,
+      })
+      db.prepare('UPDATE entries SET file=? WHERE parent_sid=?').run(nextRel, row.sid)
+      reprojectFile(db, { groupId, fileRel: nextRel, text: retitled, stat })
+      const revision = appendRevision(db, {
+        action: 'move',
+        sid: row.sid,
+        entry_key: row.entry_key,
+        group_id: groupId,
+        field: 'name/category',
+        before: `${row.category_id}/${row.name} @ ${row.file}`,
+        after: `${nextCategory}/${nextName} @ ${nextRel}`,
+        reason,
+        actor: 'agent',
+        at: nowIso(),
+      })
+      return { rev: Number(revision.rev ?? currentRev) }
+    })
+    // 最后删旧（崩在中间时对账只会看到"新文件多了一篇"，不会判成"删条目"错位）
+    try {
+      fs.unlinkSync(oldAbs)
+    } catch {
+      /* 已被 rename 走 */
+    }
+    const fresh = dao.getEntryBySid(db, row.sid)
+    return { sid: fresh.sid, displayId: displayId(fresh), rev: result.rev, file: nextRel, lines: [fresh.start_line, fresh.end_line], warnings: [], created: false }
+  } finally {
+    lock.release()
+  }
+}
