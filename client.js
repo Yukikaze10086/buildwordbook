@@ -340,6 +340,23 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
 .wb-choice.peak{border-color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-bg-layer-2)}
 .wb-choice.peak strong{color:var(--dsw-alias-state-error-primary)}
 .wb-choice.off{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-layer-2)}
+/* ── 悬浮导入面板（H5 式浮层）：自己的浮层，不挤占窄栏 ── */
+.wb-overlay{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);padding:16px}
+.wb-modal{display:flex;flex-direction:column;width:min(760px,94vw);height:min(640px,88vh);background:var(--dsw-alias-bg-base);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);box-shadow:0 12px 40px rgba(0,0,0,.35);overflow:hidden}
+.wb-modalHead{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:.5px solid var(--dsw-alias-border-l3);flex:none}
+.wb-modalTitle{font:var(--dsw-font-xs-13);font-weight:600}
+.wb-tabs{display:flex;gap:6px;padding:8px 10px 0;flex:none}
+.wb-tab{height:26px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);cursor:pointer}
+.wb-tab.on{color:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}
+.wb-modalBody{flex:1;min-height:0;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+.wb-drop{flex:1;min-height:120px;display:flex;align-items:center;justify-content:center;text-align:center;border:1px dashed var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);padding:10px;cursor:pointer}
+.wb-drop:hover{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-secondary)}
+.wb-fileList{display:flex;flex-direction:column;gap:2px;max-height:140px;overflow:auto;margin-top:2px}
+.wb-grp{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);padding:8px;display:flex;flex-direction:column;gap:6px}
+.wb-grpHead{display:flex;align-items:center;gap:6px}
+.wb-modalFoot{display:flex;align-items:center;gap:6px;padding:8px 10px;border-top:.5px solid var(--dsw-alias-border-l3);flex:none}
+.wb-tonePeak{color:var(--dsw-alias-state-error-primary);font-weight:600}
+.wb-toneOffpeak{color:var(--dsw-alias-state-success-primary);font-weight:600}
 /* v1.3：绿 = 现在做这一步**没有额外代价**（低谷立即执行 / 保存待执行文件）。
    注意：A 和 B **都不消耗 token** —— 面板只跑脚本，花 token 的是 agent 落笔那一刻。
    颜色描述的是「什么时候交给 agent 更划算」，不是「面板花不花钱」。 */
@@ -1022,6 +1039,13 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       const [runMode, setRunMode] = React.useState('full')
       /** 条目文档的「快速打开窗口」 */
       const [docsQuickOpen, setDocsQuickOpen] = React.useState(false)
+      /** 悬浮导入面板：是否打开、当前页签、语料组、链接行、正在导入 */
+      const [importOpen, setImportOpen] = React.useState(false)
+      const [importTab, setImportTab] = React.useState('file')
+      /** 默认那一块（不填名字 = 落到当前组）；「创建分组」才生成「新建语料组N」 */
+      const [importGroups, setImportGroups] = React.useState([{ id: 0, name: '', files: [] }])
+      const [importLinks, setImportLinks] = React.useState([{ url: '', name: '' }])
+      const [importBusy, setImportBusy] = React.useState(null)
       const [prompt, setPrompt] = React.useState('')
       const [promptTouched, setPromptTouched] = React.useState(false)
       /* bookPath / setBookPath 随「校验并渲染」输入框一起移除（v1.6.4）——
@@ -2274,7 +2298,37 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
             : h('p', { className: 'wb-hint', key: 'vir' }, '还没有校验报告。点「校验整组」跑一次 —— 零 token，纯脚本。'),
         )
 
-        /* ══ 三、高级设置：10 个功能开关 + 阶段记录 ══ */
+        /**
+         * 设置（用户 2026-11-25 定版）：照 2.0 的设置页分成**基础设置**与**高级功能**。
+         *
+         *   基础设置 = 面板行为（警告 / 工作日志 / 生成后自动打开）+ 基础功能开关（默认开）
+         *   高级功能 = 思维导图 / 知识图谱 / 设定演变 / 确定性校验（**默认关**）
+         *
+         * 两套开关存在两个文件里，别混：
+         *   面板行为 → 工作区/工作日志/settings.json（`src/panel/settings.mjs`）
+         *   能力开关 → 工作区/工作日志/features.json（`src/core/features.mjs`，agent 也受它约束）
+         */
+        const panelSettings = result.settings ?? {}
+        const panelToggle = [
+          ['warnings', '启用警告', '高峰期提醒、校验告警、升级提示；关掉之后面板不再提醒（判据仍然算，只是不弹）'],
+          ['logs', '生成工作日志', '写 工作区/工作日志/ 下的 引用历史.md / 来源核对表.md / 任务书.md'],
+          ['autoOpen', '生成后自动打开文件夹', '导出世界书 / 导图写完后，自动弹出所在文件夹'],
+        ]
+        const savePanelSetting = async (patch) => {
+          const data = await callAction('settings', { patch, cwd: workspaceRef.current ?? undefined }, sidOf())
+          const p = pickPayload(data) ?? data ?? {}
+          if (data?.ok === false || p?.ok === false) {
+            setNotice(`设置没保存：${p.message ?? p.error ?? '未知原因'}`)
+            return
+          }
+          if (Array.isArray(p.rejected) && p.rejected.length > 0) {
+            setNotice(`这几项没生效：${p.rejected.join('、')}`)
+            return
+          }
+          setState((s) => ({ ...s, result: mergeResult(s.result, { settings: p.settings ?? {} }) }))
+          setNotice(`已保存：${(p.changed ?? []).join('、') || '无变化'}`)
+        }
+
         const FEATURE_LABELS = {
           read: ['读条目', 'wb_read：按行区间读正文（带水印与 rev）'],
           search: ['搜设定', 'wb_search：正文搜索 / 主表浏览'],
@@ -2282,11 +2336,13 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
           delete: ['删条目', 'wb_delete：软删进 草稿/.已删/，可恢复'],
           append: ['分片追加', 'wb_append：单片 ≤2000 字，抗截断'],
           export: ['导出世界书', 'wb_export：html / json / markdown，只回路径'],
-          mindmap: ['导出导图', 'wb_mindmap：html / mermaid / freemind / md / json'],
+          mindmap: ['思维导图', 'wb_mindmap：html / mermaid / freemind / md / json'],
           graph: ['知识图谱', 'wb_graph：16 条上位关系；开启还要求组内已有条目'],
-          evolution: ['演变时间线', 'wb_evolution：从台账 / 来源事件 / 变体取时间戳'],
+          evolution: ['设定演变', 'wb_evolution：从台账 / 来源事件 / 变体取时间戳，排「萌发→扩充→定型」'],
           validate: ['确定性校验', 'wb_validate：结构 / 引用 / 同名 / 空字段 / 未归类'],
         }
+        const BASIC_FEATURES = ['read', 'search', 'write', 'delete', 'append', 'export']
+        const ADVANCED_FEATURES = ['mindmap', 'graph', 'evolution', 'validate']
         const foldRow = ({ label, checked, onToggle, body }) =>
           h(
             'details',
@@ -2304,43 +2360,55 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
             ),
             h('div', { className: 'wb-setRowBody' }, body),
           )
-        const featureKeys = Array.isArray(result.featureOrder) && result.featureOrder.length ? result.featureOrder : Object.keys(FEATURE_LABELS)
-        const featureOn = featureKeys.filter((key) => result.features?.[key] === true).length
+        const featureRow = (key) => {
+          const [label, desc] = FEATURE_LABELS[key] ?? [key, '']
+          return foldRow({
+            label,
+            checked: result.features?.[key] === true,
+            onToggle: (v) => void setSetting({ [key]: v }),
+            body: [h('span', { className: 'wb-switchDesc' }, desc)],
+          })
+        }
+        const basicOn = BASIC_FEATURES.filter((key) => result.features?.[key] === true).length
+        const advancedOn = ADVANCED_FEATURES.filter((key) => result.features?.[key] === true).length
+
+        const basicCard = h(
+          Card,
+          {
+            key: 'basic',
+            title: '基础设置',
+            hint: '默认全开。上面三项只影响面板怎么提醒、怎么写日志；下面三项是 agent 的基础能力（关掉之后工具会回 FEATURE_DISABLED）。',
+          },
+          h('div', { className: 'wb-fieldLabel', key: 'h1', style: { marginBottom: '2px' } }, '面板行为'),
+          ...panelToggle.map(([key, label, desc]) =>
+            foldRow({
+              label,
+              checked: panelSettings[key] !== false,
+              onToggle: (v) => void savePanelSetting({ [key]: v }),
+              body: [h('span', { className: 'wb-switchDesc' }, desc)],
+            }),
+          ),
+          h('div', { className: 'wb-fieldLabel', key: 'h2', style: { marginTop: '10px', marginBottom: '2px' } }, `基础功能（已开 ${basicOn} / ${BASIC_FEATURES.length}）`),
+          ...BASIC_FEATURES.map(featureRow),
+        )
+
         const advancedCard = h(
           Card,
           {
             key: 'advanced',
-            title: '高级设置',
-            hint: '这 10 个开关是真的：写进 工作区/工作日志/features.json，工具入口逐个断言。关掉的能力 agent 调不到（回 FEATURE_DISABLED）。',
+            title: '高级功能',
+            hint: '**默认关闭**（用户裁决）。这些能力会显著改变产出与成本：关着的时候 agent 调不到（回 FEATURE_DISABLED），开着时全量运行会一并执行。',
           },
-          sectionHead('h-features', `功能开关（已开 ${featureOn} / ${featureKeys.length}）`),
-          ...featureKeys.map((key) => {
-            const [label, desc] = FEATURE_LABELS[key] ?? [key, '']
-            return foldRow({
-              label,
-              checked: result.features?.[key] === true,
-              onToggle: (v) => void setSetting({ [key]: v }),
-              body: [h('span', { className: 'wb-switchDesc' }, desc)],
-            })
-          }),
-          sectionHead('h-log', '阶段记录'),
-          Array.isArray(result.log) && result.log.length
-            ? h(
-                Fold,
-                { key: 'log', summary: `最近 ${result.log.length} 条 —— 点这里展开/收起` },
-                h(
-                  'div',
-                  { className: 'wb-p', style: { marginTop: '6px' } },
-                  result.log
-                    .slice(-10)
-                    .map((l) => `${String(l.at ?? '').slice(11, 19)}  ${PHASE_LABEL[l.phase] ?? l.phase}${fmtLogDetail(l.detail)}`)
-                    .join('\n'),
-                ),
-              )
-            : h('p', { className: 'wb-hint', key: 'nolog' }, '2.1 没有状态机，所以没有阶段记录可看（2.0 的那份来自投料流水线）。'),
+          h('div', { className: 'wb-fieldLabel', key: 'h3', style: { marginBottom: '2px' } }, `已开 ${advancedOn} / ${ADVANCED_FEATURES.length}`),
+          ...ADVANCED_FEATURES.map(featureRow),
+          h(
+            'p',
+            { className: 'wb-cardHint', key: 'note', style: { marginTop: '8px', marginBottom: 0 } },
+            '写到 工作区/工作日志/features.json；工具入口逐个断言。关掉 mindmap 之后 `wb_mindmap` 会直接拒绝，不是"静默不产出"。',
+          ),
         )
 
-        /* ══ 四、其他（留位） ══ */
+        /* ══ 其他（留位） ══ */
         const QA_CHAT_URL = 'https://chat.deepseek.com/share/z1zvy4t5sswwuy27nm'
         const otherCard = h(
           Card,
@@ -2372,8 +2440,8 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
           ),
         )
 
-        // 顺序就是 P1 定的那个：提示词 → 普通设置 → 高级设置 → 其他
-        const settingsCards = [promptCard, normalCard, advancedCard, otherCard]
+        // 顺序：提示词 → 基础设置 → 高级功能 → 普通设置（路径/索引/结果）→ 其他
+        const settingsCards = [promptCard, basicCard, advancedCard, normalCard, otherCard]
         const cards = h('div', { className: 'wb-cards' }, settingsCards)
 
         return h(
@@ -2434,18 +2502,20 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       const emptyStep = (label, key) => h('span', { className: 'wb-step', key }, label)
 
       /**
-       * ① 载入（用户 2026-11-25 定版）：**三控件同行** —— 当前组 / 检查工作区 / 生成清单。
+       * ① 载入（用户 2026-11-25 定版）：
        *
-       * 关键交互：`生成清单` 与 `提交确认` 是**同一个按钮位**的双态控件（不是两个并排按钮）。
-       * 点「生成清单」→ 扫描 + 清单展开 → 按钮就地变成「提交确认」；提交成功后再变回来。
+       *   `[当前组 ▾]  [检查工作区 → 导入文件]  [智能导入]  [生成清单 ⇄ 提交确认]`
        *
-       * 清单按**组**分节、每节可折叠（用户要求）。每行给两个引用数字：
-       *   · 引用 N 次        —— 台账累计（每次确认 +1，改名/移动靠内容指纹认亲）
-       *   · 被 M 条设定引用  —— 现有 设定条目/*.txt 里「用户原文」定位符命中它的篇数
+       * · 「检查工作区」建完就**变成「导入文件」**（同一个控件位，状态推进）；
+       * · 「导入文件」唤出**悬浮面板**（填入链接 / 填入文件）；
+       * · 「智能导入」直接打开同一面板的**文件页**（拖进来就自动识别、复制进工作区）；
+       * · 「生成清单 ⇄ 提交确认」是双态控件：清单展开后就地变成「提交确认」。
+       *
+       * 面板本身不依赖 agent：拖文件、填链接、建组、扫清单、算价格，全是它自己干的。
        */
       const groupList = Array.isArray(result.groups) ? result.groups : []
       const currentGid = result.group?.gid ?? null
-      // `inventory` 在上面「结果派生」那一段已经声明过（= result.inventory），这里直接复用
+      // `inventory` 在上面「结果派生」那一段已经声明过（= result.inventory），这里复用
       const invGroups = Array.isArray(inventory?.groups) ? inventory.groups : []
       const invEntries = invGroups.flatMap((group) => group.entries ?? [])
       const listOpen = Boolean(inventory) && inventoryOpen
@@ -2459,12 +2529,74 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
           setNotice(`绑定组失败：${data.message ?? data.error ?? '未知原因'}`)
           return
         }
-        setNotice(`已绑定到组 ${gid}（本会话的读写在落到这个组）。`)
+        setNotice(`已绑定到组 ${gid}（本会话的读写都落到这个组）。`)
         void refresh()
         void loadBook()
       }
 
-      /** 生成清单：扫 大肥鱼仓库/ → 清单（含引用次数与新增/历史）。 */
+      const openImport = (tab = 'file') => {
+        setImportTab(tab)
+        setImportOpen(true)
+      }
+
+      /** 读拖进来的文件：>12MB 直接拒（面板不替用户做"大文件切片"这件事）。 */
+      const readDroppedFiles = (fileList) =>
+        Promise.all(
+          Array.from(fileList ?? []).map(
+            (f) =>
+              new Promise((resolve) => {
+                if (typeof FileReader === 'undefined') return resolve({ name: f.name, error: '当前环境没有 FileReader' })
+                if (f.size > 12 * 1024 * 1024) return resolve({ name: f.name, error: '超过 12MB' })
+                const reader = new FileReader()
+                reader.onload = () => resolve({ name: f.name, size: f.size, data: String(reader.result ?? '').split(',')[1] ?? '' })
+                reader.onerror = () => resolve({ name: f.name, error: '读取失败' })
+                reader.readAsDataURL(f)
+              }),
+          ),
+        )
+
+      const addFilesToGroup = async (groupId, fileList) => {
+        if (!fileList || fileList.length === 0) return
+        const results = await readDroppedFiles(fileList)
+        const good = results.filter((r) => !r.error && r.data)
+        setImportGroups((groups) => groups.map((g) => (g.id === groupId ? { ...g, files: [...g.files, ...good] } : g)))
+        const bad = results.filter((r) => r.error)
+        if (bad.length) setNotice(`有 ${bad.length} 个文件读不进来：${bad.map((b) => `${b.name}（${b.error}）`).join('、')}`)
+      }
+
+      /** 「创建分组」：置顶 + 变成可填名字的输入框 + 下面多一块拖入区（用户指定的交互）。 */
+      const addImportGroup = () => {
+        setImportGroups((groups) => {
+          const nextId = groups.reduce((n, g) => Math.max(n, g.id), 0) + 1
+          return [{ id: nextId, name: `新建语料组${nextId}`, files: [] }, ...groups]
+        })
+      }
+
+      const submitImport = async () => {
+        if (importBusy) return
+        setImportBusy('import')
+        const groups = importGroups
+          .filter((g) => g.files.length > 0)
+          .map((g) => ({ name: (g.name || `新建语料组${g.id}`).trim(), files: g.files.map((f) => ({ name: f.name, data: f.data })) }))
+        const links = importLinks.filter((l) => l.url.trim()).map((l) => ({ url: l.url.trim(), name: l.name.trim() }))
+        const data = await callAction('import', { groups, links }, sidOf())
+        setImportBusy(null)
+        const p = pickPayload(data) ?? data ?? {}
+        if (data?.ok === false || p?.ok === false) {
+          setNotice(`导入失败：${p.message ?? p.error ?? p.hint ?? '未知原因'}`)
+          return
+        }
+        setImportOpen(false)
+        setImportGroups([{ id: 1, name: '新建语料组1', files: [] }])
+        setImportLinks([{ url: '', name: '' }])
+        setNotice(
+          `已导入 ${p.counts?.files ?? 0} 个文件、${p.counts?.links ?? 0} 条链接` +
+            `${p.counts?.groups ? `，新建 ${p.counts.groups} 个语料组` : ''}。${p.next ?? '点「生成清单」把它们列出来。'}`,
+        )
+        void refresh()
+      }
+
+      /** 生成清单：扫 大肥鱼仓库/ → 清单（含引用次数、新增/历史、体量与价格）。 */
       const runScan = async () => {
         const data = await run('scan')
         const p = pickPayload(data) ?? {}
@@ -2476,7 +2608,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         const total = p.inventory?.entries?.length ?? 0
         setNotice(
           total === 0
-            ? p.next ?? '没扫到来源：把资料放进 大肥鱼仓库/投递/ 或写进链接清单。'
+            ? p.next ?? '没扫到来源：点「导入文件」把资料放进来，或写进 大肥鱼仓库/链接清单.txt。'
             : `已生成清单：${total} 项（新增 ${p.inventory?.counts?.fresh ?? 0} / 历史 ${p.inventory?.counts?.historical ?? 0}）。勾选后点同一个按钮「提交确认」。`,
         )
       }
@@ -2504,13 +2636,8 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       }
 
       const scanButtonLabel =
-        busy === 'scan'
-          ? '扫描中…'
-          : busy === 'confirm'
-            ? '提交中…'
-            : listOpen
-              ? '提交确认'
-              : '生成清单'
+        busy === 'scan' ? '扫描中…' : busy === 'confirm' ? '提交中…' : listOpen ? '提交确认' : '生成清单'
+      const checkedSelectable = invEntries.filter((e) => e.selectable !== false && checked[e.id] === true).length
 
       zones.push(
         h(
@@ -2519,7 +2646,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
           h(
             'div',
             { className: 'wb-actions wb-three', style: { marginTop: 0 } },
-            // 控件一：当前组（D-25：组绑定只由面板写）
+            // 控件一：当前组
             h(
               'select',
               {
@@ -2533,27 +2660,45 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
                 ? groupList.map((g) => h('option', { key: g.gid, value: g.gid }, `${g.gid} · ${g.name}`))
                 : [h('option', { key: 'none', value: '' }, currentGid ? `${currentGid}（未列出）` : '（还没有库）')]),
             ),
-            // 控件二：检查工作区（幂等，不删任何文件；**不自动变身「打开仓库」** —— 用户要求三控件固定）
+            // 控件二：检查工作区 →（建好后）导入文件
             h(
               'button',
               {
                 className: 'wb-btn',
                 disabled: busy !== null,
-                title: '缺什么建什么，一次建齐工作区目录（幂等，不删任何文件）；点几次都安全',
-                onClick: () => void checkAndCreate(),
+                title: wsReady ? '打开悬浮导入面板：填链接 / 拖文件（也可以直接把文件拖进来）' : '缺什么建什么，一次建齐工作区目录（幂等，不删任何文件）',
+                onClick: () => (wsReady ? openImport('link') : void checkAndCreate()),
               },
-              busy === 'check_workspace' ? '检查中…' : '检查工作区',
+              busy === 'check_workspace' ? '检查中…' : wsReady ? '导入文件' : '检查工作区',
             ),
-            // 控件三：生成清单 ⇄ 提交确认（同一个按钮位）
+            // 控件三：生成清单 ⇄ 提交确认
             h(
               'button',
               {
                 className: 'wb-btn primary',
-                disabled: busy !== null || (listOpen && invEntries.filter((e) => e.selectable !== false && checked[e.id] === true).length === 0),
-                title: listOpen ? '把勾选的来源写成「来源清单」+ 引用台账（判层从此有依据）' : '扫 大肥鱼仓库/ 下的资料与链接清单，生成可勾选的清单',
+                disabled: busy !== null || (listOpen && checkedSelectable === 0),
+                title: listOpen
+                  ? '把勾选的来源写成「来源清单」+ 引用台账（判层从此有依据）'
+                  : '扫 大肥鱼仓库/ 下的资料与链接，生成可勾选的清单，并算出体量与价格',
                 onClick: () => void (listOpen ? submitConfirm() : runScan()),
               },
               scanButtonLabel,
+            ),
+          ),
+          // 「智能导入」单独一行：直接进文件页（拖进来就识别），不占三控件的位置
+          h(
+            'div',
+            { className: 'wb-toolbar', style: { marginTop: '6px' } },
+            h(
+              'button',
+              { className: 'wb-btn', disabled: busy !== null, title: '把文件拖进虚线区 → 自动识别并按组复制到 大肥鱼仓库/投递/', onClick: () => openImport('file') },
+              '智能导入（拖文件建组）',
+            ),
+            h('button', { className: 'wb-btn', disabled: busy !== null || !wsReady, onClick: () => void openDir(repoDir, '打开大肥鱼仓库') }, '打开本地文件夹'),
+            h(
+              'span',
+              { className: 'wb-hint', style: { margin: 0 } },
+              '语料扁平放 大肥鱼仓库/投递/；分组由导入时的「语料组」决定，记在 工作日志/来源分组.json。',
             ),
           ),
           // 清单：按组分节、可折叠
@@ -2621,40 +2766,38 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
                 ),
               )
             : null,
-          h(
-            'div',
-            { className: 'wb-toolbar', key: 'why1bar', style: { marginTop: '6px' } },
-            h('button', { className: 'wb-btn', disabled: busy !== null || !wsReady, onClick: () => void openDir(repoDir, '打开大肥鱼仓库') }, '打开仓库'),
-            h(
-              'span',
-              { className: 'wb-hint', style: { margin: 0 } },
-              '资料放 大肥鱼仓库/投递/（扁平放即可，分组由「提交确认」记进 工作日志/来源分组.json）；链接写 大肥鱼仓库/链接清单.txt，一行一个。',
-            ),
-          ),
         ),
       )
-      /** 区域3 的「用编辑器打开」：先按 sid 读出条目文档，拿它的绝对路径再交给远端通道。 */
-      const openEntryExternally = async (sid) => {
-        const doc = await openDoc(sid)
-        if (doc?.file) void openFile(doc.file, '打开条目文档')
-        else setNotice('条目文档读取失败 —— 看「快速打开窗口」里的错误提示。')
-      }
-
       /**
-       * ② 执行（用户 2026-11-25 定版）：**左右分栏** —— 左信息、右方案。
+       * ② 执行（用户 2026-11-25 定版）：沿用 2.0 的**左右分栏 + 设计语言** ——
+       * 左边摆事实，右边做决定。
        *
-       * 左：当前组 / 已确认来源 / 新增·历史 / 条目数 / 最近导出 / 校验状态（一眼看全，不用点开折叠）。
-       * 右：三张方案卡（轻量 / 全量 / 增量）+ 「生成指令」。
+       * 左（信息栏，五格，都是"现在跑这笔活要付多少"）：
+       *   组名 · 时段（高峰红 / 低价绿 + 还有多久变价）· 价格预期 · 待处理体量 · 文件状态
+       * 右（方案卡）：轻量 / 全量 / 增量 + 生成指令。
        *
-       * ⚠️ 面板**唤不醒 agent**（2.0/2.1 一致）：右侧产出的是**任务书 + 可复制指令**。
-       * 三种模式的区别见 开发文档/01-设计/面板-三区布局与投料回流-2026-11-25.md。
+       * 这些数**在「生成清单」时就一次算好**（`scan` 回包里带 `offpeak` / `estimate` / `fileStatus`），
+       * 所以这里没有「校验整组」「打开条目目录」——它们不属于这一格。
        */
-      const confirmedCount = Number.isFinite(result.confirmed) ? result.confirmed : 0
-      const freshCount = Number.isFinite(result.fresh) ? result.fresh : 0
-      const historicalCount = Number.isFinite(result.historical) ? result.historical : 0
-      const hasProducts = bookReady
-      /** 增量在本地没有产物时会降级为全量 —— 卡片上必须先说清，别让 agent 事后猜。 */
-      const incrementalDegrades = docsCount === 0 || !hasProducts
+      const offpeak = result.offpeak ?? null
+      const estimate = result.estimate ?? null
+      const fileStatus = result.fileStatus ?? null
+      const sizeBytes = Number.isFinite(estimate?.counts?.bytes) ? estimate.counts.bytes : null
+      const totalTokens = Number.isFinite(estimate?.counts?.totalTokens) ? estimate.counts.totalTokens : null
+      const costOff = Number.isFinite(estimate?.cost?.offpeak) ? estimate.cost.offpeak : null
+      const costPeak = Number.isFinite(estimate?.cost?.peak) ? estimate.cost.peak : null
+      const peakMultiplier = Number.isFinite(estimate?.cost?.peakMultiplier) ? estimate.cost.peakMultiplier : null
+      const peakTone = offpeak?.isPeak === true
+      const toneClass = offpeak ? (peakTone ? 'wb-tonePeak' : 'wb-toneOffpeak') : ''
+      /** 增量在本地没有产物时会降级为全量 —— 卡片上先写清，别让 agent 事后猜。 */
+      const incrementalDegrades = docsCount === 0 || !bookReady
+      const modeCards = [
+        ['light', '轻量运行', '不做来源归纳与溯源分层，直接出稿；**不保证可靠性**，最省 token。'],
+        ['full', '全量运行', '按设计意图走完全部步骤；高级功能开着时一并执行（图谱 / 演变时间线）。'],
+        ['incremental', '增量运行', incrementalDegrades ? '本地还没有产物 → **本次会自动按全量执行**。' : '只更新受影响条目，不重写已有正文。'],
+      ]
+      const instruction = typeof result.instruction === 'string' ? result.instruction : ''
+      const taskPath = typeof result.taskPath === 'string' ? result.taskPath : null
 
       /** 生成任务书（三种模式之一）：写 大肥鱼工作室/任务书.md，回一段可复制指令。 */
       const generateInstruction = async (mode) => {
@@ -2671,50 +2814,62 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         )
       }
 
-      const modeCards = [
-        ['light', '轻量运行', '不做来源归纳与溯源分层，直接出稿；**不保证可靠性**，最省 token。'],
-        ['full', '全量运行', '按设计意图走完全部步骤；高级功能开着时一并执行（图谱 / 演变时间线）。'],
-        ['incremental', '增量运行', incrementalDegrades ? '本地还没有产物 → **本次会自动按全量执行**。' : '只更新受影响条目，不重写已有正文。'],
-      ]
-      const instruction = typeof result.instruction === 'string' ? result.instruction : ''
-      const taskPath = typeof result.taskPath === 'string' ? result.taskPath : null
-
       const infoZone = h(
         Zone,
         { key: 'info', title: '执行概览' },
         h(
           'div',
           { className: 'wb-grid' },
-          h('div', { className: 'wb-k', key: 'k1' }, '当前组'),
-          h('div', { className: 'wb-v', key: 'v1' }, currentGid ? `${currentGid} · ${result.group?.name ?? ''}` : '—'),
-          h('div', { className: 'wb-k', key: 'k2' }, '已确认来源'),
-          h('div', { className: 'wb-v', key: 'v2' }, confirmedCount ? `${confirmedCount} 项` : '还没确认'),
-          h('div', { className: 'wb-k', key: 'k3' }, '新增 / 历史'),
-          h('div', { className: 'wb-v', key: 'v3' }, confirmedCount ? `${freshCount} / ${historicalCount}` : '—'),
-          h('div', { className: 'wb-k', key: 'k4' }, '现有条目'),
-          h('div', { className: 'wb-v', key: 'v4' }, `${docsCount} 篇`),
-          h('div', { className: 'wb-k', key: 'k5' }, '最近导出'),
-          h('div', { className: 'wb-v', key: 'v5' }, hasProducts ? '已生成成品' : '还没导出'),
-          h('div', { className: 'wb-k', key: 'k6' }, '校验'),
-          h('div', { className: 'wb-v', key: 'v6' }, validationText ? '有报告（见下方）' : '还没跑'),
-        ),
-        h(
-          'div',
-          { className: 'wb-toolbar', style: { marginTop: '8px' } },
+          h('div', { className: 'wb-k', key: 'k1' }, '组名'),
+          h('div', { className: 'wb-v', key: 'v1' }, currentGid ? `${currentGid} · ${result.group?.name ?? '（默认组）'}` : '（默认组）'),
+          h('div', { className: 'wb-k', key: 'k2' }, '时段'),
           h(
-            'button',
-            { className: 'wb-btn', disabled: busy !== null, title: '按条目文档做确定性校验：结构 / 引用 / 同名 / 空字段 / 未归类（零 token）', onClick: () => void validateAll() },
-            busy === 'verify_store' ? '校验中…' : '校验整组',
+            'div',
+            { className: `wb-v ${toneClass}`, key: 'v2', title: offpeak ? `北京时间 ${offpeak.nowIso}` : '' },
+            offpeak
+              ? offpeak.headline
+              : '—（点「生成清单」算一次）',
           ),
-          h('button', { className: 'wb-btn', disabled: busy !== null || !docsDir, onClick: () => void openDir(docsDir, '打开设定条目目录') }, '打开条目目录'),
+          h('div', { className: 'wb-k', key: 'k3' }, '价格预期'),
+          h(
+            'div',
+            { className: 'wb-v', key: 'v3' },
+            costOff !== null
+              ? `低价 ¥${costOff} / 高峰 ¥${costPeak}${peakMultiplier ? `（高峰贵 ${peakMultiplier} 倍）` : ''}`
+              : '—（点「生成清单」自动算）',
+          ),
+          h('div', { className: 'wb-k', key: 'k4' }, '待处理体量'),
+          h(
+            'div',
+            { className: 'wb-v', key: 'v4' },
+            sizeBytes !== null
+              ? `${fmtBytes(sizeBytes)} · ≈ ${fmtNum(totalTokens)} token`
+              : '—（点「生成清单」自动算）',
+          ),
+          h('div', { className: 'wb-k', key: 'k5' }, '文件状态'),
+          h(
+            'div',
+            { className: 'wb-v', key: 'v5' },
+            fileStatus
+              ? `历史 ${fileStatus.historical} · 新增 ${fileStatus.fresh}（共 ${fileStatus.total}）`
+              : '—（点「生成清单」自动算）',
+          ),
         ),
-        validationText
+        peakTone
           ? h(
-              Fold,
-              { key: 'vr', style: { marginTop: '6px' }, summary: '校验报告 —— 点这里展开/收起' },
-              h('pre', { className: 'wb-code', style: { marginTop: '6px', whiteSpace: 'pre-wrap' } }, validationText),
+              'p',
+              { className: 'wb-warn', key: 'peakWarn', style: { marginTop: '8px', marginBottom: 0 } },
+              `⚠ 现在是高峰期：同样的活要贵 ${peakMultiplier ?? '数'} 倍。建议等 ${offpeak?.remainLabel ?? '一段'} 后再跑。`,
             )
-          : h('p', { className: 'wb-hint', key: 'vir' }, '还没有校验报告。点「校验整组」跑一次 —— 零 token，纯脚本。'),
+          : null,
+        estimate
+          ? h(
+              'p',
+              { className: 'wb-hint', key: 'estNote' },
+              `${estimate.caveat ?? '预计值'} 口径：输入 ×${estimate.factors?.inputFactor ?? '—'}、输出 ×${estimate.factors?.outputFactor ?? '—'}；` +
+                `单价取 deepseek-flash（元/百万 token）输入 ${estimate.cost?.model ?? ''}。`,
+            )
+          : null,
       )
 
       const decideZone = h(
@@ -2741,8 +2896,8 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
             'button',
             {
               className: 'wb-btn primary',
-              disabled: busy !== null || confirmedCount === 0,
-              title: confirmedCount ? '按所选方案写一份任务书（大肥鱼工作室/任务书.md）并给出可复制指令' : '先提交确认来源',
+              disabled: busy !== null || (Number.isFinite(result.confirmed) ? result.confirmed : 0) === 0,
+              title: '按所选方案写一份任务书（大肥鱼工作室/任务书.md）并给出可复制指令',
               onClick: () => void generateInstruction(runMode),
             },
             busy === 'task' ? '生成中…' : '生成指令',
@@ -2762,18 +2917,225 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
           : h(
               'p',
               { className: 'wb-hint', key: 'noins' },
-              confirmedCount === 0
-                ? '先在上面的 ① 载入里「生成清单 → 提交确认」，这里才有可执行的方案。'
-                : '选一种方案，点「生成指令」。面板只产出任务书与指令，正文由会话里的 agent 写。',
+              '先在上面 ① 里「生成清单 → 提交确认」，这里才有可执行的方案。面板只产出任务书与指令，正文由会话里的 agent 写。',
             ),
       )
 
-      const goZone = h(
-        Zone,
-        { key: 'go', title: '② 执行' },
-        h('div', { className: 'wb-pair', key: 'pair' }, infoZone, decideZone),
-      )
-      zones.push(goZone)
+      zones.push(h(Zone, { key: 'go', title: '② 执行' }, h('div', { className: 'wb-pair', key: 'pair' }, infoZone, decideZone)))
+
+      /**
+       * 悬浮导入面板（H5 式浮层）：顶层两个页签「填入链接」/「填入文件」。
+       *
+       * 用户 2026-11-25 的口述：
+       *   · 填入链接：逐条填 URL，并可以给链接起个名字（替代 URL 显示名）；
+       *   · 填入文件：上半是拖入区（识别用户拖进来的原始语料，自动复制进工作区），
+       *     下半是「创建分组」——点它，它自己**上移置顶**并变成可填名字的输入框，
+       *     下方多出一块新的拖入区；不填名字就按「新建语料组1/2/3…」递次命名；
+       *   · 「打开本地文件夹」也搬到这里。
+       */
+      const fileInputRef = React.useState(() => ({ current: null }))[0]
+      const importModal = !importOpen
+        ? null
+        : h(
+            'div',
+            {
+              className: 'wb-overlay',
+              key: 'import',
+              onClick: (ev) => {
+                if (ev.target === ev.currentTarget) setImportOpen(false)
+              },
+            },
+            h(
+              'div',
+              { className: 'wb-modal', onClick: (ev) => ev.stopPropagation() },
+              h(
+                'div',
+                { className: 'wb-modalHead' },
+                h('span', { className: 'wb-modalTitle' }, '智能导入'),
+                h('span', { className: 'wb-meta' }, `目标：${relPath(repoDir, workspaceRef.current)}/投递/`),
+                h('span', { style: { flex: 1 } }),
+                h('button', { className: 'wb-btn', onClick: () => setImportOpen(false) }, '关闭 ✕'),
+              ),
+              h(
+                'div',
+                { className: 'wb-tabs' },
+                h(
+                  'button',
+                  { className: `wb-tab${importTab === 'link' ? ' on' : ''}`, onClick: () => setImportTab('link') },
+                  '填入链接',
+                ),
+                h(
+                  'button',
+                  { className: `wb-tab${importTab === 'file' ? ' on' : ''}`, onClick: () => setImportTab('file') },
+                  '填入文件',
+                ),
+              ),
+              h(
+                'div',
+                { className: 'wb-modalBody' },
+                // 隐藏的 file input：所有拖入区共用（点哪个区就把 target 指过去）
+                h('input', {
+                  type: 'file',
+                  multiple: true,
+                  style: { display: 'none' },
+                  ref: (el) => {
+                    fileInputRef.current = el
+                  },
+                  onChange: (ev) => {
+                    const target = importTargetIdRef.current ?? importGroups[0]?.id
+                    void addFilesToGroup(target, ev.target.files)
+                    ev.target.value = ''
+                  },
+                }),
+                importTab === 'link'
+                  ? [
+                      ...importLinks.map((link, i) =>
+                        h(
+                          'div',
+                          { className: 'wb-row', key: `l${i}`, style: { gap: '6px' } },
+                          h('input', {
+                            className: 'wb-input',
+                            style: { flex: 2 },
+                            placeholder: 'https://…（一行一个链接）',
+                            value: link.url,
+                            onChange: (ev) => setImportLinks((list) => list.map((it, j) => (j === i ? { ...it, url: ev.target.value } : it))),
+                          }),
+                          h('input', {
+                            className: 'wb-input',
+                            style: { flex: 1 },
+                            placeholder: '给它起个名（可不填）',
+                            value: link.name,
+                            onChange: (ev) => setImportLinks((list) => list.map((it, j) => (j === i ? { ...it, name: ev.target.value } : it))),
+                          }),
+                          h(
+                            'button',
+                            {
+                              className: 'wb-btn',
+                              disabled: importLinks.length <= 1,
+                              onClick: () => setImportLinks((list) => list.filter((_, j) => j !== i)),
+                            },
+                            '删除',
+                          ),
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { className: 'wb-toolbar' },
+                        h('button', { className: 'wb-btn', onClick: () => setImportLinks((list) => [...list, { url: '', name: '' }]) }, '＋ 再加一条'),
+                        h(
+                          'span',
+                          { className: 'wb-hint', style: { margin: 0 } },
+                          '链接会追加进 大肥鱼仓库/链接清单.txt（重复的自动跳过），你起的名字记在工作日志/链接名称.json，清单里就用这个名字显示。',
+                        ),
+                      ),
+                    ]
+                  : [
+                      h(
+                        'div',
+                        { className: 'wb-toolbar' },
+                        h('button', { className: 'wb-btn primary', onClick: () => addImportGroup() }, '＋ 创建分组'),
+                        h(
+                          'span',
+                          { className: 'wb-hint', style: { margin: 0 } },
+                          '点了之后它会置顶并变成名字输入框，下面多出一块拖入区；不填名字就按「新建语料组N」递次命名。',
+                        ),
+                      ),
+                      ...importGroups.map((group) =>
+                        h(
+                          'div',
+                          { className: 'wb-grp', key: `g${group.id}` },
+                          h(
+                            'div',
+                            { className: 'wb-grpHead' },
+                            h('input', {
+                              className: 'wb-input',
+                              style: { flex: 1 },
+                              placeholder: '不填 = 未分组（落到当前组）',
+                              value: group.name,
+                              onChange: (ev) =>
+                                setImportGroups((list) => list.map((it) => (it.id === group.id ? { ...it, name: ev.target.value } : it))),
+                            }),
+                            h('span', { className: 'wb-meta' }, `${group.files.length} 个文件`),
+                            h(
+                              'button',
+                              {
+                                className: 'wb-btn',
+                                disabled: importGroups.length <= 1,
+                                onClick: () => setImportGroups((list) => list.filter((it) => it.id !== group.id)),
+                              },
+                              '删除组',
+                            ),
+                          ),
+                          h(
+                            'div',
+                            {
+                              className: 'wb-drop',
+                              onDragOver: (ev) => ev.preventDefault(),
+                              onDrop: (ev) => {
+                                ev.preventDefault()
+                                void addFilesToGroup(group.id, ev.dataTransfer?.files)
+                              },
+                              onClick: () => {
+                                importTargetIdRef.current = group.id
+                                fileInputRef.current?.click()
+                              },
+                              title: '把文件拖进来，或点一下选择文件（单文件 ≤12MB）',
+                            },
+                            group.files.length
+                              ? h(
+                                  'div',
+                                  { className: 'wb-fileList', style: { width: '100%' } },
+                                  ...group.files.map((f, i) =>
+                                    h(
+                                      'div',
+                                      { className: 'wb-row', key: `${f.name}-${i}` },
+                                      h('span', { className: 'wb-name' }, f.name),
+                                      h('span', { className: 'wb-meta' }, fmtBytes(f.size ?? 0)),
+                                      h(
+                                        'button',
+                                        {
+                                          className: 'wb-btn',
+                                          onClick: (ev) => {
+                                            ev.stopPropagation()
+                                            setImportGroups((list) =>
+                                              list.map((it) => (it.id === group.id ? { ...it, files: it.files.filter((_, j) => j !== i) } : it)),
+                                            )
+                                          },
+                                        },
+                                        '移除',
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : h('span', null, '把文件拖到这里（或点一下选择）—— 已识别的文件会先列在这里，点「导入」才真正复制进工作区'),
+                          ),
+                        ),
+                      ),
+                    ],
+              ),
+              h(
+                'div',
+                { className: 'wb-modalFoot' },
+                h(
+                  'button',
+                  { className: 'wb-btn', disabled: busy !== null || !wsReady, onClick: () => void openDir(repoDir, '打开大肥鱼仓库') },
+                  '打开本地文件夹',
+                ),
+                h(
+                  'span',
+                  { className: 'wb-meta' },
+                  `待导入：${importGroups.reduce((n, g) => n + g.files.length, 0)} 个文件 · ${importLinks.filter((l) => l.url.trim()).length} 条链接`,
+                ),
+                h('span', { style: { flex: 1 } }),
+                h('button', { className: 'wb-btn', onClick: () => setImportOpen(false) }, '取消'),
+                h(
+                  'button',
+                  { className: 'wb-btn primary', disabled: importBusy !== null, onClick: () => void submitImport() },
+                  importBusy === 'import' ? '导入中…' : '导入',
+                ),
+              ),
+            ),
+          )
       // ── ③ 产出 ──
       // 三行：世界书（打开 / 导出 HTML）、思维导图（生成 / 打开）、条目文档（打开 / 融合预览）。
       // 每行四段：名字 + 短引导 → 按钮 → **一句功能简介（≤20 字）** → 完整路径（弱色，单独一行）。
@@ -3004,6 +3366,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         h('style', null, CSS),
         header,
         h('div', { className: 'wb-body' }, notice ? h('div', { className: 'wb-warn', key: 'notice' }, notice) : null, zones),
+        importModal,
       )
     }
 

@@ -217,6 +217,28 @@ const RENDER_POPULATED = {
     confirmed: 3,
     fresh: 2,
     historical: 1,
+    // 区域2：生成清单时自动算出来的四组数（时段 / 价格 / 体量 / 文件状态）
+    offpeak: {
+      isPeak: true,
+      tone: 'peak',
+      nowIso: '2026-11-25T10:00:00+08:00',
+      hhmm: '10:00',
+      weekdayLabel: '周三',
+      remainMs: 7200000,
+      changeAt: 1795579200000,
+      remainLabel: '2 小时 0 分',
+      nextStateLabel: '低价时段',
+      headline: '高峰期，还剩 2 小时 0 分',
+      canWait: false,
+    },
+    estimate: {
+      caveat: '预计值（启发式）',
+      counts: { files: 2, urls: 1, bytes: 41994, baseTokens: 10582, inputTokens: 23281, outputTokens: 6350, totalTokens: 29631 },
+      cost: { currency: 'CNY', model: 'deepseek-flash', offpeak: 0.0487, peak: 0.0974, peakMultiplier: 2 },
+      factors: { inputFactor: 2.2, outputFactor: 0.6 },
+    },
+    fileStatus: { total: 3, fresh: 2, historical: 1, files: 2, urls: 1, currentGroupTotal: 2 },
+    settings: { warnings: true, logs: true, autoOpen: true },
     instruction: '# 世界书任务书 · 全量运行\n\n## 来源清单\n- [user-material] 大肥鱼仓库/投递/稿子.txt',
     taskPath: '大肥鱼工作室/任务书.md',
     // 区域1：按组分节的清单（含「引用 N 次 / 被 M 条设定引用 / 新增·历史」）
@@ -254,6 +276,8 @@ const STATE_NEEDLE = "React.useState({ busy: null, error: null, phase: 'idle', r
 /** 清单默认收起、快速打开窗口默认关 —— populated 场景要强制打开，否则区域1 的行/分节根本没渲染过。 */
 const INVENTORY_NEEDLE = 'const [inventoryOpen, setInventoryOpen] = React.useState(false)'
 const DOCS_NEEDLE = 'const [docsQuickOpen, setDocsQuickOpen] = React.useState(false)'
+/** 悬浮导入面板默认关着；populated 场景要打开，否则浮层一次都没渲染过。 */
+const IMPORT_NEEDLE = 'const [importOpen, setImportOpen] = React.useState(false)'
 
 /**
  * 把一个场景渲染一遍，返回去重后的问题列表（空 = 干净）。
@@ -269,9 +293,11 @@ function renderScenario(source, { scenario, view }) {
     patched = patched.replace(STATE_NEEDLE, `React.useState(${JSON.stringify(RENDER_POPULATED)})`)
     if (!patched.includes(INVENTORY_NEEDLE)) return ['找不到 inventoryOpen 的 useState 字面量，渲染烟雾需要更新']
     if (!patched.includes(DOCS_NEEDLE)) return ['找不到 docsQuickOpen 的 useState 字面量，渲染烟雾需要更新']
+    if (!patched.includes(IMPORT_NEEDLE)) return ['找不到 importOpen 的 useState 字面量，渲染烟雾需要更新']
     patched = patched
       .replace(INVENTORY_NEEDLE, 'const [inventoryOpen, setInventoryOpen] = React.useState(true)')
       .replace(DOCS_NEEDLE, 'const [docsQuickOpen, setDocsQuickOpen] = React.useState(true)')
+      .replace(IMPORT_NEEDLE, 'const [importOpen, setImportOpen] = React.useState(true)')
   }
   const body = makeRenderHarness(patched)
   if (typeof body !== 'function') return ['没抓到正文组件（slots.register 的 name 变了）']

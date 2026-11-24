@@ -1,0 +1,101 @@
+// 面板设置（与「功能开关」分开的两件事）。
+//
+// 分界：
+//   · `工作日志/features.json`（`src/core/features.mjs`）= **能力开关**：关掉之后 agent 也调不到，
+//     回 `FEATURE_DISABLED`。这是「高级功能」（思维导图 / 知识图谱 / 设定演变 …）。
+//   · `工作日志/settings.json`（本文件）= **面板行为**：警告、工作日志、自动打开文件夹、
+//     时段窗口。它只影响面板怎么提醒、怎么写日志，不影响工具能不能用。
+//
+// 为什么分开：把"要不要提醒你高峰"和"agent 能不能调 wb_mindmap"塞进同一个文件，
+// 迟早会出现"我只是不想看警告，结果导图导出被关掉了"。
+import fs from 'node:fs'
+import path from 'node:path'
+import { DEFAULT_PEAK_WINDOWS, DEFAULT_HOLIDAYS, parseWindows, parseHolidays } from './offpeak.mjs'
+
+export const SETTINGS_FILE = 'settings.json'
+
+/**
+ * **基础设置，默认全开**（用户 2026-11-25 的裁决）。
+ *
+ * `peakWindows` / `holidays` 留空 = 用内置的北京时间表（不是"没有高峰"）。
+ */
+export const DEFAULT_PANEL_SETTINGS = Object.freeze({
+  /** 启用警告：高峰期提示 + 校验告警 + 升级提示 */
+  warnings: true,
+  /** 生成工作日志（引用历史.md / 来源核对表.md / 任务书.md） */
+  logs: true,
+  /** 成品生成后自动打开所在文件夹（2.0 是固定 3 秒后打开，这里做成可关） */
+  autoOpen: true,
+  /** 高峰窗口，形如 ['09:00-12:00', '14:00-18:00']；空数组 = 用内置表 */
+  peakWindows: [],
+  /** 法定节假日（该日整天低价），形如 ['2026-01-01']；空数组 = 用内置表 */
+  holidays: [],
+})
+
+const KNOWN = Object.freeze(Object.keys(DEFAULT_PANEL_SETTINGS))
+
+const VALIDATORS = {
+  warnings: (v) => typeof v === 'boolean',
+  logs: (v) => typeof v === 'boolean',
+  autoOpen: (v) => typeof v === 'boolean',
+  peakWindows: (v) => Array.isArray(v) && v.every((x) => typeof x === 'string'),
+  holidays: (v) => Array.isArray(v) && v.every((x) => typeof x === 'string'),
+}
+
+export function settingsPath(paths) {
+  return path.join(paths.logs, SETTINGS_FILE)
+}
+
+/** 读设置：永远回字段齐全的对象（缺省即默认），坏文件当默认。 */
+export function loadPanelSettings(paths) {
+  const base = { ...DEFAULT_PANEL_SETTINGS }
+  let raw
+  try {
+    raw = JSON.parse(fs.readFileSync(settingsPath(paths), 'utf8'))
+  } catch {
+    return { settings: base, exists: false, broken: false }
+  }
+  if (!raw || typeof raw !== 'object') return { settings: base, exists: true, broken: true }
+  for (const key of KNOWN) {
+    if (VALIDATORS[key](raw[key])) base[key] = raw[key]
+  }
+  return { settings: base, exists: true, broken: false }
+}
+
+/**
+ * 写设置（整包 patch）：只收认识的键与合法类型，不合法的进 `rejected`。
+ *
+ * 回执照实分三份（面板据此显示"改了哪些 / 哪些没生效"），不合并成一句"已保存"。
+ */
+export function savePanelSettings(paths, patch = {}) {
+  const before = loadPanelSettings(paths).settings
+  const next = { ...before }
+  const changed = []
+  const rejected = []
+  for (const [key, value] of Object.entries(patch ?? {})) {
+    if (!KNOWN.includes(key) || !VALIDATORS[key](value)) {
+      rejected.push(key)
+      continue
+    }
+    if (before[key] !== value) changed.push(key)
+    next[key] = value
+  }
+  const file = settingsPath(paths)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = `${file}.tmp-${process.pid}`
+  fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+  fs.renameSync(tmp, file)
+  return { settings: next, changed, rejected, file }
+}
+
+/**
+ * 面板判时段用的窗口表：设置的覆盖优先，留空回落内置表。
+ * @returns {{peakWindows: Array<[number,number]>, holidays: string[], fromSettings: boolean}}
+ */
+export function effectiveWindows(settings) {
+  const fromSettings = Array.isArray(settings?.peakWindows) && settings.peakWindows.length > 0
+  const peakWindows = fromSettings ? parseWindows(settings.peakWindows, DEFAULT_PEAK_WINDOWS) : DEFAULT_PEAK_WINDOWS
+  const holidayFromSettings = Array.isArray(settings?.holidays) && settings.holidays.length > 0
+  const holidays = holidayFromSettings ? parseHolidays(settings.holidays, DEFAULT_HOLIDAYS) : DEFAULT_HOLIDAYS
+  return { peakWindows, holidays, fromSettings: fromSettings || holidayFromSettings }
+}

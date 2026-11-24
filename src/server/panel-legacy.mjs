@@ -59,6 +59,10 @@ export const PIPELINE_ALIASES = Object.freeze({
   confirm: 'confirm',
   task: 'task',
   pipeline: 'pipeline',
+  /** 用户 2026-11-25：智能导入（拖文件 / 填链接 / 建语料组） */
+  import: 'import',
+  /** 面板基础设置（警告 / 工作日志 / 自动打开 / 时段窗口）；高级功能走 features.json */
+  settings: 'settings',
 })
 
 /** 2.0 动作名 → 2.1 动作名（保留 / 降级 / 合并的 13 条）。 */

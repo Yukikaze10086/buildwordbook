@@ -199,7 +199,8 @@ export const suite = {
 
     /* ── 导出：路径约束与"不动成品" ─────────────────────── */
     {
-      const ws = await makeWorkspace({ name: 'export' })
+      // mindmap 自 2026-11-25 起属「高级功能，默认关」——这块要验导出，所以显式打开它。
+      const ws = await makeWorkspace({ name: 'export', features: { read: true, search: true, write: true, export: true, mindmap: true } })
       try {
         const plugin = await bootPlugin({ dataDir: ws.dataDir })
         await plugin.call('wb_write', { action: 'create', target: { category: 'species', name: '天使' }, markdown: docText({ title: '天使' }), reason: '导出用' }, { cwd: ws.cwd, sessionId: ws.sessionId })

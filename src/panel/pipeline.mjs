@@ -15,7 +15,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { REPO_INBOX_NAME, relativeToWorkspace } from '../workspace-layout.mjs'
 import { discoverCorpus } from '../workspace-corpus.mjs'
-import { groupOptions } from '../core/groups.mjs'
+import { groupOptions, createGroup } from '../core/groups.mjs'
 import { wbError, CODES } from '../core/envelope.mjs'
 import { profileFile } from './inventory.mjs'
 import {
@@ -29,12 +29,17 @@ import {
   findHistoryMatch,
 } from './history.mjs'
 import { countEntryRefs } from './refs.mjs'
+import { estimateSources } from '../estimate.mjs'
+import { statusForPanel } from './offpeak.mjs'
+import { loadPanelSettings, effectiveWindows } from './settings.mjs'
 
 /** 状态文件名（都在 `工作日志/` 下）。 */
 export const INVENTORY_FILE = '清单.json'
 export const MANIFEST_FILE = '来源清单.json'
 export const GROUP_MAP_FILE = '来源分组.json'
 export const CHECKLIST_MD_FILE = '来源核对表.md'
+/** 链接的自定义名称（url → 用户起的名）。链接清单里只有 URL，名字放这里。 */
+export const LINK_NAMES_FILE = '链接名称.json'
 
 export function pipelinePaths(paths) {
   return {
@@ -44,6 +49,7 @@ export function pipelinePaths(paths) {
     historyMd: path.join(paths.logs, HISTORY_MD_FILE),
     groupMap: path.join(paths.logs, GROUP_MAP_FILE),
     checklist: path.join(paths.logs, CHECKLIST_MD_FILE),
+    linkNames: path.join(paths.logs, LINK_NAMES_FILE),
     task: paths.task,
   }
 }
@@ -87,6 +93,18 @@ function normKey(file) {
   return path.resolve(String(file ?? '')).replace(/\\/g, '/').toLowerCase()
 }
 
+/**
+ * 把「映射文件里写的路径」统一成绝对再比。
+ *
+ * 为什么要这一步：映射文件里存的是**相对工作区**的路径（工作区可以整体搬走），
+ * 而 `path.resolve()` 对相对路径用的是**宿主进程的 cwd**（profile / 插件目录），
+ * 两边永远对不上 —— 症状就是"导入时分了组，生成清单却全落到默认组"。
+ */
+function absKeyOf(cwd, file) {
+  const raw = String(file ?? '')
+  return path.isAbsolute(raw) ? normKey(raw) : normKey(path.join(cwd, raw))
+}
+
 function relOf(cwd, file) {
   return path.relative(cwd, file).split(path.sep).join('/')
 }
@@ -125,7 +143,7 @@ function groupOfFile(context, file, groupMap) {
   }
   const key = normKey(file)
   for (const [gid, group] of Object.entries(groupMap.groups ?? {})) {
-    if (Array.isArray(group?.files) && group.files.some((f) => normKey(f) === key)) return gid
+    if (Array.isArray(group?.files) && group.files.some((f) => absKeyOf(context.cwd, f) === key)) return gid
   }
   return context.groupId
 }
@@ -183,12 +201,14 @@ export function scanSources(context) {
     })
   }
 
+  const linkNames = readJson(paths.linkNames) ?? {}
   for (const url of discovery.links.urls) {
-    const previous = findHistoryMatch(history, { kind: 'url', url, label: url })
+    const displayName = typeof linkNames[url] === 'string' && linkNames[url].trim() ? linkNames[url].trim() : url
+    const previous = findHistoryMatch(history, { kind: 'url', url, label: displayName })
     entries.push({
       id: `url:${url}`,
       kind: 'url',
-      label: url,
+      label: displayName,
       url,
       relPath: null,
       bytes: null,
@@ -252,7 +272,7 @@ export function scanSources(context) {
     const bucket = groupMap.groups[entry.gid] ?? { name: groupNameOf(groups, entry.gid), files: [] }
     bucket.name = bucket.name || groupNameOf(groups, entry.gid)
     const list = Array.isArray(bucket.files) ? bucket.files : []
-    if (!list.some((f) => normKey(f) === normKey(entry.path))) list.push(relOf(context.cwd, entry.path))
+    if (!list.some((f) => absKeyOf(context.cwd, f) === normKey(entry.path))) list.push(relOf(context.cwd, entry.path))
     bucket.files = list
     groupMap.groups[entry.gid] = bucket
   }
@@ -284,8 +304,41 @@ export function scanSources(context) {
   }
   writeJson(paths.inventory, inventory)
 
+  // 区域2 要的四组数：组 / 时段 / 价格 / 体量 · 文件状态。
+  // 全部在「生成清单」这一步算好（用户要求：点生成清单就自动出数，不再单独点估算）。
+  const settings = loadPanelSettings(context.paths).settings
+  const windows = effectiveWindows(settings)
+  // 整份清单（跨组）才是"待处理语料"：提交确认时可以一次勾多个组。
+  const counted = entries.filter((e) => e.kind !== 'invalid')
+  const allFiles = counted.filter((e) => e.kind === 'file').map((e) => e.path)
+  const allUrls = counted.filter((e) => e.kind === 'url').map((e) => e.url)
+  const estimate = estimateSources({ files: allFiles, urls: allUrls })
+  const offpeak = statusForPanel({ peakWindows: windows.peakWindows, holidays: windows.holidays })
+  const byGroup = sections.map((section) => ({
+    gid: section.gid,
+    name: section.name,
+    total: section.entries.filter((e) => e.kind !== 'invalid').length,
+    fresh: section.entries.filter((e) => e.kind !== 'invalid' && e.status === 'new').length,
+    historical: section.entries.filter((e) => e.kind !== 'invalid' && e.status === 'history').length,
+    bytes: section.entries.filter((e) => e.kind === 'file').reduce((n, e) => n + (e.bytes ?? 0), 0),
+  }))
+  const fileStatus = {
+    total: counted.length,
+    fresh: counted.filter((e) => e.status === 'new').length,
+    historical: counted.filter((e) => e.status === 'history').length,
+    files: allFiles.length,
+    urls: allUrls.length,
+    /** 当前组的条目数（面板拿它和总数并列显示） */
+    currentGroupTotal: counted.filter((e) => e.gid === context.groupId).length,
+    byGroup,
+  }
+
   return {
     ok: true,
+    estimate: { ...estimate, scope: 'all-groups' },
+    offpeak,
+    fileStatus,
+    settings: { warnings: settings.warnings, logs: settings.logs, autoOpen: settings.autoOpen },
     // 面板按 2.0 的 `p.inventory.entries` 读（read 点不需要再改），
     // `groups` 是这一轮新加的「按组分节 + 可折叠」数据。
     inventory,
@@ -560,9 +613,13 @@ export function pipelineStatus(context) {
   const historical = Array.isArray(inventory?.entries)
     ? inventory.entries.filter((e) => e.kind !== 'invalid' && e.status === 'history').length
     : 0
+  const settings = loadPanelSettings(context.paths).settings
+  const windows = effectiveWindows(settings)
   return {
     ok: true,
     group: { gid: context.groupId, name: context.group?.name ?? '' },
+    offpeak: statusForPanel({ peakWindows: windows.peakWindows, holidays: windows.holidays }),
+    settings: { warnings: settings.warnings, logs: settings.logs, autoOpen: settings.autoOpen },
     entries,
     hasProducts,
     confirmed,
@@ -588,3 +645,149 @@ export function pipelineStatus(context) {
 }
 
 export { normKey, relOf }
+
+/* --------------------------- 导入（拖文件 / 填链接） --------------------------- */
+
+const MAX_IMPORT_BYTES = 12 * 1024 * 1024
+
+/** 收一个用户给的文件名：只留安全字符，保留扩展名，超长截断。 */
+export function safeImportName(raw, fallback = '语料.txt') {
+  const base = String(raw ?? '').split(/[\\/]/).pop() ?? ''
+  const cleaned = base
+    .replace(/[\u0000-\u001f:<>"|?*]/g, '')
+    .replace(/\uFF5C/g, '')
+    .replace(/^[.\s]+/, '')
+    .replace(/[.\s]+$/, '')
+    .trim()
+  const name = cleaned || fallback
+  if (name.length <= 120) return name
+  const ext = path.extname(name).slice(0, 16)
+  return name.slice(0, Math.max(1, 120 - ext.length)) + ext
+}
+
+/** 同名不覆盖：`稿子.txt` → `稿子-2.txt`。 */
+function uniqueName(dir, name) {
+  const ext = path.extname(name)
+  const stem = ext ? name.slice(0, -ext.length) : name
+  let candidate = name
+  let n = 2
+  while (fs.existsSync(path.join(dir, candidate))) {
+    candidate = `${stem}-${n}${ext}`
+    n += 1
+    if (n > 999) throw wbError(CODES.INVALID_NAME, `同名文件太多：${name}`)
+  }
+  return candidate
+}
+
+/**
+ * 面板的「智能导入」：把用户拖进来的语料与链接落到工作区。
+ *
+ * 用户裁决（2026-11-25）：语料**扁平**放 `大肥鱼仓库/投递/`，分组只体现在
+ * `工作日志/来源分组.json` 里 —— 所以这里不做"按组分子目录"。
+ *
+ * @param {{files?: Array<{name?: string, data?: string, group?: string|null}>, links?: Array<{url?: string, name?: string, group?: string|null}>, createGroup?: string|null}} input
+ */
+export function importSources(context, input = {}) {
+  const paths = pipelinePaths(context.paths)
+  const inbox = context.paths.repoInbox
+  fs.mkdirSync(inbox, { recursive: true })
+
+  const imported = []
+  const skipped = []
+  const importedLinks = []
+  const createdGroups = []
+  const groupMap = loadGroupMap(paths.groupMap)
+
+  /** 组名 → gid（同名复用，不重复建）。 */
+  const gidForGroup = (name) => {
+    const clean = String(name ?? '').trim()
+    if (!clean) return context.groupId
+    const existing = groupOptions(context.db).find((g) => g.name === clean)
+    if (existing) return existing.gid
+    const created = createGroup({ db: context.db, name: clean })
+    createdGroups.push(created)
+    return created.gid
+  }
+
+  /** 一份文件落盘 + 记进分组映射。 */
+  const writeOne = (file, gid) => {
+    const rawData = String(file?.data ?? '')
+    if (!rawData) {
+      skipped.push({ name: file?.name ?? '（未命名）', reason: '没有内容' })
+      return
+    }
+    const bytes = Buffer.from(rawData, 'base64')
+    if (bytes.length === 0) {
+      skipped.push({ name: file?.name ?? '（未命名）', reason: '内容为空' })
+      return
+    }
+    if (bytes.length > MAX_IMPORT_BYTES) {
+      skipped.push({ name: file?.name ?? '（未命名）', reason: `超过 ${Math.round(MAX_IMPORT_BYTES / 1024 / 1024)}MB 上限` })
+      return
+    }
+    const name = uniqueName(inbox, safeImportName(file?.name))
+    const abs = path.join(inbox, name)
+    fs.writeFileSync(abs, bytes)
+    imported.push({ name, relPath: relOf(context.cwd, abs), bytes: bytes.length, gid })
+    const bucket = groupMap.groups[gid] ?? { name: groupNameOf(groupOptions(context.db), gid), files: [] }
+    bucket.files = Array.isArray(bucket.files) ? bucket.files : []
+    bucket.files.push(relOf(context.cwd, abs))
+    groupMap.groups[gid] = bucket
+  }
+
+  // 1) 分组导入（面板「填入文件」页的每一块拖入区）
+  const groups = Array.isArray(input.groups) ? input.groups : []
+  for (const group of groups) {
+    const gid = gidForGroup(group?.name)
+    for (const file of Array.isArray(group?.files) ? group.files : []) writeOne(file, gid)
+  }
+  // 2) 不分组（或直接给 group gid）的文件
+  const flatGid = typeof input.group === 'string' && input.group ? input.group : context.groupId
+  for (const file of Array.isArray(input.files) ? input.files : []) writeOne(file, flatGid)
+
+  // 3) 链接：写进 链接清单.txt（去重）+ 名字进 链接名称.json
+  const linksFile = context.paths.linksFile
+  const existingText = fs.existsSync(linksFile) ? fs.readFileSync(linksFile, 'utf8') : ''
+  const existingUrls = new Set(
+    existingText
+      .split(/\r?\n/)
+      .map((line) => /https?:\/\/[^\s<>"'）)】]+/.exec(line)?.[0])
+      .filter(Boolean),
+  )
+  const linkNames = readJson(paths.linkNames) ?? {}
+  const appended = []
+  for (const link of Array.isArray(input.links) ? input.links : []) {
+    const url = String(link?.url ?? '').trim()
+    if (!/^https?:\/\/[^\s<>"']+$/.test(url)) {
+      skipped.push({ name: link?.name ?? url ?? '（未命名链接）', reason: '不是合法的 http(s) 链接' })
+      continue
+    }
+    const display = String(link?.name ?? '').trim()
+    if (display) linkNames[url] = display
+    importedLinks.push({ url, name: display || url })
+    if (!existingUrls.has(url)) {
+      appended.push(url)
+      existingUrls.add(url)
+    }
+  }
+  if (appended.length > 0) {
+    const nextText = `${existingText}${existingText && !existingText.endsWith('\n') ? '\n' : ''}${appended.join('\n')}\n`
+    fs.writeFileSync(linksFile, nextText, 'utf8')
+  }
+  if (Object.keys(linkNames).length > 0) writeJson(paths.linkNames, linkNames)
+  saveGroupMap(paths.groupMap, groupMap)
+
+  return {
+    ok: true,
+    imported,
+    links: importedLinks,
+    skipped,
+    createdGroups,
+    counts: { files: imported.length, links: importedLinks.length, skipped: skipped.length, groups: createdGroups.length },
+    next:
+      imported.length + importedLinks.length === 0
+        ? '没有导入任何东西：把文件拖进虚线区，或在「填入链接」里粘贴链接。'
+        : '导入完成。点「生成清单」把这些语料列成可勾选的清单。',
+  }
+}
+

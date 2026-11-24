@@ -1,6 +1,6 @@
 // 功能开关（施工 §7）：`工作区/工作日志/features.json`，启动读一次。
 //
-// 默认：read/search/write/delete/append/export/mindmap 开；graph/evolution/validate 关。
+// 默认：read/search/write/delete/append/export 开（基础功能）；mindmap/graph/evolution/validate 关（高级功能）。
 // 关着调用 → FEATURE_DISABLED + hint 指"先开哪个"。
 // 写入者（A-24）：面板的开关动作与 `features.json` 手改都生效——这里**每次读盘**，
 // 不做长缓存，代价是每个工具入口读一个几百字节的文件。
@@ -9,13 +9,15 @@ import path from 'node:path'
 import { wbError, CODES } from './envelope.mjs'
 
 export const DEFAULT_FEATURES = Object.freeze({
+  // 基础功能：默认开
   read: true,
   search: true,
   write: true,
   delete: true,
   append: true,
   export: true,
-  mindmap: true,
+  // 高级功能：默认关（用户 2026-11-25 裁决 —— 思维导图 / 知识图谱 / 设定演变 / 确定性校验）
+  mindmap: false,
   graph: false,
   evolution: false,
   validate: false,
