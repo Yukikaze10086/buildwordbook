@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.9'
+    const CLIENT_BUILD = '2026-11-25.11'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -377,6 +377,57 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
 .wb-chip{padding:1px 7px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;color:var(--dsw-alias-label-quaternary);font:var(--dsw-font-xxxs-11)}
 .wb-chip.done{color:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary)}
 .wb-chip.active{color:var(--dsw-alias-bg-base);background:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}
+/* ══ 可操作控件的颜色语义（用户 2026-11-25）═════════════════════════════════
+   规则只有三条：
+     ① 能点的东西**必须**有颜色 —— 按钮蓝、输入/下拉琥珀，一眼分得出"这块能操作"；
+     ② 悬停再深一档（同色系加深，不换色）；
+     ③ 只读文字压暗一档（opacity），与控件拉开明度差，避免糊成一片。
+   深色主题下这套对比度足够；浅色主题给了同样的色相、更深的墨色。 */
+.wb-btn{
+  --wb-ink:#9dc1ff; --wb-line:#3f74d6; --wb-fill:rgba(63,116,214,.16);
+  border:.5px solid var(--wb-line); color:var(--wb-ink); background:var(--wb-fill); font-weight:600;
+}
+.wb-btn:hover:not(:disabled){ border-color:#6f9bff; color:#e8f1ff; background:rgba(63,116,214,.34) }
+.wb-btn:active:not(:disabled){ background:rgba(63,116,214,.46) }
+.wb-btn.primary{ border-color:#3f74d6; color:#fff; background:#3f74d6 }
+.wb-btn.primary:hover:not(:disabled){ background:#2f5cb0; border-color:#2f5cb0; color:#fff }
+.wb-btn:disabled{ border-color:var(--dsw-alias-border-l2); color:var(--dsw-alias-label-quaternary); background:transparent; font-weight:400 }
+/* 输入 / 下拉 / 文本框：琥珀 */
+.wb-select,.wb-input,.wb-dirSelect,.wb-numInput,.wb-drop{
+  border:.5px solid #b8860b; color:#ffd88a; background:rgba(184,134,11,.12); font-weight:600;
+}
+.wb-select:hover:not(:disabled),.wb-input:hover:not(:disabled),.wb-dirSelect:hover:not(:disabled),.wb-drop:hover{
+  border-color:#e6b02f; background:rgba(184,134,11,.24); color:#ffe7b0;
+}
+.wb-select:focus-visible,.wb-input:focus-visible,.wb-dirSelect:focus-visible{ outline:1px solid #e6b02f; outline-offset:1px }
+/* 可折叠块 / 可点的摘要 / 页签：同属"能点" */
+.wb-foldBtn,.wb-tab{ color:#9dc1ff }
+.wb-foldBtn:hover,.wb-tab:hover{ color:#e8f1ff; background:rgba(63,116,214,.20) }
+.wb-tab.on{ color:#e8f1ff; border-color:#6f9bff; background:rgba(63,116,214,.30) }
+.wb-caret{ color:#9dc1ff; border-color:#3f74d6; background:rgba(63,116,214,.16) }
+/* 选项卡片（轻量/全量/增量）：可点 → 蓝框 */
+.wb-choice{ border:.5px solid #3f74d6; background:rgba(63,116,214,.10) }
+.wb-choice:hover{ background:rgba(63,116,214,.22) }
+.wb-choice.sel,.wb-choice.safe{ border-color:#6f9bff }
+.wb-choice.sel{ background:rgba(63,116,214,.30) }
+/* 高峰期卡片仍然用红（这是语义色，不是"能点"） */
+.wb-choice.peak{ border-color:var(--dsw-alias-state-error-primary); background:rgba(217,83,79,.12) }
+/* 所有可折叠的 summary（Fold / 设置行 / 清理块）都属于"能点" */
+summary{ cursor:pointer }
+summary:hover{ background:rgba(63,116,214,.20) }
+summary::marker{ color:#6f9bff }
+.wb-setRowHead .wb-switchTitle{ color:#9dc1ff; font-weight:600 }
+.wb-setRowHead:hover .wb-switchTitle{ color:#e8f1ff }
+input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
+/* 只读文字压暗一档：与彩色控件拉开明度差 */
+.wb-k,.wb-hint,.wb-meta,.wb-outDesc,.wb-pathRel{ opacity:.82 }
+.wb-v,.wb-pathName,.wb-name,.wb-switchTitle{ font-weight:600 }
+/* 浅色主题：同色相、更深墨色 */
+@media (prefers-color-scheme: light){
+  .wb-btn{ --wb-ink:#1d4ed8; --wb-line:#1d4ed8; --wb-fill:rgba(29,78,216,.10) }
+  .wb-btn:hover:not(:disabled){ color:#0b2a7a; background:rgba(29,78,216,.22) }
+  .wb-select,.wb-input,.wb-dirSelect,.wb-numInput,.wb-drop{ color:#7a5200; border-color:#a06c00; background:rgba(160,108,0,.10) }
+}
 /* v1.3：绿 = 现在做这一步**没有额外代价**（低谷立即执行 / 保存待执行文件）。
    注意：A 和 B **都不消耗 token** —— 面板只跑脚本，花 token 的是 agent 落笔那一刻。
    颜色描述的是「什么时候交给 agent 更划算」，不是「面板花不花钱」。 */
@@ -3087,20 +3138,20 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
             fileStatus ? `历史 ${fileStatus.historical} · 新增 ${fileStatus.fresh}（共 ${fileStatus.total}）` : '—（点「生成清单」自动算）',
           ),
         ),
-        // 警告（高峰期）
+        estimate
+          ? h(
+              'p',
+              { className: 'wb-hint', key: 'estNote' },
+              `${estimate.caveat ?? '预计值'} 口径：输入 ×${estimate.factors?.inputFactor ?? '—'}、输出 ×${estimate.factors?.outputFactor ?? '—'}；单价 deepseek-flash。`,
+            )
+          : null,
+        // 警告放在**倒数第二**（用户 2026-11-25 指定：状态行在最底，警告紧挨着它）
         peakTone
           ? h(
               'div',
               { className: 'wb-warn', key: 'peakWarn', style: { marginTop: '8px' } },
               `⚠ 现在是高峰期：同样的活要贵 ${peakMultiplier ?? '数'} 倍（低价 ¥${costOff} → 高峰 ¥${costPeak}）。` +
                 `建议等 ${liveRemainLabel} 后再跑。`,
-            )
-          : null,
-        estimate
-          ? h(
-              'p',
-              { className: 'wb-hint', key: 'estNote' },
-              `${estimate.caveat ?? '预计值'} 口径：输入 ×${estimate.factors?.inputFactor ?? '—'}、输出 ×${estimate.factors?.outputFactor ?? '—'}；单价 deepseek-flash。`,
             )
           : null,
         // 状态控件（用户要求：放在执行概览**底部**）
