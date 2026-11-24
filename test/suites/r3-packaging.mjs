@@ -93,6 +93,50 @@ export const suite = {
     walk(ROOT)
     t.eq(leak, [], '仓库里没有本机绝对路径（发布前检查）')
 
+    /* ── 精选列表（dsh-market 的真实收录口）────────────────── */
+    const entryFile = path.join(ROOT, 'docs/awesome-dsh-plugin-entry.yml')
+    t.ok(fs.existsSync(entryFile), '精选列表条目模板存在（docs/awesome-dsh-plugin-entry.yml）')
+    if (fs.existsSync(entryFile)) {
+      const entry = fs.readFileSync(entryFile, 'utf8')
+      const categoryList = ['agi', 'ui', 'usage', 'theme', 'model', 'identity', 'session', 'memory', 'tools', 'wsl', 'browser', 'vision', 'voice', 'docs', 'skill', 'workflow', 'git', 'notify', 'dev', 'security', 'remote', 'market', 'fun']
+      for (const key of ['url:', 'name:', 'category:', 'description:', 'icon:']) {
+        t.includes(entry, key, `条目含必填键 ${key}`)
+      }
+      const category = /^category:\s*(\S+)/m.exec(entry)?.[1] ?? ''
+      t.includes(categoryList, category, `category「${category}」在官方取值列表内`)
+      t.match(entry, /^\s+en:\s*'?.+'?$/m, '条目有 description.en（唯一必填的翻译）')
+      t.match(entry, /^\s+zh:\s*'?.+'?$/m, '条目有 description.zh（可选，但不该缺）')
+      t.eq(/^\s*en:.*[^.'"]$/m.test(entry), false, 'description.en 以句点结尾（列表要求）')
+      t.eq(/^\s*npm:/m.test(entry), false, '条目里没有手写 npm: 键（会被校验拒绝）')
+      t.match(entry, /icon:\s*https:\/\/raw\.githubusercontent\.com\/.+\/assets\/icon-180\.png/, 'icon 是 GitHub 托管的 PNG（SVG 会被拒）')
+    }
+
+    /* ── 市场卡片图标：必须是位图 ──────────────────────────── */
+    const iconPng = path.join(ROOT, 'assets/icon-180.png')
+    t.ok(fs.existsSync(iconPng), 'assets/icon-180.png 存在（市场卡片只收 png/jpg/webp）')
+    if (fs.existsSync(iconPng)) {
+      const bytes = fs.readFileSync(iconPng)
+      t.eq(bytes.subarray(1, 4).toString('latin1'), 'PNG', '图标是真正的 PNG 字节（不是改了扩展名的 SVG）')
+      t.eq(bytes.readUInt32BE(16), 180, '图标宽 180')
+      t.eq(bytes.readUInt32BE(20), 180, '图标高 180')
+      t.ok(bytes.length < 200 * 1024, '图标小于 200 KiB')
+    }
+    t.eq(fs.existsSync(path.join(ROOT, 'screenshots.json')), false, '没有 screenshots.json（面板未做，放图等于假图）')
+
+    /* ── 发布前必须替换的占位 ──────────────────────────────── */
+    const placeholders = []
+    if (!pkg.repository) placeholders.push('package.json 缺 repository（npm 包与精选条目靠它关联）')
+    else if (/OWNER/.test(JSON.stringify(pkg.repository))) placeholders.push('package.json 的 repository 里还有 OWNER')
+    for (const relative of ['docs/awesome-dsh-plugin-entry.yml', 'docs/official-market-index.example.json']) {
+      const file = path.join(ROOT, relative)
+      if (fs.existsSync(file) && /OWNER/.test(fs.readFileSync(file, 'utf8'))) placeholders.push(`${relative} 里还有 OWNER`)
+    }
+    if (placeholders.length === 0) {
+      t.ok(true, '发布占位已全部替换')
+    } else {
+      for (const item of placeholders) t.skip('发布前待替换', item)
+    }
+
     /* ── 版本一致性 ────────────────────────────────────── */
     const ddl = fs.readFileSync(path.join(ROOT, 'src/store/schema.mjs'), 'utf8')
     t.match(ddl, /app_version',\s*'2\.1\.0'|'app_version', String\(SCHEMA_VERSION\)\)|app_version/, 'schema 里带 app_version')

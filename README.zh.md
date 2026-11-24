@@ -116,8 +116,10 @@ node scripts/migrate-2.1.0.mjs --workspace <工作区>             # 通过影�
 | Node | `>=22.5.0`（用 `node:sqlite` 的 `DatabaseSync`） |
 | 运行时依赖 | **无** |
 
-> DSH 的 prerelease 版本（如 `0.2.2-rc.3`）按 semver 规则不满足 `>=0.2.0`：市场里会标"不兼容"。
-> 在 stable 版本上不受影响。
+> **pre-release 宿主也能装**：DSH 判定 `engines.dsh` 时带 `includePrerelease`（dsh-market 的
+> `verify.js` / `discovery-compatibility.js` 里就是这个口径），所以 `0.2.2-rc.3` 这类版本同样满足 `>=0.2.0`。
+> 注意区分：**普通 peerDependencies 的范围**才需要显式预发布分支（`|| >=0.2.0-rc.1 <0.3.0-0` 那种写法），
+> 本插件零依赖，没有这个问题。
 
 ## 测试
 

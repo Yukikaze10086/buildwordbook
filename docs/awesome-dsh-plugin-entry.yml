@@ -1,0 +1,26 @@
+# 提交到插件市场（dsh-market 用的精选列表）的条目文件。
+#
+# 这份文件要**原样**放到 awesome-dsh-plugin 仓库的：
+#     data/plugins/<你的 GitHub 用户名>__dsh-worldbook.yml
+# 一个 PR 只加这一个文件、别动 README（两个 README 是脚本从 data/plugins/*.yml 生成的）。
+#
+# 规则来源：awesome-dsh-plugin 的 contributing.md（本会话已抓取原文核对）：
+#   · 仓库的 package.json 必须声明 dsh.bundle（只声明 dsh.client 是最常见的被拒原因）→ 本仓有
+#   · 仓库根必须有 cordis.patch.yml → 本仓有
+#   · 仓库要带 dsh-plugin topic、创建满 1 天、公开、有真实可用的代码
+#   · description 会被拿去和代码核对（数字/命令/API 必须真实存在）→ 这里的「十个工具」是真的
+#   · category 必须是下方列出的取值之一
+#   · 条目里手写 npm: 键会被校验拒绝（npm 映射从 registry 自动采集，靠 package.json 的 repository 字段）
+#   · icon 只收 GitHub 托管的位图（png/jpg/jpeg/webp），SVG 与第三方图床会被拒 → 用 assets/icon-180.png
+#   · 一个 PR 最多 3 条
+#
+# 提交前把 OWNER 换成你的 GitHub 用户名（两处）。
+# 验证方式：仓库带 topic + 满 1 天后提 PR，CI 会先查条目数、dsh.bundle、仓库年龄、awesome-lint。
+
+url: https://github.com/OWNER/dsh-worldbook     # 必须与仓库地址完全一致
+name: OWNER/dsh-worldbook                        # 列表里显示的链接文字
+category: tools                                  # 十个工具的世界书内核；维护者可能按实际调整
+description:
+  en: 'Traceable worldbuilding compendium: plain-text setting entries stay the only source of truth, with ten wb_* tools, a revision ledger, groups, a knowledge graph and an evolution timeline (graph and timeline are opt-in).'
+  zh: '可溯源的世界观设定书：条目是纯文本、是唯一真相，配十个 wb_* 工具、台账、分组、知识图谱与演变时间线（图谱与时间线默认关闭）。'
+icon: https://raw.githubusercontent.com/OWNER/dsh-worldbook/main/assets/icon-180.png

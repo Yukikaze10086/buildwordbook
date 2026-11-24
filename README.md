@@ -125,8 +125,10 @@ imported with its original `rev` and recomputed 16-hex `entry_key`s. Exit codes:
 | Node | `>=22.5.0` (`node:sqlite` `DatabaseSync`) |
 | Runtime dependencies | **none** |
 
-> DSH prerelease builds (e.g. `0.2.2-rc.3`) do not satisfy `>=0.2.0` under semver, so the market labels this
-> plugin incompatible there. Stable releases are unaffected.
+> **Pre-release hosts work too**: DSH evaluates `engines.dsh` with `includePrerelease` (that is the
+> behaviour in dsh-market's `verify.js` / `discovery-compatibility.js`), so a build like `0.2.2-rc.3`
+> does satisfy `>=0.2.0`. Different rule for ordinary **peerDependencies** ranges: those need an explicit
+> prerelease branch (`|| >=0.2.0-rc.1 <0.3.0-0`). This plugin has no dependencies, so it does not apply.
 
 ## Tests
 
