@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-const { migrate } = await import(new URL('../../scripts/migrate-2.1.0.mjs', import.meta.url).href)
+const { migrate, moveDbWithSidecars } = await import(new URL('../../scripts/migrate-2.1.0.mjs', import.meta.url).href)
 const SEP = '\uFF5C'
 
 function run(args) {
@@ -25,7 +25,7 @@ function run(args) {
   return { code, stdout: lines.join('\n') }
 }
 
-function makeLegacyWorkspace(root) {
+function makeLegacyWorkspace(root, { unresolvableRevisions = 0 } = {}) {
   const docs = path.join(root, '大肥鱼工作室', '工作区', '设定条目')
   fs.mkdirSync(docs, { recursive: true })
   fs.mkdirSync(path.join(root, '大肥鱼仓库', '投递'), { recursive: true })
@@ -72,6 +72,10 @@ function makeLegacyWorkspace(root) {
   insertRev.run(now, 'agent', 'write', 'n1', `种族与生命${SEP}天使`, '详情', '初版', 'a', 'b')
   insertRev.run(now, 'agent', 'write', 'n2', `种族与生命${SEP}天使`, '简介', '补子条目', 'c', 'd')
   insertRev.run(now, 'user', 'write', 'n9', `世界观${SEP}灵潮`, '详情', 'node 已不在（要能按 entry_key 反推）', 'e', 'f')
+  // W-02 夹具：这些 revision 既查不到 node，entry_key 也反推不出分类 → entry_key 只能是 NULL
+  for (let i = 0; i < unresolvableRevisions; i += 1) {
+    insertRev.run(now, 'agent', 'write', `missing-${i}`, `未知分类${SEP}查不到条目${i}`, '详情', '覆盖率为 50% 的夹具', 'g', 'h')
+  }
   legacy.prepare('INSERT INTO import_issues(at,fileName,kind,message) VALUES (?,?,?,?)').run(now, '旧文件.txt', 'parse', '2.0 时期的一处解析问题')
   legacy.close()
 
@@ -121,6 +125,8 @@ export const suite = {
         const real = run(['--workspace', root])
         t.eq(real.code, 0, '验收44 ②正式迁移退出 0')
         t.includes(real.stdout, '✓ revisions.entry_key 16hex 覆盖率', '验收44 ②台账 key 覆盖率检查通过')
+        t.includes(real.stdout, '✓ revisions.group_id 非空率 100%', 'W-02 台账 group_id 也加了断言')
+        t.includes(real.stdout, 'integrity=ok', 'W-03 新库 integrity_check 通过')
 
         const workbench = path.join(root, '大肥鱼工作室', '工作区')
         const names = fs.readdirSync(workbench)
@@ -156,6 +162,56 @@ export const suite = {
         t.eq(again.code, 2, '验收44 已经 v4 的库再迁移 → 退出 2（不重复迁移）')
       } finally {
         fs.rmSync(root, { recursive: true, force: true })
+      }
+    }
+
+    /* ── W-01 / W-02：影子校验没过 → 一门都不切 ─────────── */
+    {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-mig-fail-'))
+      try {
+        const { dbFile } = makeLegacyWorkspace(root, { unresolvableRevisions: 4 })
+        const workbench = path.join(root, '大肥鱼工作室', '工作区')
+        const beforeBytes = fs.readFileSync(dbFile)
+        const beforeMtime = fs.statSync(dbFile).mtimeMs
+        const ledgerPath = path.join(workbench, '工作日志', '台账.ndjson')
+        const ledgerBefore = fs.readFileSync(ledgerPath)
+
+        const result = run(['--workspace', root])
+        t.eq(result.code, 1, 'W-01 影子校验没过 → 退出 1')
+        t.includes(result.stdout, '影子校验没过：不切换', 'W-01 明说「不切换」')
+        t.includes(result.stdout, '✗ revisions.entry_key 16hex 覆盖率', 'W-02 覆盖率 4/8 必须报 ✗（50% 门槛已取消）')
+        t.includes(result.stdout, '4/8', 'W-02 detail 打印 keyed/total')
+
+        t.eq(Buffer.compare(beforeBytes, fs.readFileSync(dbFile)), 0, 'W-01 失败时旧库字节不变')
+        t.eq(fs.statSync(dbFile).mtimeMs, beforeMtime, 'W-01 失败时旧库 mtime 不变')
+        t.eq(fs.readFileSync(ledgerPath).equals(ledgerBefore), true, 'W-01 失败时 NDJSON 台账不被改')
+        const names = fs.readdirSync(workbench)
+        t.eq(names.filter((name) => name.startsWith('设定条目.db.bak-')), [], 'W-01 失败时不产生 .bak（切都没切）')
+        t.eq(names.includes('设定条目.v4.db'), false, 'W-01 失败时不留下旁路库')
+        t.eq(names.includes('设定条目.v4.db-wal'), false, 'W-01 失败时不留下旁路 -wal')
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    }
+
+    /* ── W-03：旧库 -wal / -shm 跟着备份一起改名 ─────────── */
+    {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-mig-wal-'))
+      try {
+        const from = path.join(dir, '设定条目.db')
+        const to = `${from}.bak-x`
+        fs.writeFileSync(from, 'main', 'utf8')
+        fs.writeFileSync(`${from}-wal`, 'wal', 'utf8')
+        fs.writeFileSync(`${from}-shm`, 'shm', 'utf8')
+        const moved = moveDbWithSidecars(from, to)
+        t.eq(moved, ['-wal', '-shm'], 'W-03 主库与两个 sidecar 一起挪走')
+        t.eq(fs.existsSync(from), false, 'W-03 旧名主库不在')
+        t.eq(fs.existsSync(`${from}-wal`), false, 'W-03 旧名 -wal 不残留（新库不会把它当自己的 WAL）')
+        t.eq(fs.existsSync(`${from}-shm`), false, 'W-03 旧名 -shm 不残留')
+        t.eq(fs.readFileSync(`${to}-wal`, 'utf8'), 'wal', 'W-03 备份侧带着 -wal，仍是可恢复的一份')
+        t.eq(fs.readFileSync(`${to}-shm`, 'utf8'), 'shm', 'W-03 备份侧带着 -shm')
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
       }
     }
 

@@ -43,6 +43,41 @@ function parseArgs(argv) {
 
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-')
 
+/** 删掉某个库文件的 -wal / -shm 旁路文件（库不在也安全）。 */
+function clearSidecars(file) {
+  for (const side of ['-wal', '-shm']) {
+    const target = `${file}${side}`
+    if (fs.existsSync(target)) fs.rmSync(target, { force: true })
+  }
+}
+
+/**
+ * 改名一个库文件，**连同它的 -wal / -shm 一起改**（W-03）。
+ *
+ * 只 rename 主库的话，残留的 `<旧名>-wal` 会被就地新建的同名库当成自己的 WAL；
+ * 这里不 checkpoint 旧库 —— 脚本的纪律是「旧库全程只读」，成对挪走后仍是完整、可恢复的一份。
+ */
+export function moveDbWithSidecars(from, to) {
+  const moved = []
+  fs.renameSync(from, to)
+  for (const side of ['-wal', '-shm']) {
+    if (fs.existsSync(`${from}${side}`)) {
+      fs.renameSync(`${from}${side}`, `${to}${side}`)
+      moved.push(side)
+    }
+  }
+  return moved
+}
+
+/** 影子校验的打印（判定与切分都在调用处，这里只负责排版）。 */
+function printReport(report) {
+  log('\n报告：')
+  log(`  条目 ${report.entries} 篇（子条目 ${report.children}）/ 台账 ${report.revisions} 条 / 提及边 ${report.mentions} / 事件错题 ${report.issues}`)
+  log(`  entry_key 重算失败：${report.keyMisses}`)
+  if (report.parseErrors.length) for (const item of report.parseErrors) log(`  ✗ ${item.file}：${item.errors.join('；')}`)
+  for (const check of report.checks ?? []) log(`  ${check.ok ? '✓' : '✗'} ${check.name}（${check.detail}）`)
+}
+
 let logger = (...parts) => console.log(...parts)
 
 function log(...parts) {
@@ -384,7 +419,12 @@ export function migrate(argv, { log: logImpl = null } = {}) {
     if (old?.revisions?.length) {
       const keyed = db.prepare("SELECT COUNT(*) AS n FROM revisions WHERE entry_key IS NOT NULL AND length(entry_key)=16").get().n
       const total = db.prepare('SELECT COUNT(*) AS n FROM revisions').get().n
-      checks.push({ name: 'revisions.entry_key 16hex 覆盖率', ok: total === 0 || keyed / total >= 0.5, detail: `${keyed}/${total}` })
+      // W-02：100% 覆盖，不再接受 50%（夹具恰好 100% 会让 50% 门槛变成假绿）
+      checks.push({ name: 'revisions.entry_key 16hex 覆盖率', ok: total === 0 || keyed === total, detail: `${keyed}/${total}` })
+      const missingGroup = db
+        .prepare("SELECT COUNT(*) AS n FROM revisions WHERE group_id IS NULL OR group_id=''")
+        .get().n
+      checks.push({ name: 'revisions.group_id 非空率 100%', ok: missingGroup === 0, detail: `${total - missingGroup}/${total}` })
     }
     const allRows = dao.listEntries(db, { groupId: '00' })
     const groupOk = allRows.every((row) => row.group_id === '00')
@@ -410,50 +450,108 @@ export function migrate(argv, { log: logImpl = null } = {}) {
     report.checks = checks
     report.sampleChecked = sampleChecked
 
-    // ── 步 6：切换 ────────────────────────────────────────
+    // ── 步 6：判定（**必须在切换之前**，W-01）─────────────
     closeStore(db)
     db = null
+    const failed = checks.filter((check) => !check.ok)
+    printReport(report)
+    if (failed.length > 0) {
+      log('\n✗ 影子校验没过：不切换。旧库与 txt 未被改动。')
+      clearSidecars(targetPath)
+      if (!args.keep) fs.rmSync(targetPath, { force: true })
+      return 1
+    }
+
+    // ── 步 7：dry-run / 切换 ─────────────────────────────
     if (args.dryRun) {
+      clearSidecars(targetPath)
       if (!args.keep) fs.rmSync(targetPath, { force: true })
       log('\n（dry-run：目标库已删除，旧库与 txt 未被改动）')
-    } else {
-      const backup = `${oldDbPath}.bak-${stamp()}`
-      if (fs.existsSync(oldDbPath)) fs.renameSync(oldDbPath, backup)
-      fs.renameSync(targetPath, paths.store)
-      if (ledger.file) fs.renameSync(ledger.file, `${ledger.file}.bak-${stamp()}`)
-      for (const side of ['-wal', '-shm']) {
-        const file = `${targetPath}${side}`
-        if (fs.existsSync(file)) fs.rmSync(file, { force: true })
-      }
-      // 只读打开读 3 条验证
-      // 只读打开**副本**验证 3 条（不碰新库，避免留下 -wal/-shm）
-      const verifySandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-verify-'))
-      const verifyCopy = path.join(verifySandbox, 'verify.db')
-      fs.copyFileSync(paths.store, verifyCopy)
-      const verifyDb = new DatabaseSync(verifyCopy, { readOnly: true })
-      const sample = verifyDb.prepare('SELECT sid, name, file FROM entries WHERE deleted_at IS NULL LIMIT 3').all()
-      verifyDb.close()
-      fs.rmSync(verifySandbox, { recursive: true, force: true })
-      report.verify = { ok: sample.length > 0, sample: sample.map((row) => `${row.sid} ${row.name} ← ${row.file}`) }
-      log('\n✓ 已切换：' + paths.store)
-      log(`  只读验证：${sample.length} 条可读`)
-      for (const line of report.verify.sample) log(`    ${line}`)
-      log(`  旧库备份：${fs.existsSync(backup) ? backup : '(原本就没有旧库)'}`)
+      return 0
     }
+
+    clearSidecars(targetPath)
+    const backup = fs.existsSync(oldDbPath) ? `${oldDbPath}.bak-${stamp()}` : null
+    const ledgerBackup = ledger.file ? `${ledger.file}.bak-${stamp()}` : null
+    let switched = false
+    let ledgerMoved = false
+    /** 幂等回滚：把改名过的三样（新库/台账/旧库+sidecar）还原到切换前。 */
+    const rollbackSwitch = () => {
+      try {
+        if (ledgerMoved && ledgerBackup && fs.existsSync(ledgerBackup)) fs.renameSync(ledgerBackup, ledger.file)
+      } catch {
+        /* 回滚尽力而为 */
+      }
+      try {
+        if (switched && fs.existsSync(paths.store)) fs.renameSync(paths.store, targetPath)
+      } catch {
+        /* 回滚尽力而为 */
+      }
+      try {
+        if (backup && fs.existsSync(backup)) {
+          fs.renameSync(backup, oldDbPath)
+          for (const side of ['-wal', '-shm']) {
+            if (fs.existsSync(`${backup}${side}`)) fs.renameSync(`${backup}${side}`, `${oldDbPath}${side}`)
+          }
+        }
+      } catch {
+        /* 回滚尽力而为 */
+      }
+    }
+
+    try {
+      if (backup) {
+        // W-03：旧库连同 -wal / -shm 一起挪走（见 moveDbWithSidecars）
+        moveDbWithSidecars(oldDbPath, backup)
+      }
+      fs.renameSync(targetPath, paths.store)
+      switched = true
+      clearSidecars(paths.store)
+      if (ledger.file) {
+        fs.renameSync(ledger.file, ledgerBackup)
+        ledgerMoved = true
+      }
+    } catch (error) {
+      log(`\n✗ 切换失败：${error.message}；回滚到切换前状态。`)
+      rollbackSwitch()
+      return 1
+    }
+
+    // 切换后只读验证：读**副本**，不碰新库（避免留下 -wal/-shm）
+    let sample = []
+    try {
+      const verifySandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-verify-'))
+      try {
+        const verifyCopy = path.join(verifySandbox, 'verify.db')
+        fs.copyFileSync(paths.store, verifyCopy)
+        const verifyDb = new DatabaseSync(verifyCopy, { readOnly: true })
+        sample = verifyDb.prepare('SELECT sid, name, file FROM entries WHERE deleted_at IS NULL LIMIT 3').all()
+        const integrity = verifyDb.prepare('PRAGMA integrity_check').get()
+        report.integrity = Object.values(integrity ?? {})[0] ?? 'unknown'
+        verifyDb.close()
+      } finally {
+        fs.rmSync(verifySandbox, { recursive: true, force: true })
+      }
+    } catch (error) {
+      log(`\n✗ 切换后只读验证失败：${error.message}；回滚。`)
+      rollbackSwitch()
+      return 1
+    }
+    if (sample.length === 0) {
+      log('\n✗ 切换后只读验证：一条都读不到；回滚。')
+      rollbackSwitch()
+      return 1
+    }
+    report.verify = { ok: true, sample: sample.map((row) => `${row.sid} ${row.name} ← ${row.file}`) }
+    log('\n✓ 已切换：' + paths.store)
+    log(`  只读验证：${sample.length} 条可读（integrity=${report.integrity ?? '?'}）`)
+    for (const line of report.verify.sample) log(`    ${line}`)
+    log(`  旧库备份：${backup ? backup : '(原本就没有旧库)'}`)
+    log(`  台账备份：${ledgerBackup ?? '(无台账)'}`)
   } finally {
     if (db) closeStore(db)
   }
 
-  const failed = (report.checks ?? []).filter((check) => !check.ok)
-  log('\n报告：')
-  log(`  条目 ${report.entries} 篇（子条目 ${report.children}）/ 台账 ${report.revisions} 条 / 提及边 ${report.mentions} / 事件错题 ${report.issues}`)
-  log(`  entry_key 重算失败：${report.keyMisses}`)
-  if (report.parseErrors.length) for (const item of report.parseErrors) log(`  ✗ ${item.file}：${item.errors.join('；')}`)
-  for (const check of report.checks ?? []) log(`  ${check.ok ? '✓' : '✗'} ${check.name}（${check.detail}）`)
-  if (failed.length > 0) {
-    log('\n✗ 影子校验没过：不切换。旧库与 txt 未被改动。')
-    return 1
-  }
   return 0
 }
 

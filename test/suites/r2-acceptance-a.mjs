@@ -215,6 +215,33 @@ export const suite = {
       }
     }
 
+    /* ── W-04：台账 before/after 存全文，不静默截断 ──────── */
+    {
+      const ws = await makeWorkspace({ name: 'revision-full' })
+      try {
+        const big = '长'.repeat(30000)
+        const text = docText({ title: '长条目', detail: big })
+        const created = await create(ws, { category: 'species', name: '长条目', text })
+        const revRow = dao.getRevision(ws.context.db, created.rev)
+        t.ok(revRow, 'W-04 创建产生台账')
+        t.ok(revRow.after.length > 20000, 'W-04 after 没被砍到 20000 字')
+        t.eq(revRow.after, text, 'W-04 after 与盘上正文逐字节一致')
+
+        const updated = await commitEntry(ws.context, {
+          action: 'update',
+          target: { sid: created.sid },
+          markdown: docText({ title: '长条目', detail: `${big}\n补一句。` }),
+          baseRev: created.rev,
+          reason: 'W-04 长条目改写',
+        })
+        const rev2 = dao.getRevision(ws.context.db, updated.rev)
+        t.eq(rev2.before, text, 'W-04 before 是改前全文，逐字节一致')
+        t.ok(rev2.after.length > 30000, 'W-04 改写后的 after 同样是全文')
+      } finally {
+        ws.cleanup()
+      }
+    }
+
     /* ── 验收 9 / 10：台账与关系约束 ─────────────────────── */
     {
       const ws = await makeWorkspace({ name: 'constraints' })
