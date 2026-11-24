@@ -121,7 +121,44 @@ export const suite = {
       t.eq(bytes.readUInt32BE(20), 180, '图标高 180')
       t.ok(bytes.length < 200 * 1024, '图标小于 200 KiB')
     }
-    t.eq(fs.existsSync(path.join(ROOT, 'screenshots.json')), false, '没有 screenshots.json（面板未做，放图等于假图）')
+
+    /* ── 上架截图：1–8 张真实位图 ──────────────────────────── */
+    // 面板早就做完了，"没有图"不再是合格而是待办：文件不在先记 skip；文件在就必须符合上架要求。
+    const shotsFile = path.join(ROOT, 'screenshots.json')
+    if (!fs.existsSync(shotsFile)) {
+      t.skip('screenshots.json', 'PENDING: 需要实机截图')
+    } else {
+      let shots = null
+      let parsed = false
+      try {
+        shots = JSON.parse(fs.readFileSync(shotsFile, 'utf8'))
+        parsed = true
+      } catch (err) {
+        t.ok(false, `screenshots.json: 不是合法 JSON（${err?.message ?? err}）`)
+      }
+      if (parsed) {
+        t.eq(shots?.version, pkg.version, `screenshots.json: version 与 package.json 一致（${pkg.version}）`)
+        const list = shots?.screenshots
+        t.ok(Array.isArray(list), 'screenshots.json: screenshots 是数组')
+        if (Array.isArray(list)) {
+          t.ok(list.length >= 1 && list.length <= 8, `screenshots.json: 截图 1–8 张（现在是 ${list.length} 张）`)
+          list.forEach((shot, index) => {
+            const n = index + 1
+            const raw = typeof shot?.path === 'string' ? shot.path.trim() : ''
+            t.ok(raw.length > 0, `screenshots.json: 第 ${n} 张图有 path`)
+            if (!raw) return
+            // 相对仓库根与绝对路径都收：上架时手工写、脚本生成都可能。
+            const file = path.isAbsolute(raw) ? raw : path.join(ROOT, raw)
+            const exists = fs.existsSync(file)
+            t.ok(exists, `screenshots.json: 第 ${n} 张图 ${raw} 存在`)
+            if (!exists) return
+            t.match(path.extname(file).toLowerCase(), /^\.(png|jpg|jpeg)$/, `screenshots.json: 第 ${n} 张图是 .png/.jpg/.jpeg（现在是 ${path.extname(file) || '无扩展名'}）`)
+            const bytes = fs.statSync(file).size
+            t.ok(bytes > 10240, `screenshots.json: 第 ${n} 张图只有 ${bytes} 字节，不像真截图`)
+          })
+        }
+      }
+    }
 
     /* ── 发布前必须替换的占位 ──────────────────────────────── */
     const placeholders = []

@@ -68,6 +68,8 @@ export const PIPELINE_ALIASES = Object.freeze({
   settings: 'settings',
   /** 区域2 的执行概览：进度（面板自己的 busy + agent 推断/上报的里程碑） */
   progress: 'progress',
+  /** W-09：勾选状态落盘（面板每次勾选变更同步一次） */
+  check: 'check',
 })
 
 /** 2.0 动作名 → 2.1 动作名（保留 / 降级 / 合并的 13 条）。 */

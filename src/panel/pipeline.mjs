@@ -34,12 +34,17 @@ import { estimateSources } from '../estimate.mjs'
 import { statusForPanel } from './offpeak.mjs'
 import { loadPanelSettings, effectiveWindows } from './settings.mjs'
 import { composePrompt, settingsContract, promptLibrary } from './prompt.mjs'
+import { ingestShare } from '../adapters/deepseek-share.mjs'
+import { SHARE_URL_RE, findSplitFiles, writeShareSession } from '../share-split.mjs'
+import { DRAFT_ADVICE_LABEL, draftAdviceLine, scanDrafts } from './drafts.mjs'
 
 /** 状态文件名（都在 `工作日志/` 下）。 */
 export const INVENTORY_FILE = '清单.json'
 export const MANIFEST_FILE = '来源清单.json'
 export const GROUP_MAP_FILE = '来源分组.json'
 export const CHECKLIST_MD_FILE = '来源核对表.md'
+/** W-09：勾选状态（刷新/确认之间保留；确认成功后清空）。 */
+export const CHECKED_FILE = '清单勾选.json'
 /** 合法的投料角色（与 src/source-roles.mjs 同一张表；这里是"能不能写进来源清单"的白名单）。 */
 export const VALID_ROLES = Object.freeze(["user-material","assistant-restate","assistant-output","assistant-reasoning","conversation","exclude"])
 const VALID_ROLE_SET = new Set(VALID_ROLES)
@@ -55,9 +60,29 @@ export function pipelinePaths(paths) {
     groupMap: path.join(paths.logs, GROUP_MAP_FILE),
     checklist: path.join(paths.logs, CHECKLIST_MD_FILE),
     linkNames: path.join(paths.logs, LINK_NAMES_FILE),
+    checked: path.join(paths.logs, CHECKED_FILE),
     progress: path.join(paths.logs, '进度.json'),
     task: paths.task,
   }
+}
+
+/** 勾选的持久化键：文件用相对路径（改名后失配可以接受），链接用 URL。 */
+export function checkedKeyOf(entry) {
+  if (!entry || typeof entry !== 'object') return null
+  if (entry.kind === 'url') return `url:${entry.url ?? ''}`
+  if (entry.kind === 'file') return `file:${entry.relPath ?? entry.path ?? ''}`
+  return entry.id ?? null
+}
+
+/** W-09：把勾选状态落盘（面板每次勾选变更都调一次）。 */
+export function saveChecked(context, { checked = [] } = {}) {
+  const paths = pipelinePaths(context.paths)
+  const map = {}
+  for (const key of Array.isArray(checked) ? checked : []) {
+    if (typeof key === 'string' && key.trim()) map[key.trim()] = true
+  }
+  writeJson(paths.checked, map)
+  return { ok: true, saved: Object.keys(map).length, file: relativeToWorkspace(context.paths, paths.checked) }
 }
 
 /* ------------------------------ 小工具 ------------------------------ */
@@ -268,6 +293,10 @@ export function scanSources(context) {
     entry.refLocators = hit?.locators ?? 0
   }
 
+  // W-09：勾选状态从盘上回灌（刷新不丢；「提交确认」成功后清空）
+  const checkedMap = readJson(paths.checked) ?? {}
+  for (const entry of entries) entry.checked = checkedMap[checkedKeyOf(entry)] === true
+
   // 归组 + 把新发现的文件补进映射文件（老的 per-group 子目录也在这条路里被吸收）
   for (const entry of entries) {
     if (entry.kind === 'file') entry.gid = groupOfFile(context, entry.path, groupMap)
@@ -447,6 +476,8 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
   saveGroupMap(paths.groupMap, { ...groupMap, groups: nextGroups })
 
   writeText(paths.checklist, renderChecklist(manifest, context))
+  // W-09：确认成功后清掉勾选快照 —— 已入库的来源不该下次还勾着
+  writeJson(paths.checked, {})
 
   return {
     ok: true,
@@ -560,7 +591,11 @@ export function buildTask(context, { mode = 'full', group = null } = {}) {
     dirs: targetDirs,
     settings: panelSettings,
   })
-  writeText(paths.task, instruction)
+  // W-10：草稿台账最小版 —— 有草稿就把「总量 / 分批建议 / 超 50KB 的」写进任务书
+  const drafts = scanDrafts(context)
+  const draftLine = draftAdviceLine(drafts)
+  const fullInstruction = draftLine ? `${instruction}\n\n## 草稿与分批\n${draftLine}\n` : instruction
+  writeText(paths.task, fullInstruction)
 
   return {
     ok: true,
@@ -575,7 +610,15 @@ export function buildTask(context, { mode = 'full', group = null } = {}) {
     modeLabel: MODE_LABEL[normalized],
     effectiveLabel: MODE_LABEL[effectiveMode],
     taskPath: relativeToWorkspace(context.paths, paths.task),
-    instruction,
+    instruction: fullInstruction,
+    drafts: {
+      total: drafts.total,
+      totalTokens: drafts.totalTokens,
+      advice: drafts.advice,
+      adviceLabel: drafts.adviceLabel,
+      oversized: drafts.oversized,
+      entities: drafts.entities,
+    },
     counts: { sources: groupSources.length, entries, hasProducts },
     taskGroups: Object.entries(groupMap.groups ?? {}).map(([gid, g]) => ({ gid, name: g.name ?? '', files: g.files?.length ?? 0 })),
   }
@@ -752,7 +795,7 @@ function uniqueName(dir, name) {
  *
  * @param {{files?: Array<{name?: string, data?: string, group?: string|null}>, links?: Array<{url?: string, name?: string, group?: string|null}>, createGroup?: string|null}} input
  */
-export function importSources(context, input = {}) {
+export async function importSources(context, input = {}) {
   const paths = pipelinePaths(context.paths)
   const inbox = context.paths.repoInbox
   fs.mkdirSync(inbox, { recursive: true })
@@ -842,10 +885,52 @@ export function importSources(context, input = {}) {
   if (Object.keys(linkNames).length > 0) writeJson(paths.linkNames, linkNames)
   saveGroupMap(paths.groupMap, groupMap)
 
+  // 4) W-05：分享链接 → 两个 txt（用户轮 / -附件）。
+  //    抓取失败**不阻断**：URL 仍然登记着，回执里写明"未生成文件"。
+  const split = { created: [], existing: [], failed: [], skipped: false }
+  const shareUrls = importedLinks.map((link) => link.url).filter((url) => SHARE_URL_RE.test(url))
+  if (shareUrls.length > 0) {
+    const panelSettings = loadPanelSettings(context.paths).settings
+    const splitLinks = panelSettings?.splitLinks
+    if (splitLinks === false) {
+      split.skipped = true
+    } else {
+      for (const url of shareUrls) {
+        try {
+          // findSplitFiles 回的是 { user, ai }（两张文件的绝对路径），不是数组
+          const found = splitLinks === 'force' ? null : findSplitFiles({ outDir: inbox, url })
+          const already = found ? Object.values(found).filter(Boolean) : []
+          if (already.length > 0) {
+            split.existing.push({ url, files: already.map((item) => relOf(context.cwd, item)) })
+            continue
+          }
+          const session = await ingestShare(url)
+          const written = writeShareSession({ session, outDir: inbox, sourceLabel: url })
+          split.created.push({
+            url,
+            name: written.name,
+            files: (written.written ?? []).map((item) => relOf(context.cwd, item.path)),
+          })
+          // 拆出来的文件也要进分组映射，否则生成清单时会落到当前组之外
+          for (const item of written.written ?? []) {
+            const bucket = groupMap.groups[flatGid] ?? { name: groupNameOf(groupOptions(context.db), flatGid), files: [] }
+            bucket.files = Array.isArray(bucket.files) ? bucket.files : []
+            bucket.files.push(relOf(context.cwd, item.path))
+            groupMap.groups[flatGid] = bucket
+          }
+        } catch (error) {
+          split.failed.push({ url, reason: String(error?.message ?? error).slice(0, 200) })
+        }
+      }
+      if (split.created.length > 0) saveGroupMap(paths.groupMap, groupMap)
+    }
+  }
+
   return {
     ok: true,
     imported,
     links: importedLinks,
+    split,
     skipped,
     createdGroups,
     counts: { files: imported.length, links: importedLinks.length, skipped: skipped.length, groups: createdGroups.length },

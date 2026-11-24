@@ -11,12 +11,12 @@ import { fileURLToPath } from 'node:url'
 import { contextForExec } from './src/core/context.mjs'
 import { readEntry } from './src/core/read.mjs'
 import { searchEntries, escalationFor, resetEscalation } from './src/core/search.mjs'
-import { commitEntry, moveEntry } from './src/core/write.mjs'
+import { commitEntry, moveEntry, moveEntries, mergeEntries } from './src/core/write.mjs'
 import { deleteEntry } from './src/core/remove.mjs'
 import { appendText } from './src/core/append.mjs'
 import { exportWorldbook, exportMindmap, exportGraphHtml } from './src/core/export.mjs'
 import { queryGraph, linkRelation, unlinkRelation, graphStats, recomputeMentions } from './src/core/graph.mjs'
-import { evolutionTimeline, exportEvolutionMarkdown } from './src/core/evolution.mjs'
+import { evolutionTimeline, exportEvolutionMarkdown, revisionHistory, revisionDetail } from './src/core/evolution.mjs'
 import { validateWorldbook } from './src/core/validate.mjs'
 import { assertFeature } from './src/core/features.mjs'
 import { ok, toReceipt, warn, CODES, wbError } from './src/core/envelope.mjs'
@@ -161,6 +161,24 @@ async function toolWrite(context, args) {
       reason: args.reason,
     })
   }
+  if (action === 'move-batch') {
+    // W-07：一次搬多条，共用 batch_id
+    return moveEntries(context, {
+      targets: args.targets ?? [],
+      reason: args.reason,
+      category: args.category ?? null,
+      subPath: args.subPath ?? null,
+    })
+  }
+  if (action === 'merge') {
+    // W-06：重复条目合并成一条
+    return mergeEntries(context, {
+      target: args.target ?? {},
+      sources: args.sources ?? [],
+      baseRev: args.baseRev ?? null,
+      reason: args.reason,
+    })
+  }
   if (action === 'variant') {
     // W-14：带 variantId 时是「推进已有变体的状态」（draft → adopted / rejected）
     if (args.variantId) {
@@ -241,6 +259,9 @@ async function toolGraph(context, args) {
 }
 
 async function toolEvolution(context, args) {
+  const action = args.action ? String(args.action) : null
+  if (action === 'history') return revisionHistory(context, args)
+  if (action === 'revision') return revisionDetail(context, args)
   if (args.out) return exportEvolutionMarkdown(context, args)
   return evolutionTimeline(context, args)
 }

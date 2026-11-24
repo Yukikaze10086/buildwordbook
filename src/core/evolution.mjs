@@ -104,6 +104,59 @@ export function evolutionTimeline(context, { sid = null, name = null, category =
   }
 }
 
+/** W-08：某条目的修订清单（2.0 `history_of` 的入口）。 */
+export function revisionHistory(context, { sid = null, name = null, category = null, subPath = null, limit = 200 } = {}) {
+  const db = context.db
+  if (!db) throw wbError(CODES.NOT_FOUND, '还没有索引：先写一条条目（或跑一次对账）再来。')
+  const row = resolveOrThrow(context, { sid, name, category, subPath })
+  const top = row.parent_sid ? dao.getEntryBySid(db, row.parent_sid) : row
+  const rows = dao.listRevisions(db, { entryKey: top.entry_key, limit })
+  return {
+    entry: { sid: top.sid, displayId: displayId(top), name: top.name },
+    total: rows.length,
+    revisions: rows.map((rev) => ({
+      rev: rev.rev,
+      at: rev.at,
+      actor: rev.actor,
+      action: rev.action,
+      field: rev.field ?? null,
+      reason: rev.reason ?? '',
+      beforeChars: String(rev.before ?? '').length,
+      afterChars: String(rev.after ?? '').length,
+    })),
+    warnings: rows.length === 0 ? [{ code: 'NO_REVISION', message: '这条还没有修订记录（第一次写入之后才会有）。' }] : [],
+  }
+}
+
+/** W-08：某一版的 before/after 全文（2.0 `revision` 的入口）。 */
+export function revisionDetail(context, { sid = null, name = null, category = null, subPath = null, rev = null } = {}) {
+  const db = context.db
+  if (!db) throw wbError(CODES.NOT_FOUND, '还没有索引：先写一条条目（或跑一次对账）再来。')
+  if (rev === null || rev === undefined || rev === '') {
+    throw wbError(CODES.INVALID_CONTENT, 'revision 需要 rev（第几版）。', { hint: '先 wb_evolution{action:"history"} 拿 rev 列表。' })
+  }
+  const row = resolveOrThrow(context, { sid, name, category, subPath })
+  const top = row.parent_sid ? dao.getEntryBySid(db, row.parent_sid) : row
+  const record = dao.getRevision(db, Number(rev))
+  if (!record) throw wbError(CODES.NOT_FOUND, `找不到 rev ${rev}。`, { hint: '先 wb_evolution{action:"history"} 看有哪些版本。' })
+  if (record.entry_key && top.entry_key && record.entry_key !== top.entry_key) {
+    throw wbError(CODES.INVALID_CONTENT, `rev ${rev} 不属于「${top.name}」。`, { hint: '用这条条目自己的 rev。' })
+  }
+  return {
+    entry: { sid: top.sid, displayId: displayId(top), name: top.name },
+    revision: {
+      rev: record.rev,
+      at: record.at,
+      actor: record.actor,
+      action: record.action,
+      field: record.field ?? null,
+      reason: record.reason ?? '',
+      before: record.before ?? '',
+      after: record.after ?? '',
+    },
+  }
+}
+
 /** 写成一页 markdown（排序与切片全在这里做完）。 */
 export function exportEvolutionMarkdown(context, { out = null, ...rest } = {}) {
   const { timeline, basis } = evolutionTimeline(context, rest)

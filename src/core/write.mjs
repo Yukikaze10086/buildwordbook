@@ -18,6 +18,7 @@ import { normalizeCategory } from '../categories.mjs'
 import { outlineOf, replaceField, sliceLines } from './outline.mjs'
 import { fileNameOf, safeSegment, entryKeyOf, newSid, ensureCategoryCode, ensureFileCode, displayId, contentHash, safeDumpName, assertInside } from './identity.mjs'
 import { acquireLock } from './lock.mjs'
+import { deleteEntry } from './remove.mjs'
 import { ensureGroupDirsFor } from './groups.mjs'
 import { reconcile } from './reconcile.mjs'
 import { appendRevision } from '../store/ledger.mjs'
@@ -514,7 +515,7 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
 }
 
 /** 移动：改名或换分类。sid 不变；只改前缀列与文件名，不重写正文内容。 */
-export function moveEntry(context, { sid, baseRev, newName = null, category = null, subPath = null, reason } = {}) {
+export function moveEntry(context, { sid, baseRev, newName = null, category = null, subPath = null, reason, batchId = null } = {}) {
   if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '移动条目必须带 reason。')
   const db = context.db
   const groupId = context.groupId
@@ -576,6 +577,7 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
         after: `${nextCategory}/${nextName} @ ${nextRel}`,
         reason,
         actor: 'agent',
+        batch_id: batchId,
         at: nowIso(),
       })
       return { rev: Number(revision.rev ?? currentRev) }
@@ -590,5 +592,182 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
     return { sid: fresh.sid, displayId: displayId(fresh), rev: result.rev, file: nextRel, lines: [fresh.start_line, fresh.end_line], warnings: [], created: false }
   } finally {
     lock.release()
+  }
+}
+
+/* ------------------------- W-07：批量搬家（batch_id） ------------------------- */
+
+/**
+ * 一次搬多条：共用一个 `batch_id`，台账因此能按批次回溯。
+ * 单条失败**不中断**其余（进 `failed[]`）。
+ */
+export function moveEntries(context, { targets = [], reason, category = null, subPath = null } = {}) {
+  if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '批量搬家必须带 reason。')
+  if (!Array.isArray(targets) || targets.length === 0) {
+    throw wbError(CODES.INVALID_CONTENT, '批量搬家需要 targets（至少一条）。', {
+      hint: 'targets: [{ sid, baseRev, newName?, category?, subPath? }]',
+    })
+  }
+  const batchId = `bulk-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`
+  const moved = []
+  const failed = []
+  for (const item of targets) {
+    try {
+      const result = moveEntry(context, {
+        sid: item?.sid,
+        baseRev: item?.baseRev,
+        newName: item?.newName ?? null,
+        category: item?.category ?? category,
+        subPath: item?.subPath ?? subPath,
+        reason,
+        batchId,
+      })
+      moved.push({ sid: result.sid, rev: result.rev, file: result.file })
+    } catch (error) {
+      failed.push({ sid: item?.sid ?? null, code: error?.code ?? CODES.INTERNAL_ERROR, message: String(error?.message ?? error).slice(0, 300) })
+    }
+  }
+  return { batchId, total: targets.length, moved, failed }
+}
+
+/* --------------------------- W-06：合并条目 --------------------------- */
+
+/** 把多篇 doc 的字段拼成一篇（子条目按标题去重，目标优先）。 */
+function buildMergedMarkdown({ title, blocks, children }) {
+  const summary = blocks.map((block) => block.head.summary).find((text) => String(text ?? '').trim()) ?? ''
+  const lines = [`# ${title}`, `简介：${summary}`, '详情：']
+  blocks.forEach((block, index) => {
+    const detail = String(block.head.detail ?? '').trim()
+    if (!detail) return
+    if (index > 0) lines.push(`〔合并自「${block.head.title}」〕`)
+    for (const line of detail.split('\n')) lines.push(line)
+  })
+  const seen = new Set()
+  const locators = []
+  for (const block of blocks) {
+    for (const line of String(block.head.sourceBlock ?? '').split('\n')) {
+      const text = line.trim()
+      if (!text || seen.has(text)) continue
+      seen.add(text)
+      locators.push(text)
+    }
+  }
+  lines.push('用户原文：')
+  for (const line of locators) lines.push(line)
+  const aiLines = []
+  for (const block of blocks) {
+    for (const line of String(block.head.aiBlock ?? '').split('\n')) {
+      if (line.trim()) aiLines.push(line)
+    }
+  }
+  if (aiLines.length > 0) {
+    lines.push('AI 补充：')
+    for (const line of aiLines) lines.push(line)
+  }
+  for (const child of children) {
+    lines.push(`## ${child.title}`, `简介：${child.summary ?? ''}`, '详情：')
+    for (const line of String(child.detail ?? '').split('\n')) lines.push(line)
+    lines.push('用户原文：')
+    for (const line of String(child.sourceBlock ?? '').split('\n')) {
+      if (line.trim()) lines.push(line.trim())
+    }
+  }
+  return lines.join('\n') + '\n'
+}
+
+/**
+ * W-06：把 `sources` 合并进 `target`（2.0 `merge_entries` 的 2.1 版）。
+ *
+ * 语义：目标条目留存、正文与来源按字段并起来、子条目按标题去重；
+ * 被合并的条目走软删（进 `.已删/`，可恢复）；台账留一条 `action:'merge'`。
+ */
+export function mergeEntries(context, { target = {}, sources = [], reason, baseRev = null } = {}) {
+  if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '合并必须带 reason。', { hint: '例如「两条重复，合并后删掉旧的那条」。' })
+  const db = context.db
+  if (!db) throw wbError(CODES.INTERNAL_ERROR, '合并需要库：请以读写模式打开工作区。')
+  const groupId = context.groupId
+
+  const targetRow = locateTarget(db, { groupId, sid: target.sid, category: target.category, subPath: target.subPath, name: target.name })
+  if (!targetRow) {
+    throw wbError(CODES.NOT_FOUND, `找不到合并目标：${target.name ?? target.sid ?? '(未给)'}`, { hint: '先 wb_search{mode:"index"} 查到 sid。' })
+  }
+  if (targetRow.parent_sid) {
+    throw wbError(CODES.INVALID_CONTENT, `「${targetRow.name}」是子条目，不能作为合并目标。`, { hint: '合并只能发生在两个顶层条目之间。' })
+  }
+  if (!Array.isArray(sources) || sources.length === 0) {
+    throw wbError(CODES.INVALID_CONTENT, 'merge 需要 sources（至少一条）。', { hint: 'sources: [{ sid }] 或 [{ name, category }]。' })
+  }
+
+  const sourceRows = []
+  for (const item of sources) {
+    const src = locateTarget(db, { groupId, sid: item?.sid ?? (typeof item === 'string' ? item : null), category: item?.category, subPath: item?.subPath, name: item?.name })
+    if (!src) throw wbError(CODES.NOT_FOUND, `找不到要合并的条目：${item?.name ?? item?.sid ?? JSON.stringify(item)}`)
+    if (src.parent_sid) throw wbError(CODES.INVALID_CONTENT, `「${src.name}」是子条目，不能单独合并（合它的父条目）。`)
+    if (src.sid === targetRow.sid) throw wbError(CODES.INVALID_CONTENT, '不能把条目合并进它自己。')
+    if (!sourceRows.some((row) => row.sid === src.sid)) sourceRows.push(src)
+  }
+
+  const blocks = []
+  for (const row of [targetRow, ...sourceRows]) {
+    const abs = assertInside(context.paths.docs, row.file)
+    const raw = readIf(abs)
+    if (!raw) throw wbError(CODES.NOT_FOUND, `条目「${row.name}」对应的 txt 不存在：${row.file}`, { hint: '先 wb_read 触发一次对账。' })
+    const parsed = parseBody(raw.toString('utf8'), { fileName: `${row.file.split('/').pop()}` })
+    if (!parsed.ok || !parsed.head) {
+      throw wbError(CODES.UNPARSABLE_TXT, `「${row.name}」的正文不合法，不能合并。`, { data: { file: row.file, errors: parsed.errors } })
+    }
+    blocks.push(parsed)
+  }
+
+  const seenChild = new Set()
+  const children = []
+  for (const block of blocks) {
+    for (const child of block.children ?? []) {
+      if (seenChild.has(child.title)) continue
+      seenChild.add(child.title)
+      children.push(child)
+    }
+  }
+
+  const markdown = buildMergedMarkdown({ title: targetRow.name, blocks, children })
+  const written = commitEntry(context, {
+    action: 'update',
+    target: { sid: targetRow.sid },
+    markdown,
+    reason,
+    baseRev: baseRev ?? targetRow.current_rev,
+  })
+
+  const mergedSids = []
+  for (const row of sourceRows) {
+    deleteEntry(context, {
+      sid: row.sid,
+      baseRev: row.current_rev,
+      force: true,
+      reason: `合并进「${targetRow.name}」：${reason}`,
+    })
+    mergedSids.push(row.sid)
+  }
+
+  const revision = appendRevision(db, {
+    action: 'merge',
+    sid: targetRow.sid,
+    entry_key: targetRow.entry_key,
+    group_id: groupId,
+    field: 'sources',
+    before: sourceRows.map((row) => row.name).join('、'),
+    after: targetRow.name,
+    reason,
+    actor: 'merge',
+    at: nowIso(),
+  })
+
+  return {
+    sid: targetRow.sid,
+    displayId: displayId(targetRow),
+    rev: written.rev,
+    merged: sourceRows.length,
+    mergedSids,
+    revisionRev: Number(revision.rev ?? 0),
   }
 }

@@ -35,9 +35,33 @@ export const SEARCH = {
 export const WRITE = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['create', 'update', 'section', 'move', 'variant'], description: 'create/update/section 写正文；move 改名或换分类；variant 记一条并行想法' },
+    action: { type: 'string', enum: ['create', 'update', 'section', 'move', 'move-batch', 'merge', 'variant'], description: 'create/update/section 写正文；move 改名或换分类；move-batch 批量搬家（共用 batch_id）；merge 把 sources 合并进 target；variant 记并行想法或推进状态' },
     markdown: { type: 'string', description: '条目文档正文（第一行必须是「# 条目名」）' },
     reason: { type: 'string', description: '为什么改（必填，会进台账）' },
+    sources: {
+      type: 'array',
+      description: 'action=merge：要合并进 target 的条目（[{sid}] 或 [{name,category}]）',
+      items: {
+        type: 'object',
+        properties: { sid: { type: 'string' }, name: { type: 'string' }, category: { type: 'string' }, subPath: { type: 'array', items: { type: 'string' } } },
+        additionalProperties: false,
+      },
+    },
+    targets: {
+      type: 'array',
+      description: 'action=move-batch：要搬的条目（[{sid,baseRev,newName?,category?,subPath?}]）',
+      items: {
+        type: 'object',
+        properties: {
+          sid: { type: 'string' },
+          baseRev: { type: 'integer' },
+          newName: { type: 'string' },
+          category: { type: 'string' },
+          subPath: { type: 'array', items: { type: 'string' } },
+        },
+        additionalProperties: false,
+      },
+    },
     target: {
       type: 'object',
       properties: {
@@ -141,9 +165,11 @@ export const GRAPH = {
 export const EVOLUTION = {
   type: 'object',
   properties: {
+    action: { type: 'string', enum: ['history', 'revision'], description: 'history=列出这条条目的修订；revision=读某一版全文（配 rev）' },
     sid: { type: 'string' },
     name: { type: 'string' },
     category: { type: 'string' },
+    rev: { type: 'integer', description: 'action=revision：第几版' },
     all: { type: 'boolean', description: 'true=整个组的时间线' },
     out: { type: 'string', description: '写成 markdown 的路径（必须落在 成品/ 内）' },
   },
