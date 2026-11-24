@@ -11,6 +11,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DEFAULT_PEAK_WINDOWS, DEFAULT_HOLIDAYS, parseWindows, parseHolidays } from './offpeak.mjs'
+import { writeFeatures } from '../core/features.mjs'
 
 export const SETTINGS_FILE = 'settings.json'
 
@@ -20,6 +21,7 @@ export const SETTINGS_FILE = 'settings.json'
  * `peakWindows` / `holidays` 留空 = 用内置的北京时间表（不是"没有高峰"）。
  */
 export const DEFAULT_PANEL_SETTINGS = Object.freeze({
+  /* ── 面板行为 ── */
   /** 启用警告：高峰期提示 + 校验告警 + 升级提示 */
   warnings: true,
   /** 生成工作日志（引用历史.md / 来源核对表.md / 任务书.md） */
@@ -30,17 +32,59 @@ export const DEFAULT_PANEL_SETTINGS = Object.freeze({
   peakWindows: [],
   /** 法定节假日（该日整天低价），形如 ['2026-01-01']；空数组 = 用内置表 */
   holidays: [],
+
+  /* ── 世界书提示词（注入任务书；空 = 用默认提示词 + 契约） ── */
+  prompt: '',
+  promptTags: [],
+
+  /* ── 基础设置（用户 2026-11-25：这四项决定"这本文书怎么长"） ── */
+  /** 引用用户原文：条目里要不要写「用户原文：」定位符 */
+  useUserSource: true,
+  /** 引用 AI 拓展：要不要写「AI 补充：」 */
+  useAiSupplement: true,
+  /** 先拆解再生成：两段式（先草稿再融合）还是直接成文 */
+  twoPhase: false,
+  /** 生成思维导图（同时开 features.mindmap，否则 agent 调不到） */
+  mindmap: false,
+
+  /* ── 高级设置 ── */
+  /** 生成知识图谱（同时开 features.graph） */
+  graph: false,
+  /** 设定演变史（同时开 features.evolution） */
+  evolution: false,
+  /** 精确性校验（同时开 features.validate） */
+  strictValidate: false,
 })
 
 const KNOWN = Object.freeze(Object.keys(DEFAULT_PANEL_SETTINGS))
 
+const isBool = (v) => typeof v === 'boolean'
+const isStrArray = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string')
+
 const VALIDATORS = {
-  warnings: (v) => typeof v === 'boolean',
-  logs: (v) => typeof v === 'boolean',
-  autoOpen: (v) => typeof v === 'boolean',
-  peakWindows: (v) => Array.isArray(v) && v.every((x) => typeof x === 'string'),
-  holidays: (v) => Array.isArray(v) && v.every((x) => typeof x === 'string'),
+  warnings: isBool,
+  logs: isBool,
+  autoOpen: isBool,
+  peakWindows: isStrArray,
+  holidays: isStrArray,
+  prompt: (v) => typeof v === 'string' && v.length <= 8000,
+  promptTags: isStrArray,
+  useUserSource: isBool,
+  useAiSupplement: isBool,
+  twoPhase: isBool,
+  mindmap: isBool,
+  graph: isBool,
+  evolution: isBool,
+  strictValidate: isBool,
 }
+
+/** 这四项语义开关同时也是"能力开关"：任务书写了，工具那边也得开着。 */
+export const FEATURE_COUPLING = Object.freeze({
+  mindmap: 'mindmap',
+  graph: 'graph',
+  evolution: 'evolution',
+  strictValidate: 'validate',
+})
 
 export function settingsPath(paths) {
   return path.join(paths.logs, SETTINGS_FILE)
@@ -85,7 +129,14 @@ export function savePanelSettings(paths, patch = {}) {
   const tmp = `${file}.tmp-${process.pid}`
   fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
   fs.renameSync(tmp, file)
-  return { settings: next, changed, rejected, file }
+  // 语义开关 → 能力开关（否则任务书说"出导图"，agent 那边 wb_mindmap 却是关的）
+  let features = null
+  if (changed.some((key) => Object.prototype.hasOwnProperty.call(FEATURE_COUPLING, key))) {
+    const patchFeatures = {}
+    for (const [settingKey, featureKey] of Object.entries(FEATURE_COUPLING)) patchFeatures[featureKey] = next[settingKey] === true
+    features = writeFeatures(paths.features, patchFeatures)
+  }
+  return { settings: next, changed, rejected, features, file }
 }
 
 /**

@@ -33,6 +33,7 @@ import { countEntryRefs } from './refs.mjs'
 import { estimateSources } from '../estimate.mjs'
 import { statusForPanel } from './offpeak.mjs'
 import { loadPanelSettings, effectiveWindows } from './settings.mjs'
+import { composePrompt, settingsContract, promptLibrary } from './prompt.mjs'
 
 /** 状态文件名（都在 `工作日志/` 下）。 */
 export const INVENTORY_FILE = '清单.json'
@@ -511,6 +512,7 @@ export function buildTask(context, { mode = 'full', group = null } = {}) {
     })
   }
   const paths = pipelinePaths(context.paths)
+  const panelSettings = loadPanelSettings(context.paths).settings
   const manifest = readJson(paths.manifest)
   if (!manifest || !Array.isArray(manifest.sources) || manifest.sources.length === 0) {
     throw wbError(CODES.INVALID_CONTENT, '还没有确认过的来源清单，先点「生成清单 → 提交确认」。', {
@@ -556,6 +558,7 @@ export function buildTask(context, { mode = 'full', group = null } = {}) {
     degraded,
     group: targetGroup,
     dirs: targetDirs,
+    settings: panelSettings,
   })
   writeText(paths.task, instruction)
 
@@ -587,7 +590,7 @@ function countEntries(db, gid) {
   }
 }
 
-function renderInstruction({ context, mode, manifest, groupMap, entries, hasProducts, degraded, group = null, dirs = null }) {
+function renderInstruction({ context, mode, manifest, groupMap, entries, hasProducts, degraded, group = null, dirs = null, settings = {} }) {
   const groupLines = Object.entries(groupMap.groups ?? {}).map(
     ([gid, group]) => `- 组 ${gid}（${group.name ?? ''}）：${(group.files ?? []).length} 份来源`,
   )
@@ -609,6 +612,16 @@ function renderInstruction({ context, mode, manifest, groupMap, entries, hasProd
     '## 来源清单',
     ...manifest.sources.map((s) => `- [${s.role}] ${s.path}${s.group ? `（组 ${s.group}）` : ''}`),
     '',
+    '## 本次口径（用户在面板设置里选的）',
+    ...settingsContract(settings).map((line) => `- ${line}`),
+    '',
+    '## 用户对这本书的要求（提示词）',
+    composePrompt({ prompt: settings.prompt, promptTags: settings.promptTags }).text
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => `- ${line}`)
+      .join('\n'),
+    '',
     '## 怎么做',
   ].filter(Boolean)
 
@@ -623,7 +636,7 @@ function renderInstruction({ context, mode, manifest, groupMap, entries, hasProd
       '1. 先看全景：`wb_search{mode:"index"}`；已有条目用 `wb_read{detail:"full", sid}` 拿 `rev`。',
       '2. 逐条写：新条目 `wb_write{action:"create"}`；改既有条目必须带 `baseRev`；每条都要写人话 `reason`。',
       '3. 写到 0 错：`wb_validate{scope:"chapter", strictness:"strict"}`，按 `workOrder` 逐条修。',
-      '4. 出成品：`wb_export{format:"html", outDir:"大肥鱼工作室/成品"}` + `wb_mindmap{format:"html"}`。',
+      '4. 出成品：`wb_export{format:"html", outDir:"大肥鱼工作室/成品"}`（导图 / 图谱 / 时间线要不要出，看上面「本次口径」）。',
       '5. 高级功能开着的话继续做：`wb_graph{action:"link",…}` 建关系、`wb_graph{action:"export"}`、`wb_evolution{sid}`。',
     )
   } else {
@@ -631,7 +644,7 @@ function renderInstruction({ context, mode, manifest, groupMap, entries, hasProd
       '1. 先比对：把上面清单里标「新增」的来源，与现有条目一一对照，找出**没被任何条目覆盖**的部分。',
       '2. 只改受影响的条目：`wb_write{action:"update", baseRev, markdown, reason:"增量：<哪个来源的哪一段>"}`；',
       '3. 不要重写已经写好的条目正文，除非来源变了（来源没变就跳过）。',
-      '4. 收尾同全量：`wb_validate` → `wb_export` → `wb_mindmap`。',
+      '4. 收尾同全量：`wb_validate` → `wb_export`（导图 / 图谱要不要出，看「本次口径」）。',
       '',
       '> 增量只改**当前组**的世界书与设定文件；不要动别的组。',
     )
@@ -669,7 +682,8 @@ export function pipelineStatus(context) {
     ok: true,
     group: { gid: context.groupId, name: context.group?.name ?? '' },
     offpeak: statusForPanel({ peakWindows: windows.peakWindows, holidays: windows.holidays }),
-    settings: { warnings: settings.warnings, logs: settings.logs, autoOpen: settings.autoOpen },
+    settings,
+    promptLibrary: promptLibrary(),
     entries,
     hasProducts,
     confirmed,

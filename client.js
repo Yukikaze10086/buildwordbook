@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.11'
+    const CLIENT_BUILD = '2026-11-25.13'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -2302,72 +2302,139 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         const sectionHead = (key, text) =>
           h('div', { className: 'wb-fieldLabel', key, style: { marginTop: '10px', marginBottom: '2px' } }, text)
 
-        /* ══ 一、提示词 ══ */
-        const promptCard = h(
-          Card,
-          {
-            key: 'prompt',
-            title: '提示词',
-            hint: '2.1 的生成指令由插件自带的 SKILL 与十个工具的契约承担 —— 这段文字**不会**存进工作区，只当草稿/复制用。',
-          },
-          h(
-            'div',
-            { className: 'wb-field' },
-            h('span', { className: 'wb-fieldLabel' }, '世界书修饰提示词'),
-            h('textarea', {
-              className: 'wb-input',
-              placeholder: DEFAULT_PROMPT,
-              value: prompt,
-              onChange: (ev) => {
-                setPromptTouched(true)
-                setPrompt(ev.target.value)
-              },
-            }),
-            h(
-              'div',
-              { className: 'wb-toolbar', style: { marginTop: '6px' } },
-              h('button', { className: 'wb-btn', disabled: true, title: RETIRED.prompt }, '保存（2.1 已移除）'),
-              h(
-                'button',
-                { className: 'wb-btn', disabled: busy !== null, onClick: () => { setPromptTouched(true); setPrompt(DEFAULT_PROMPT) } },
-                '填入默认',
-              ),
-              h('button', { className: 'wb-btn', disabled: busy !== null, onClick: () => { setPromptTouched(true); setPrompt('') } }, '清空'),
-              h(
-                'button',
-                { className: 'wb-btn wb-copyBtn', disabled: busy !== null, onClick: () => void copy(COPY_PROMPT, prompt === '' ? DEFAULT_PROMPT : prompt) },
-                copyLabel(COPY_PROMPT, '复制'),
-              ),
-            ),
-            h('p', { className: 'wb-hint' }, `⚠ ${RETIRED.prompt}`),
-          ),
-          h(
-            'div',
-            { className: 'wb-field' },
-            h('span', { className: 'wb-fieldLabel' }, '常用片段（点击追加）'),
-            h(
-              'div',
-              { className: 'wb-toolbar' },
-              ...PROMPT_SNIPPETS.map(([label, text]) =>
-                h(
-                  'button',
-                  {
-                    className: 'wb-btn',
-                    key: label,
-                    disabled: busy !== null,
-                    title: text,
-                    onClick: () => {
-                      setPromptTouched(true)
-                      setPrompt((p) => (p.trim() === '' ? text : `${p.replace(/\s+$/, '')}\n${text}`))
-                    },
-                  },
-                  `+ ${label}`,
-                ),
-              ),
-            ),
-          ),
-        )
+          const panelSettings = result.settings ?? {}
+        const savePanelSetting = async (patch) => {
+          const data = await callAction('settings', { patch, cwd: workspaceRef.current ?? undefined }, sidOf())
+          const p = pickPayload(data) ?? data ?? {}
+          if (data?.ok === false || p?.ok === false) {
+            setNotice(`设置没保存：${p.message ?? p.error ?? '未知原因'}`)
+            return
+          }
+          if (Array.isArray(p.rejected) && p.rejected.length > 0) {
+            setNotice(`这几项没生效：${p.rejected.join('、')}`)
+            return
+          }
+          setState((s) =>
+            mergeResult && p.features
+              ? { ...s, result: mergeResult(s.result, { settings: p.settings ?? {}, features: p.features }) }
+              : { ...s, result: mergeResult(s.result, { settings: p.settings ?? {} }) },
+          )
+          setNotice(`已保存：${(p.changed ?? []).join('、') || '无变化'}`)
+        }
 
+        const foldRow = ({ label, checked, onToggle, body }) =>
+          h(
+            'details',
+            { className: 'wb-details wb-setRow' },
+            h(
+              'summary',
+              { className: 'wb-setRowHead' },
+              h(
+                'label',
+                { className: 'wb-switch wb-setRowSw', onClick: (ev) => ev.preventDefault() },
+                h('input', { type: 'checkbox', checked, onChange: (ev) => onToggle(ev.target.checked) }),
+                h('span', { className: 'wb-switchMain' }, h('span', { className: 'wb-switchTitle' }, label)),
+              ),
+              h('span', { className: 'wb-foldArrow' }, '▾'),
+            ),
+            h('div', { className: 'wb-setRowBody' }, body),
+          )
+      /* ══ 一、提示词（世界书提示词：注入任务书；空=默认提示词+契约） ══ */
+      const promptLib = result.promptLibrary ?? { defaultPrompt: '', tags: [] }
+      const promptTags = Array.isArray(panelSettings.promptTags) ? panelSettings.promptTags : []
+      const composedPrompt =
+        [String(panelSettings.prompt ?? '').trim(), ...promptLib.tags.filter((tag) => promptTags.includes(tag.key)).map((tag) => tag.text)]
+          .filter(Boolean)
+          .join('\n') || promptLib.defaultPrompt || ''
+      const promptCard = h(
+        Card,
+        {
+          key: 'prompt',
+          title: '提示词',
+          hint: '这段文字会**注入到生成的任务书里**，帮 agent 明白你要什么样的世界书。留空 = 用默认提示词 + 契约。',
+        },
+        h(
+          'div',
+          { className: 'wb-field' },
+          h('span', { className: 'wb-fieldLabel' }, '世界书提示词'),
+          h('textarea', {
+            className: 'wb-input',
+            style: { minHeight: '88px' },
+            placeholder: promptLib.defaultPrompt || '不填 = 用默认提示词 + 契约',
+            value: panelSettings.prompt ?? '',
+            onChange: (ev) => {
+              setPromptTouched(true)
+              setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: ev.target.value } } }))
+            },
+          }),
+          h(
+            'div',
+            { className: 'wb-toolbar', style: { marginTop: '6px' } },
+            h(
+              'button',
+              {
+                className: 'wb-btn primary',
+                disabled: busy !== null,
+                title: '把提示词与四个快速选项一起存进本工作区（工作区/工作日志/settings.json）',
+                onClick: () =>
+                  void savePanelSetting({ prompt: panelSettings.prompt ?? '', promptTags: panelSettings.promptTags ?? [] }),
+              },
+              '保存提示词',
+            ),
+            h(
+              'button',
+              {
+                className: 'wb-btn',
+                disabled: busy !== null,
+                onClick: () => setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: '', promptTags: [] } } })),
+              },
+              '清空',
+            ),
+            h(
+              'button',
+              { className: 'wb-btn wb-copyBtn', disabled: busy !== null, onClick: () => void copy(COPY_PROMPT, composedPrompt) },
+              copyLabel(COPY_PROMPT, '复制实际注入'),
+            ),
+          ),
+        ),
+        // 四个快速选项：点一下切换，存的是 tags；实际注入 = 用户文本 + 选中句子
+        h(
+          'div',
+          { className: 'wb-field' },
+          h('span', { className: 'wb-fieldLabel' }, '快速选项（可多选，点一下切换）'),
+          h(
+            'div',
+            { className: 'wb-toolbar' },
+            ...(promptLib.tags ?? []).map((tag) =>
+              h(
+                'button',
+                {
+                  className: `wb-btn${promptTags.includes(tag.key) ? ' primary' : ''}`,
+                  key: tag.key,
+                  title: tag.text,
+                  disabled: busy !== null,
+                  onClick: () => {
+                    const next = promptTags.includes(tag.key) ? promptTags.filter((k) => k !== tag.key) : [...promptTags, tag.key]
+                    setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), promptTags: next } } }))
+                  },
+                },
+                tag.label,
+              ),
+            ),
+          ),
+          h('p', { className: 'wb-hint', style: { margin: '4px 0 0' } }, `选中后会自动并进提示词（不重复追加）。都不选也没有文本 → 用默认提示词。`),
+        ),
+        // 预览：实际会写进任务书的那段
+        h(
+          Fold,
+          { key: 'preview', summary: '预览：任务书里会写成什么 —— 点这里展开/收起' },
+          h(
+            'pre',
+            { className: 'wb-code', style: { marginTop: '6px', whiteSpace: 'pre-wrap' } },
+            composedPrompt || '（空）',
+          ),
+        ),
+      )
         /* ══ 二、普通设置：路径与维护 / 索引与台账 / 结果（校验并渲染） ══ */
         const pathRows = [
           ['仓库（你的资料）', repoDir],
@@ -2462,114 +2529,73 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
          *   面板行为 → 工作区/工作日志/settings.json（`src/panel/settings.mjs`）
          *   能力开关 → 工作区/工作日志/features.json（`src/core/features.mjs`，agent 也受它约束）
          */
-        const panelSettings = result.settings ?? {}
-        const panelToggle = [
-          ['warnings', '启用警告', '高峰期提醒、校验告警、升级提示；关掉之后面板不再提醒（判据仍然算，只是不弹）'],
-          ['logs', '生成工作日志', '写 工作区/工作日志/ 下的 引用历史.md / 来源核对表.md / 任务书.md'],
-          ['autoOpen', '生成后自动打开文件夹', '导出世界书 / 导图写完后，自动弹出所在文件夹'],
-        ]
-        const savePanelSetting = async (patch) => {
-          const data = await callAction('settings', { patch, cwd: workspaceRef.current ?? undefined }, sidOf())
-          const p = pickPayload(data) ?? data ?? {}
-          if (data?.ok === false || p?.ok === false) {
-            setNotice(`设置没保存：${p.message ?? p.error ?? '未知原因'}`)
-            return
-          }
-          if (Array.isArray(p.rejected) && p.rejected.length > 0) {
-            setNotice(`这几项没生效：${p.rejected.join('、')}`)
-            return
-          }
-          setState((s) => ({ ...s, result: mergeResult(s.result, { settings: p.settings ?? {} }) }))
-          setNotice(`已保存：${(p.changed ?? []).join('、') || '无变化'}`)
-        }
-
-        const FEATURE_LABELS = {
-          read: ['读条目', 'wb_read：按行区间读正文（带水印与 rev）'],
-          search: ['搜设定', 'wb_search：正文搜索 / 主表浏览'],
-          write: ['写条目', 'wb_write：create / update / section / move / variant'],
-          delete: ['删条目', 'wb_delete：软删进 草稿/.已删/，可恢复'],
-          append: ['分片追加', 'wb_append：单片 ≤2000 字，抗截断'],
-          export: ['导出世界书', 'wb_export：html / json / markdown，只回路径'],
-          mindmap: ['思维导图', 'wb_mindmap：html / mermaid / freemind / md / json'],
-          graph: ['知识图谱', 'wb_graph：16 条上位关系；开启还要求组内已有条目'],
-          evolution: ['设定演变', 'wb_evolution：从台账 / 来源事件 / 变体取时间戳，排「萌发→扩充→定型」'],
-          validate: ['确定性校验', 'wb_validate：结构 / 引用 / 同名 / 空字段 / 未归类'],
-        }
-        const BASIC_FEATURES = ['read', 'search', 'write', 'delete', 'append', 'export']
-        const ADVANCED_FEATURES = ['mindmap', 'graph', 'evolution', 'validate']
-        const foldRow = ({ label, checked, onToggle, body }) =>
-          h(
-            'details',
-            { className: 'wb-details wb-setRow' },
-            h(
-              'summary',
-              { className: 'wb-setRowHead' },
-              h(
-                'label',
-                { className: 'wb-switch wb-setRowSw', onClick: (ev) => ev.preventDefault() },
-                h('input', { type: 'checkbox', checked, onChange: (ev) => onToggle(ev.target.checked) }),
-                h('span', { className: 'wb-switchMain' }, h('span', { className: 'wb-switchTitle' }, label)),
-              ),
-              h('span', { className: 'wb-foldArrow' }, '▾'),
-            ),
-            h('div', { className: 'wb-setRowBody' }, body),
-          )
-        const featureRow = (key) => {
-          const [label, desc] = FEATURE_LABELS[key] ?? [key, '']
-          return foldRow({
+        /**
+         * 基础设置（用户 2026-11-25 第 2 条）= 这本文书**怎么长**的四件事。
+         * 不暴露 wb_* 能力名：用户选的是"要不要引用原文/要不要 AI 补充/先拆还是直接写/要不要导图"，
+         * 其中「思维导图」同时会开 features.mindmap（否则 agent 那边工具是关的）。
+         */
+        const semanticRow = (key, label, desc) =>
+          foldRow({
             label,
-            checked: result.features?.[key] === true,
-            onToggle: (v) => void setSetting({ [key]: v }),
+            checked: panelSettings[key] === true,
+            onToggle: (v) => void savePanelSetting({ [key]: v }),
             body: [h('span', { className: 'wb-switchDesc' }, desc)],
           })
-        }
-        const basicOn = BASIC_FEATURES.filter((key) => result.features?.[key] === true).length
-        const advancedOn = ADVANCED_FEATURES.filter((key) => result.features?.[key] === true).length
-
         const basicCard = h(
           Card,
           {
             key: 'basic',
             title: '基础设置',
-            hint: '默认全开。上面三项只影响面板怎么提醒、怎么写日志；下面三项是 agent 的基础能力（关掉之后工具会回 FEATURE_DISABLED）。',
+            hint: '这四项决定这本文书怎么长；写在 工作区/工作日志/settings.json，并按工作区各存一份。',
           },
-          h('div', { className: 'wb-fieldLabel', key: 'h1', style: { marginBottom: '2px' } }, '面板行为'),
-          ...panelToggle.map(([key, label, desc]) =>
-            foldRow({
-              label,
-              checked: panelSettings[key] !== false,
-              onToggle: (v) => void savePanelSetting({ [key]: v }),
-              body: [h('span', { className: 'wb-switchDesc' }, desc)],
-            }),
-          ),
-          h('div', { className: 'wb-fieldLabel', key: 'h2', style: { marginTop: '10px', marginBottom: '2px' } }, `基础功能（已开 ${basicOn} / ${BASIC_FEATURES.length}）`),
-          ...BASIC_FEATURES.map(featureRow),
+          semanticRow('useUserSource', '引用用户原文', '条目里写「用户原文：」定位符（能指回来源）。关掉 = 不要求溯源，写得快但不追责。'),
+          semanticRow('useAiSupplement', '引用 AI 拓展', '允许写「AI 补充：」并标 整理 / 扩写 / 推理。关掉 = AI 引入的内容不进正文。'),
+          semanticRow('twoPhase', '先拆解再生成', '开：先把来源拆成一条一份的草稿，再逐条融合成条目文档（稳，但慢）。关：直接成文。'),
+          semanticRow('mindmap', '生成思维导图', '收尾用脚本派生导图（零 token）。这一项会同时把 wb_mindmap 打开。'),
         )
 
+        /**
+         * 高级设置：三个"额外产物/额外把关"，默认关。
+         * 同样不暴露能力名，但会同步 features（graph / evolution / validate）。
+         */
         const advancedCard = h(
           Card,
           {
             key: 'advanced',
-            title: '高级功能',
-            hint: '**默认关闭**（用户裁决）。这些能力会显著改变产出与成本：关着的时候 agent 调不到（回 FEATURE_DISABLED），开着时全量运行会一并执行。',
+            title: '高级设置',
+            hint: '三个进阶能力，**默认关闭**。打开后任务书会多出对应步骤，agent 那边也才调得到。',
           },
-          h('div', { className: 'wb-fieldLabel', key: 'h3', style: { marginBottom: '2px' } }, `已开 ${advancedOn} / ${ADVANCED_FEATURES.length}`),
-          ...ADVANCED_FEATURES.map(featureRow),
-          h(
-            'p',
-            { className: 'wb-cardHint', key: 'note', style: { marginTop: '8px', marginBottom: 0 } },
-            '写到 工作区/工作日志/features.json；工具入口逐个断言。关掉 mindmap 之后 `wb_mindmap` 会直接拒绝，不是"静默不产出"。',
-          ),
+          semanticRow('graph', '生成知识图谱', '给条目建 16 类上位关系并导出 知识图谱.html（自包含，零 token）。'),
+          semanticRow('evolution', '设定演变史', '从台账 / 来源事件 / 变体取时间戳，排「萌发 → 扩充 → 定型」。'),
+          semanticRow('strictValidate', '精确性校验', '收尾跑严格校验，按工单修到 0 错（会多花时间）。'),
         )
 
-        /* ══ 其他（留位） ══ */
+        /* ══ 面板行为 + 其他 ══ */
         const QA_CHAT_URL = 'https://chat.deepseek.com/share/z1zvy4t5sswwuy27nm'
         const otherCard = h(
           Card,
-          { key: 'other', title: '其他', hint: '先占位：这一组留给之后的设置项（现在没有）。' },
+          { key: 'other', title: '面板行为', hint: '这几项只影响面板自己怎么提醒、怎么写日志，不影响 agent 干活。' },
+          foldRow({
+            label: '启用警告',
+            checked: panelSettings.warnings !== false,
+            onToggle: (v) => void savePanelSetting({ warnings: v }),
+            body: [h('span', { className: 'wb-switchDesc' }, '高峰期提醒、校验告警、升级提示。关掉之后判据照算，只是不弹。')],
+          }),
+          foldRow({
+            label: '生成工作日志',
+            checked: panelSettings.logs !== false,
+            onToggle: (v) => void savePanelSetting({ logs: v }),
+            body: [h('span', { className: 'wb-switchDesc' }, '写 工作区/工作日志/ 下的 引用历史.md / 来源核对表.md / 任务书.md。')],
+          }),
+          foldRow({
+            label: '生成后自动打开文件夹',
+            checked: panelSettings.autoOpen !== false,
+            onToggle: (v) => void savePanelSetting({ autoOpen: v }),
+            body: [h('span', { className: 'wb-switchDesc' }, '导出世界书 / 导图写完后自动弹出所在文件夹。')],
+          }),
           h(
             'div',
-            { className: 'wb-field' },
+            { className: 'wb-field', style: { marginTop: '10px' } },
             h(
               'a',
               {
@@ -2581,22 +2607,13 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
               },
               '问答答疑（打开官方答疑对话 ↗）',
             ),
-            h(
-              'button',
-              { className: 'wb-btn', style: { marginLeft: '6px' }, disabled: busy !== null, onClick: () => void copy('qaUrl', QA_CHAT_URL) },
-              copyLabel('qaUrl', '复制链接'),
-            ),
-            h(
-              'p',
-              { className: 'wb-cardHint', style: { margin: '4px 0 0' } },
-              '打不开或想自己排查：先看工作区根的 `使用说明.md`（含排错清单），把相关一节贴给会话里的 agent。',
-            ),
           ),
         )
 
-        // 顺序：提示词 → 基础设置 → 高级功能 → 普通设置（路径/索引/结果）→ 其他
+        // 顺序：提示词 → 基础设置 → 高级设置 → 路径与维护 → 面板行为
         const settingsCards = [promptCard, basicCard, advancedCard, normalCard, otherCard]
         const cards = h('div', { className: 'wb-cards' }, settingsCards)
+
 
         return h(
           'div',
