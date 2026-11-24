@@ -39,7 +39,7 @@ import { validateWorldbook } from '../core/validate.mjs'
 import { readFeatures, writeFeatures, FEATURE_ORDER } from '../core/features.mjs'
 import { prepareForRead } from '../core/reconcile.mjs'
 import { relPath } from '../core/context.mjs'
-import { ok, fail, toReceipt, wbError, CODES } from '../core/envelope.mjs'
+import { ok, fail, warn, toReceipt, wbError, CODES } from '../core/envelope.mjs'
 
 export const PANEL_ACTIONS = Object.freeze([
   'status',
@@ -56,23 +56,60 @@ export const PANEL_ACTIONS = Object.freeze([
 
 const READONLY = new Set(['status', 'list', 'read', 'locate', 'features:get', 'validate', 'groups:list'])
 
-/** 宿主可信的工作区：只认一个**绝对且存在**的目录；否则明确报错，不猜。 */
-function resolveWorkspace(body, config) {
-  const raw = body?.cwd
-  if (typeof raw !== 'string' || !raw.trim()) {
-    throw wbError(CODES.WORKSPACE_UNRESOLVED, '面板请求没有带工作区。', {
-      hint: '在面板顶部选一个工作区（会话工作区），或先打开一个会话。',
-      data: { candidates: config.knownWorkspaces ?? [] },
-    })
+/**
+ * 工作区解析（三级，顺序不可换）。
+ *
+ * DSH 的结构是「一份代码 → N 个会话 → N 个工作区」，所以面板必须每次请求现算，
+ * 不能把 cwd 缓存在浏览器里等人点刷新。优先级：
+ *   1) 用户在面板里**显式**选的目录（body.cwdExplicit === true）——人说了算；
+ *   2) `sessionId → ctx.sessions.get(id).header.cwd` —— **最可靠**，切会话/切工作区自动跟随；
+ *   3) 旧面板仍会带 body.cwd（它把 cwd 缓存在自己 state 里）——接受但标注来源 client-cache，
+ *      便于以后收紧；sessions 服务缺席时这是唯一的降级路径。
+ * 三级都拿不到就 WORKSPACE_UNRESOLVED + 候选列表，**不猜、不落到别的目录**。
+ */
+function validDir(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null
+  try {
+    const abs = path.resolve(raw)
+    if (!path.isAbsolute(raw)) return null
+    return fs.existsSync(abs) && fs.statSync(abs).isDirectory() ? abs : null
+  } catch {
+    return null
   }
-  const abs = path.resolve(raw)
-  if (!path.isAbsolute(raw) || !fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
-    throw wbError(CODES.WORKSPACE_UNRESOLVED, `工作区不可用：${raw}`, {
-      hint: '只接受本机已存在的绝对目录。',
-      data: { candidates: config.knownWorkspaces ?? [] },
-    })
+}
+
+async function cwdOfSession(sessions, sessionId) {
+  if (!sessions || typeof sessions.get !== 'function' || !sessionId) return null
+  try {
+    const session = await sessions.get(sessionId)
+    return validDir(session?.header?.cwd ?? null)
+  } catch {
+    return null
   }
-  return abs
+}
+
+async function resolveWorkspace({ body, config, sessions } = {}) {
+  const sessionId = typeof body?.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : null
+
+  if (body?.cwdExplicit === true) {
+    const explicit = validDir(body?.cwd)
+    if (explicit) return { cwd: explicit, source: 'explicit', sessionId }
+  }
+  const fromSession = await cwdOfSession(sessions, sessionId)
+  if (fromSession) return { cwd: fromSession, source: 'session', sessionId }
+  const cached = validDir(body?.cwd)
+  if (cached) return { cwd: cached, source: 'client-cache', sessionId }
+
+  throw wbError(CODES.WORKSPACE_UNRESOLVED, '定位不到工作区。', {
+    hint: sessionId
+      ? '这个会话还没有工作区，或者面板没有拿到可信会话。在面板顶部手动选一个目录，或在会话里先打开一个工作区。'
+      : '面板没有拿到会话 id：先打开一个会话，或在面板顶部手动选目录。',
+    data: {
+      candidates: config?.knownWorkspaces ?? [],
+      sessionId,
+      sessionsService: Boolean(sessions && typeof sessions.get === 'function'),
+    },
+  })
 }
 
 function sessionIdOf(body, request) {
@@ -247,8 +284,9 @@ async function runAction(context, action, body, config) {
  * 路由入口：GET 只读（status/locate/list/read/features/groups），POST 写与导出。
  * 返回 { status, body }，由 index.js 包成宿主认识的响应。
  */
-export async function handlePanelRequest({ method = 'GET', body = {}, request = null, config } = {}) {
+export async function handlePanelRequest({ method = 'GET', body = {}, request = null, config, sessions = null } = {}) {
   const action = String(body?.action ?? (method.toUpperCase() === 'GET' ? 'status' : '')).trim()
+  const warnings = []
   try {
     if (!action) throw wbError(CODES.INVALID_CONTENT, '面板请求缺少 action。', { data: { actions: PANEL_ACTIONS } })
     if (!PANEL_ACTIONS.includes(action)) {
@@ -259,7 +297,11 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
       throw wbError(CODES.INVALID_CONTENT, `${action} 只能 POST（GET 通道是只读的）。`)
     }
 
-    const cwd = resolveWorkspace(body, config)
+    const resolved = await resolveWorkspace({ body, config, sessions })
+    const cwd = resolved.cwd
+    if (resolved.source === 'client-cache') {
+      warnings.push(warn('WORKSPACE_FROM_CACHE', '工作区来自面板缓存的 cwd（sessions 服务不可用或会话还没有 cwd）；切会话后需要面板重新取一次。'))
+    }
     if (action === 'status' && !fs.existsSync(path.join(cwd, '大肥鱼工作室')) && body.init !== false) {
       // 默认组该建的目录一次性建好（组子目录仍然惰性）
       ensureWorkspaceLayout({ cwd })
@@ -267,12 +309,17 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
     const context = buildContext({ cwd, body, request, config, mode: 'rw' })
     if (readonly) prepareForRead(context)
     const data = await runAction(context, action, body, config)
-    return { status: 200, body: ok(`panel:${action}`, { ...data, action, readonly }, { warnings: context.groupWarnings() }) }
+    return {
+      status: 200,
+      body: ok(`panel:${action}`, { ...data, action, readonly, workspaceSource: resolved.source, sessionId: resolved.sessionId }, {
+        warnings: [...warnings, ...context.groupWarnings()],
+      }),
+    }
   } catch (error) {
     const receipt = toReceipt(`panel:${action || 'unknown'}`, error)
     const code = error?.code
     const status = code === CODES.WORKSPACE_UNRESOLVED ? 400 : code === CODES.GROUP_REQUIRED || code === CODES.GROUP_FORBIDDEN ? 403 : 200
-    return { status, body: receipt }
+    return { status, body: { ...receipt, warnings: [...warnings, ...(receipt.warnings ?? [])] } }
   }
 }
 

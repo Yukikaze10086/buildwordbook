@@ -107,6 +107,17 @@ export const suite = {
         t.eq(getStatus.body.ok, true, 'GET 通道可以取 status')
 
         // 工作区不可信/不可用
+        // 三级解析：sessionId → sessions.get(id).header.cwd（自动跟随，不靠面板刷新）
+        const fakeSessions = { async get(id) { return id === 'sess-A' ? { header: { cwd: ws.cwd } } : null } }
+        const bySession = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A' }, config, sessions: fakeSessions })
+        t.eq(bySession.body.ok, true, 'sessionId 能解析到工作区（sessions 服务）')
+        t.eq(bySession.body.data.workspaceSource, 'session', '来源标注为 session（不是客户端缓存）')
+        t.eq(bySession.body.data.sessionId, 'sess-A', '回执回显 sessionId')
+        const byExplicit = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A', cwd: ws.cwd, cwdExplicit: true }, config, sessions: fakeSessions })
+        t.eq(byExplicit.body.data.workspaceSource, 'explicit', '用户显式选择优先于 sessions')
+        const unknownSession = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: '不存在' }, config, sessions: fakeSessions })
+        t.eq(unknownSession.body.code, 'WORKSPACE_UNRESOLVED', '会话查不到且无 cwd → WORKSPACE_UNRESOLVED（不猜）')
+
         const noCwd = await handlePanelRequest({ method: 'POST', body: { action: 'status' }, config })
         t.eq(noCwd.body.code, 'WORKSPACE_UNRESOLVED', '没带工作区 → WORKSPACE_UNRESOLVED')
         t.eq(noCwd.status, 400, 'HTTP 400')

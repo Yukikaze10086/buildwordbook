@@ -321,6 +321,15 @@ export function apply(ctx, config) {
   }
   if (typeof ctx.inject === 'function') ctx.inject(['skills'], registerSkills)
 
+  // sessions 是可选服务：有它时，面板按 sessionId → sessions.get(id).header.cwd 自动定位工作区
+  // （切会话/切工作区自动跟随）；没有它时退回面板传来的 cwd，并在回执里标注来源。
+  let sessions = null
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['sessions'], (scope) => {
+      sessions = optionalService(scope, 'sessions')
+    })
+  }
+
   // 面板通道（施工 §6.7）：面板不走工具，走 /api/worldbook；动作在这里转给与工具相同的 core。
   // connection 是可选服务：老版本 / 非 Web profile 没有它时，工具面照旧可用，面板缺席。
   if (typeof ctx.inject === 'function') {
@@ -333,7 +342,7 @@ export function apply(ctx, config) {
           fetch: async (request) => {
             const method = String(request?.method ?? 'GET').toUpperCase()
             const body = request?.body && typeof request.body === 'object' ? request.body : {}
-            const result = await handlePanelRequest({ method, body, request, config: CONFIG })
+            const result = await handlePanelRequest({ method, body, request, config: CONFIG, sessions })
             if (typeof Response === 'function') {
               return new Response(JSON.stringify(result.body), {
                 status: result.status,
