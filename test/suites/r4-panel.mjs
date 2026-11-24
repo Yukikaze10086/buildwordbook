@@ -5,9 +5,10 @@
 //   ② 客户端半包：把 client.js 放进假 window.__ModuleLoader__ 里求值，验它注册了页签与两个插槽。
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { makeWorkspace, docText } from '../support/workspace.mjs'
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', '..')
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).href)
 
 const { handlePanelRequest, PANEL_ACTIONS } = await load('src/server/panel-api.mjs')

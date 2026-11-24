@@ -34,7 +34,7 @@
  *   - 只预测**输入** token：输出由 agent 现场撰写决定，预测没有意义（规格 §5.2）。
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-worldbook',
+  id: 'dsh-worldbook',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -42,7 +42,7 @@ window.__ModuleLoader__.load({
     const ROUTE = 'api/worldbook' // 文档相对形式（不带前导斜杠）
     const TAB_SLOT = 'sidebar.right.pane.tab'
     const TITLE_SLOT = 'sidebar.right.pane.tab.title'
-    const TAB_ID = '@local/dsh-worldbook/pane'
+    const TAB_ID = 'dsh-worldbook/pane'
     const TAB_KIND = 'worldbook'
     /**
      * 面板标题（带版本号）。

@@ -1,59 +1,59 @@
-﻿{
-    "name":  "dsh-worldbook",
-    "version":  "2.1.0",
-    "description":  "DeepSeek Harness plugin: a traceable worldbook workspace where plain-text setting entries are the only source of truth, with ten independent wb_* tools, a revision ledger, groups, a knowledge graph and an evolution timeline.",
-    "type":  "module",
-    "license":  "MIT",
-    "engines":  {
-                    "node":  "\u003e=22.5.0",
-                    "dsh":  "\u003e=0.2.0"
-                },
-    "exports":  {
-                    ".":  "./index.js",
-                    "./client":  "./client.js",
-                    "./package.json":  "./package.json",
-                    "./locale/*.json":  "./locale/*.json",
-                    "./icon":  "./icon.svg"
-                },
-    "icon":  "./icon.svg",
-    "files":  [
-                  "index.js",
-                  "client.js",
-                  "src",
-                  "templates",
-                  "locale",
-                  "skills",
-                  "docs",
-                  "cordis.patch.yml",
-                  "icon.svg",
-                  "README.md",
-                  "README.zh.md",
-                  "瀹夎璇存槑.md",
-                  "LICENSE"
-              ],
-    "keywords":  [
-                     "dsh",
-                     "deepseek-harness",
-                     "dsh-plugin",
-                     "worldbook",
-                     "worldbuilding",
-                     "knowledge-graph",
-                     "sqlite"
-                 ],
-    "scripts":  {
-                    "test":  "node test/run.mjs",
-                    "migrate":  "node scripts/migrate-2.1.0.mjs"
-                },
-    "dsh":  {
-                "bundle":  {
-                               "patch":  "./cordis.patch.yml"
-                           },
-                "client":  {
-                               "platform":  "web",
-                               "immediately":  true,
-                               "inject":  [
-                                              "@deepseek-ai/dsh-client-ui-sidebar-right"
-                                          ]
-                           }
-            }
+{
+  "name": "dsh-worldbook",
+  "version": "2.1.0",
+  "description": "DeepSeek Harness plugin: a traceable worldbook workspace where plain-text setting entries are the only source of truth, with ten independent wb_* tools, a revision ledger, groups, a knowledge graph and an evolution timeline.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5.0",
+    "dsh": ">=0.2.0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "icon": "./icon.svg",
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "templates",
+    "locale",
+    "skills",
+    "docs",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "README.zh.md",
+    "安装说明.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "worldbook",
+    "worldbuilding",
+    "knowledge-graph",
+    "sqlite"
+  ],
+  "scripts": {
+    "test": "node test/run.mjs",
+    "migrate": "node scripts/migrate-2.1.0.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  }
 }
