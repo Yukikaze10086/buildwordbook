@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.14'
+    const CLIENT_BUILD = '2026-11-25.15'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -2642,22 +2642,8 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
 
 
       /* ------------------------- 流程视图 ------------------------- */
+      // 运行期错误与工作区来源告警不再散落在页面顶部 —— 统一收进「执行概览」的警告区
       const zones = []
-      if (state.error) zones.push(h('div', { className: 'wb-warn', key: 'err' }, state.error))
-      /**
-       * 工作区来源不是「会话」也不是「用户显式选」时，把这件事说出来。
-       * 以前这种情况只是"面板里什么数据都没有"，用户根本不知道是工作区没解析对。
-       */
-      const wsSource = result.workspaceSource
-      if (wsSource && wsSource !== 'session' && wsSource !== 'explicit') {
-        zones.push(
-          h(
-            'div',
-            { className: 'wb-warn', key: 'wssrc' },
-            `工作区来源：${wsSource === 'client-cache' ? '面板缓存的 cwd（宿主会话服务没给出 cwd）' : wsSource} —— 如果下面的数据对不上，先切一下会话或重启 DSH。`,
-          ),
-        )
-      }
 
       /**
        * 「检查工作区」= 一次把工作区**归位**：建齐目录与模板文件，
@@ -3172,7 +3158,16 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
               `${estimate.caveat ?? '预计值'} 口径：输入 ×${estimate.factors?.inputFactor ?? '—'}、输出 ×${estimate.factors?.outputFactor ?? '—'}；单价 deepseek-flash。`,
             )
           : null,
-        // 警告放在**倒数第二**（用户 2026-11-25 指定：状态行在最底，警告紧挨着它）
+        // ── 警告区（倒数第二块；状态行在最底）──
+        // 用户 2026-11-25：运行期错误与工作区来源告警也收在这里，不要散落在页面其它地方
+        state.error ? h('div', { className: 'wb-warn', key: 'err', style: { marginTop: '8px' } }, state.error) : null,
+        result.workspaceSource && result.workspaceSource !== 'session' && result.workspaceSource !== 'explicit'
+          ? h(
+              'div',
+              { className: 'wb-warn', key: 'wssrc', style: { marginTop: '6px' } },
+              `工作区来源：${result.workspaceSource === 'client-cache' ? '面板缓存的 cwd（宿主会话服务没给出 cwd）' : result.workspaceSource} —— 如果下面的数据对不上，先切一下会话或重启 DSH。`,
+            )
+          : null,
         peakTone
           ? h(
               'div',

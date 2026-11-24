@@ -358,7 +358,13 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
   try {
     // ① 面板 GET 快照：2.0 的 loadBook() 就是 `GET api/worldbook?sessionId=…&cwd=…`（无 action）
     if (!raw) {
-      if (verb !== 'GET') throw wbError(CODES.INVALID_CONTENT, '面板请求缺少 action。', { data: { actions: PANEL_ACTIONS } })
+      /**
+       * 没有 action 就**当只读快照**处理，不管 GET 还是 POST。
+       *
+       * 为什么不在 POST 上拒绝：某些宿主/中间层会往注册过的路由做"探测式 POST"（空 body），
+       * 也有人会在控制台手点。回一条 INVALID_CONTENT 只会在面板上挂一条红字
+       * 「面板请求缺少 action。」，而这条请求本身既没危险也没意义 —— 快照是纯读，直接给。
+       */
       const resolvedGet = await resolveWorkspace({ body, config, sessions })
       const getContext = tolerantContext({ cwd: resolvedGet.cwd, body, request, config })
       return {

@@ -435,6 +435,17 @@ export const suite = {
         t.eq(getWrite.body.code, 'INVALID_CONTENT', 'GET 通道拒绝写动作（只读）')
         const getStatus = await handlePanelRequest({ method: 'GET', body: { action: 'status', cwd: ws.cwd, sessionId: ws.sessionId }, config })
         t.eq(getStatus.body.ok, true, 'GET 通道可以取 status')
+
+        /**
+         * 回归（用户实测看到红字「面板请求缺少 action。」）：
+         * 某些宿主/中间层会往注册过的路由发"探测式 POST"（空 body）。
+         * 这种请求没危险也没意义 —— 当只读快照回就行，不该在面板上挂一条错误。
+         */
+        const postNoAction = await handlePanelRequest({ method: 'POST', body: { cwd: ws.cwd, sessionId: ws.sessionId }, config })
+        t.eq(postNoAction.body.ok, true, 'POST 没有 action 也当只读快照（不弹红字）')
+        t.eq(postNoAction.body.route, 'api/worldbook', '无 action 的 POST 回的是快照')
+        const postUnknown = await handlePanelRequest({ method: 'POST', body: { action: 'nope', cwd: ws.cwd, sessionId: ws.sessionId }, config })
+        t.eq(postUnknown.body.code, 'INVALID_CONTENT', '有 action 但不认识 → 仍然报错（别把真错也吞掉）')
       } finally {
         ws.cleanup()
       }
