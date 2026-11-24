@@ -864,6 +864,7 @@ export async function importSources(context, input = {}) {
   )
   const linkNames = readJson(paths.linkNames) ?? {}
   const appended = []
+  const duplicateLinks = []
   for (const link of Array.isArray(input.links) ? input.links : []) {
     const url = String(link?.url ?? '').trim()
     if (!/^https?:\/\/[^\s<>"']+$/.test(url)) {
@@ -871,11 +872,19 @@ export async function importSources(context, input = {}) {
       continue
     }
     const display = String(link?.name ?? '').trim()
+    // W-19(26e)：名称里的 `|` 会和文件名分隔符混在一起，直接拒收并说清原因
+    if (display.includes('|') || display.includes('｜')) {
+      skipped.push({ name: display, reason: '名称里不能有竖线 | / ｜（会和条目文件名的分隔符混在一起）' })
+      continue
+    }
     if (display) linkNames[url] = display
     importedLinks.push({ url, name: display || url })
     if (!existingUrls.has(url)) {
       appended.push(url)
       existingUrls.add(url)
+    } else {
+      // W-19(26f)：已在清单里的算「重复」，回执要分开说（新增 N / 重复 M）
+      duplicateLinks.push(url)
     }
   }
   if (appended.length > 0) {
@@ -930,10 +939,18 @@ export async function importSources(context, input = {}) {
     ok: true,
     imported,
     links: importedLinks,
+    duplicates: duplicateLinks,
     split,
     skipped,
     createdGroups,
-    counts: { files: imported.length, links: importedLinks.length, skipped: skipped.length, groups: createdGroups.length },
+    counts: {
+      files: imported.length,
+      links: importedLinks.length,
+      added: appended.length,
+      duplicates: duplicateLinks.length,
+      skipped: skipped.length,
+      groups: createdGroups.length,
+    },
     next:
       imported.length + importedLinks.length === 0
         ? '没有导入任何东西：把文件拖进虚线区，或在「填入链接」里粘贴链接。'

@@ -366,7 +366,8 @@ export const suite = {
         const post = (body) => handlePanelRequest({ method: 'POST', body: { ...body, cwd: ws.cwd, sessionId: ws.sessionId }, config })
 
         t.eq((await post({ action: 'nope' })).body.code, 'INVALID_CONTENT', '未知动作 → INVALID_CONTENT')
-        t.eq(PANEL_ACTIONS.length, 10, '动作表 10 条（这就是 §6.7 的三态表的落点）')
+        t.eq(PANEL_ACTIONS.length, 11, '动作表 11 条（W-08 新增只读的 revisions）')
+    t.includes(PANEL_ACTIONS, 'revisions', '修订时间线是面板动作之一')
 
         const status = await post({ action: 'status' })
         t.eq(status.status, 200, 'status 走通')

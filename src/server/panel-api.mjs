@@ -40,6 +40,7 @@ import { commitEntry } from '../core/write.mjs'
 import { deleteEntry } from '../core/remove.mjs'
 import { exportWorldbook, exportMindmap, exportGraphHtml } from '../core/export.mjs'
 import { validateWorldbook } from '../core/validate.mjs'
+import { revisionHistory, revisionDetail } from '../core/evolution.mjs'
 import { readFeatures, writeFeatures, FEATURE_ORDER } from '../core/features.mjs'
 import { prepareForRead } from '../core/reconcile.mjs'
 import { relPath } from '../core/context.mjs'
@@ -67,9 +68,11 @@ export const PANEL_ACTIONS = Object.freeze([
   'features',
   'groups',
   'locate',
+  /** W-08：修订时间线（只读）—— 面板「设定条目」格里看某条改了哪几版 */
+  'revisions',
 ])
 
-const READONLY = new Set(['status', 'list', 'read', 'locate', 'features:get', 'validate', 'groups:list'])
+const READONLY = new Set(['status', 'list', 'read', 'locate', 'features:get', 'validate', 'groups:list', 'revisions'])
 
 /**
  * 工作区解析（三级，顺序不可换）。
@@ -301,8 +304,19 @@ async function runAction(context, action, body, config) {
       return { features: readFeatures(context.paths.features).features }
     }
 
-    case 'groups': {
-      if (body.bind) {
+    /**
+     * W-08：「修订时间线」。`fileName` 在面板通道里就是 sid（与 read_shortdoc 同一套约定）。
+     * 带 `rev` 时读某一版全文（before/after）—— 这就是 2.0 的 `revision`。
+     */
+    case 'revisions': {
+      const sid = body.sid ?? body.fileName ?? null
+      if (body.rev !== undefined && body.rev !== null) {
+        return revisionDetail(context, { sid, name: body.name ?? null, category: body.category ?? null, rev: body.rev })
+      }
+      return revisionHistory(context, { sid, name: body.name ?? null, category: body.category ?? null })
+    }
+
+    case 'groups': {      if (body.bind) {
         if (!context.sessionId) throw wbError(CODES.WORKSPACE_UNRESOLVED, '没有可信会话 id，不能绑定组。')
         const gid = String(body.bind)
         if (!groupOptions(context.db).some((row) => row.gid === gid)) {
@@ -452,7 +466,7 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
       })
     }
     const readonly = verb === 'GET'
-    if (readonly && !['status', 'locate', 'list', 'read', 'features', 'groups', 'validate'].includes(action)) {
+    if (readonly && !['status', 'locate', 'list', 'read', 'features', 'groups', 'validate', 'revisions'].includes(action)) {
       throw wbError(CODES.INVALID_CONTENT, `${raw} 只能 POST（GET 通道是只读的）。`)
     }
 

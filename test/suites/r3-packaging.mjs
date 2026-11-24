@@ -31,9 +31,16 @@ export const suite = {
       t.includes(files, required, `files 含 ${required}`)
     }
     t.eq(files.includes('tools'), false, '禁止 tools/ 进发布包')
-    t.eq(files.includes('scripts'), false, '禁止 scripts/ 进发布包')
+    // W-22（拍板 A）：迁移脚本**随包发布** —— 2.0 工作区只能靠它升级，而安装说明与
+    // schema 的错误提示都在教用户跑 `node scripts/migrate-2.1.0.mjs`。
+    t.eq(files.includes('scripts'), true, 'scripts/ 随发布包发出（迁移脚本要能用）')
     t.eq(files.includes('test'), false, '测试不进发布包')
-    t.ok(fs.existsSync(path.join(ROOT, 'scripts/migrate-2.1.0.mjs')), '迁移脚本在仓库里（只是不发布）')
+    t.ok(fs.existsSync(path.join(ROOT, 'scripts/migrate-2.1.0.mjs')), '迁移脚本在仓库里')
+    // 三处口径必须一致：files 里有 scripts + 安装说明/README 都指向它
+    const installDoc = fs.readFileSync(path.join(ROOT, '安装说明.md'), 'utf8')
+    t.includes(installDoc, 'node scripts/migrate-2.1.0.mjs', '安装说明教用户跑迁移脚本（与 files 一致）')
+    const readmeZh = fs.readFileSync(path.join(ROOT, 'README.zh.md'), 'utf8')
+    t.eq(/迁移脚本（不进发布包）/.test(readmeZh), false, 'README 不再自相矛盾地说"不进发布包"')
 
     /* ── 市场元信息：locale 与详情图 ────────────────────── */
     for (const [locale, detail] of [['zh', 'docs/DETAIL.zh.md'], ['en', 'docs/DETAIL.md']]) {

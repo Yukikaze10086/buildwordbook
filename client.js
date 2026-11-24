@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.16'
+    const CLIENT_BUILD = '2026-11-25.17'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -1169,6 +1169,8 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
       const [docsBusy, setDocsBusy] = React.useState(false)
       const [docsErr, setDocsErr] = React.useState(null)
       const [docFile, setDocFile] = React.useState(null) // read_shortdoc() 的结果
+      /** W-08：修订时间线（null=没打开；[]=打开过但这条还没修订） */
+      const [revs, setRevs] = React.useState(null)
       /**
        * ⚙ 设置里的两个显示选项（**拆开、各自默认勾选**）。
        *
@@ -1205,6 +1207,28 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         const t = setInterval(() => tick((n) => n + 1), 1000)
         return () => clearInterval(t)
       }, [])
+
+      /**
+       * W-19（26a）：Esc 关「智能导入」浮层；里面填了东西就先问一句再关。
+       *
+       * ⚠️ 必须挂在组件顶部（第一个 `if (view === …)` 之前）：页签 keepMounted，
+       * 视图分支后 hook 数量一变 React 就卸载子树，之后永久黑屏。
+       */
+      React.useEffect(() => {
+        if (!importOpen) return undefined
+        const onKeyDown = (ev) => {
+          if (ev.key !== 'Escape') return
+          const dirty =
+            importLinks.some((link) => String(link?.url ?? '').trim() || String(link?.name ?? '').trim()) ||
+            importGroups.some((group) => (group.files ?? []).length > 0)
+          if (dirty && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+            if (!window.confirm('还有没导入的内容，确定关掉吗？')) return
+          }
+          setImportOpen(false)
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+      }, [importOpen, importLinks, importGroups])
 
       /**
        * 切了工作区就重置面板。
@@ -1678,6 +1702,26 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
       }, [])
 
       /** 目录树里的第一篇（进入设定集时自动打开它）。 */
+      /**
+       * W-08：拉这条条目的修订清单（`revisions` 面板动作，只读）。
+       *
+       * 面板通道里 `fileName` 就是 sid（与 read_shortdoc 同一套约定），
+       * 所以直接把正在看的这篇的文件名传过去，服务端翻成 sid 查台账。
+       */
+      const openRevisions = async (fileName) => {
+        if (!fileName) return
+        if (revs && revs.fileName === fileName) {
+          setRevs(null) // 再点一次收起
+          return
+        }
+        const res = await callAction('revisions', { fileName, cwd: workspaceRef.current ?? undefined }, sidOf())
+        if (res?.ok === false) {
+          setNotice(`读修订失败：${res.error ?? res.result?.error ?? '未知原因'}`)
+          return
+        }
+        const payload = res?.data ?? res?.result ?? null
+        setRevs({ fileName, total: payload?.total ?? 0, list: payload?.revisions ?? [] })
+      }
       const firstDocOf = (tree) => tree?.categories?.[0]?.sections?.[0]?.entries?.[0]?.fileName ?? null
 
       /**
@@ -2164,6 +2208,16 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
             'div',
             { className: 'wb-toolbar', key: 'bar3', style: { marginTop: '6px' } },
             h('button', { className: 'wb-btn', disabled: busy !== null || docsBusy, onClick: () => void loadDocs(), title: '重读该组的条目目录' }, '刷新目录'),
+            h(
+              'button',
+              {
+                className: `wb-btn${revs ? ' primary' : ''}`,
+                disabled: busy !== null || !docFile?.fileName,
+                onClick: () => void openRevisions(docFile?.fileName),
+                title: '看这条设定改过哪几版（读库里的台账）',
+              },
+              '修订时间线',
+            ),
             h('span', { className: 'wb-meta' }, `${(docsTree?.categories ?? []).reduce((n, c) => n + (c.sections ?? []).reduce((m, s) => m + (s.entries?.length ?? 0), 0), 0)} 篇`),
             h('span', { style: { flex: 1 } }),
             docFile?.file
@@ -2191,6 +2245,24 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
                   ),
                 ),
                 ...splitDocBlocks(docFile.text ?? '').map((b, i) => renderDocBlock(b, `b${i}`)),
+                // W-08：修订时间线（点「修订时间线」后展开；没有修订时明说"还没有"，不报错）
+                revs && revs.fileName === docFile.fileName
+                  ? h(
+                      'div',
+                      { className: 'wb-field', key: 'revs', style: { marginTop: '8px' } },
+                      h('div', { className: 'wb-meta' }, `修订时间线（${revs.total} 条）`),
+                      revs.total === 0
+                        ? h('div', { className: 'wb-hint' }, '这条还没有修订记录：第一次写入之后才会有。')
+                        : revs.list.slice(0, 20).map((item, i) =>
+                            h(
+                              'div',
+                              { className: 'wb-hint', key: `r${i}` },
+                              `rev ${item.rev} · ${String(item.at ?? '').slice(0, 19).replace('T', ' ')} · ${item.actor}/${item.action}` +
+                                `${item.field ? ` · 字段 ${item.field} ` : ''} · ${item.reason || '（未写原因）'}`,
+                            ),
+                          ),
+                    )
+                  : null,
               ),
         )
 
@@ -2773,9 +2845,23 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         setImportOpen(false)
         setImportGroups([{ id: 0, name: '', files: [] }])
         setImportLinks([{ url: '', name: '' }])
+        const added = p.counts?.added ?? p.counts?.links ?? 0
+        const dup = p.counts?.duplicates ?? 0
+        const skipReasons = (p.skipped ?? []).map((item) => item?.reason).filter(Boolean)
+        const splitNote =
+          (p.split?.created?.length ?? 0) > 0
+            ? `；分享链接已拆成 ${p.split.created.length} 组文件`
+            : (p.split?.existing?.length ?? 0) > 0
+              ? `；${p.split.existing.length} 条分享链接之前就拆过（不重复抓）`
+              : (p.split?.failed?.length ?? 0) > 0
+                ? `；${p.split.failed.length} 条分享链接没抓到正文（已只登记 URL）`
+                : ''
         setNotice(
-          `已导入 ${p.counts?.files ?? 0} 个文件、${p.counts?.links ?? 0} 条链接` +
-            `${p.counts?.groups ? `，新建 ${p.counts.groups} 个语料组` : ''}。${p.next ?? '点「生成清单」把它们列出来。'}`,
+          // W-19(26f)：新增与重复分开说，不让"重复 3 条"看起来像"新增 3 条"
+          `已导入 ${p.counts?.files ?? 0} 个文件；链接新增 ${added} 条${dup > 0 ? `、重复 ${dup} 条（已跳过）` : ''}${splitNote}` +
+            `${p.counts?.groups ? `，新建 ${p.counts.groups} 个语料组` : ''}` +
+            `${skipReasons.length > 0 ? `。有 ${skipReasons.length} 项没导入：${skipReasons[0]}` : ''}` +
+            `。${p.next ?? '点「生成清单」把它们列出来。'}`,
         )
         void refresh()
       }
@@ -3307,21 +3393,43 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
                 }),
                 importTab === 'link'
                   ? [
-                      ...importLinks.map((link, i) =>
-                        h(
+                      ...importLinks.map((link, i) => {
+                        // W-19(26c/26d/26e)：短标签、重名标红 + 指行号、名称含竖线拒收
+                        const urlText = String(link.url ?? '').trim()
+                        const shareMatch = /chat\.deepseek\.com\/share\/([A-Za-z0-9_-]+)/.exec(urlText)
+                        const shortTag = shareMatch ? `share/${shareMatch[1]}` : ''
+                        const duplicated = Boolean(urlText) && importLinks.some((other, j) => j !== i && String(other.url ?? '').trim() === urlText)
+                        const badName = String(link.name ?? '').includes('|') || String(link.name ?? '').includes('｜')
+                        const dupRow = duplicated ? importLinks.findIndex((other, j) => j !== i && String(other.url ?? '').trim() === urlText) + 1 : 0
+                        return h(
                           'div',
                           { className: 'wb-row', key: `l${i}`, style: { gap: '6px' } },
                           h('input', {
                             className: 'wb-input',
-                            style: { flex: 2 },
-                            placeholder: 'https://…（一行一个链接）',
+                            style: { flex: 2, borderColor: duplicated ? '#d33' : undefined },
+                            placeholder: 'https://…（一行一个链接；可整段粘贴，自动拆成多行）',
                             value: link.url,
                             onChange: (ev) => setImportLinks((list) => list.map((it, j) => (j === i ? { ...it, url: ev.target.value } : it))),
+                            onPaste: (ev) => {
+                              // W-19(26b)：一行粘 3 条 → 自动拆 3 行
+                              const text = String(ev.clipboardData?.getData('text') ?? '')
+                              const lines = text
+                                .split(/\r?\n/)
+                                .map((line) => line.trim())
+                                .filter(Boolean)
+                              if (lines.length <= 1) return
+                              ev.preventDefault()
+                              setImportLinks((list) => {
+                                const next = list.map((it, j) => (j === i ? { ...it, url: lines[0] } : it))
+                                for (const extra of lines.slice(1)) next.push({ url: extra, name: '' })
+                                return next
+                              })
+                            },
                           }),
                           h('input', {
                             className: 'wb-input',
-                            style: { flex: 1 },
-                            placeholder: '给它起个名（可不填）',
+                            style: { flex: 1, borderColor: badName ? '#d33' : undefined },
+                            placeholder: '给它起个名（可不填，不能带竖线）',
                             value: link.name,
                             onChange: (ev) => setImportLinks((list) => list.map((it, j) => (j === i ? { ...it, name: ev.target.value } : it))),
                           }),
@@ -3334,8 +3442,21 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
                             },
                             '删除',
                           ),
-                        ),
-                      ),
+                          shortTag || duplicated || badName
+                            ? h(
+                                'div',
+                                { className: 'wb-hint', style: { flexBasis: '100%', margin: '-2px 0 0 2px' } },
+                                [
+                                  shortTag ? `短标签 ${shortTag}` : '',
+                                  duplicated ? `第 ${i + 1} 行与第 ${dupRow} 行重复（同一链接只登记一次）` : '',
+                                  badName ? `第 ${i + 1} 行的名字里有竖线 | / ｜，不能作为显示名` : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · '),
+                              )
+                            : null,
+                        )
+                      }),
                       h(
                         'div',
                         { className: 'wb-toolbar' },
@@ -3443,7 +3564,19 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
                 h('button', { className: 'wb-btn', onClick: () => setImportOpen(false) }, '取消'),
                 h(
                   'button',
-                  { className: 'wb-btn primary', disabled: importBusy !== null, onClick: () => void submitImport() },
+                  {
+                    className: 'wb-btn primary',
+                    // W-19：重名 / 名称带竖线时禁用导入并写明原因（不让人导一半再回滚）
+                    disabled:
+                      importBusy !== null ||
+                      importLinks.some((link) => {
+                        const url = String(link.url ?? '').trim()
+                        const badName = String(link.name ?? '').includes('|') || String(link.name ?? '').includes('｜')
+                        const duplicated = Boolean(url) && importLinks.filter((other) => String(other.url ?? '').trim() === url).length > 1
+                        return badName || duplicated
+                      }),
+                    onClick: () => void submitImport(),
+                  },
                   importBusy === 'import' ? '导入中…' : '导入',
                 ),
               ),

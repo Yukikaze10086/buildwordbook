@@ -134,5 +134,48 @@ export const suite = {
         ws.cleanup()
       }
     }
+    /* ── W-08（面板面）：修订时间线是只读动作 ────────────── */
+    {
+      const ws = await makeWorkspace({ name: 'panel-revisions' })
+      try {
+        const config = configFor(ws)
+        const post = (body) => handlePanelRequest({ method: 'POST', body: { cwd: ws.cwd, sessionId: ws.sessionId, ...body }, config })
+        const plugin = await bootPlugin({ dataDir: ws.dataDir })
+        const created = await plugin.call('wb_write', {
+          action: 'create',
+          target: { category: 'species', name: '天使' },
+          markdown: docText({ title: '天使', detail: '第一版。' }),
+          reason: '第一版',
+        }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const firstRev = await plugin.call('wb_read', { detail: 'brief', sid: created.data.sid }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        void firstRev
+        await plugin.call('wb_write', {
+          action: 'update',
+          target: { sid: created.data.sid },
+          baseRev: dao.getEntryBySid(openStoreCached({ file: ws.paths.store }), created.data.sid).current_rev,
+          markdown: docText({ title: '天使', detail: '第二版。' }),
+          reason: '第二版',
+        }, { cwd: ws.cwd, sessionId: ws.sessionId })
+
+        // 面板通道里 fileName 就是 sid（与 read_shortdoc 同一套约定）
+        const revs = await post({ action: 'revisions', fileName: created.data.sid })
+        t.eq(revs.body.ok, true, 'W-08 revisions 动作走通')
+        t.ok((revs.body.data?.total ?? 0) >= 2, 'W-08 面板拿得到至少 2 条修订')
+        t.ok((revs.body.data?.revisions ?? []).every((item) => item.rev && item.at), 'W-08 每条带 rev / at')
+
+        // 只读动作：GET 也允许（面板 3 秒心跳与首屏都是 GET）
+        const viaGet = await handlePanelRequest({ method: 'GET', body: { cwd: ws.cwd, sessionId: ws.sessionId, action: 'revisions', fileName: created.data.sid }, config })
+        t.eq(viaGet.body.ok, true, 'W-08 revisions 在 GET 通道也可用（只读）')
+        t.eq(viaGet.body.data?.readonly, true, 'W-08 GET 通道明确标 readonly（不会出现写口）')
+
+        // 带 rev → 读某一版全文
+        const one = await post({ action: 'revisions', fileName: created.data.sid, rev: revs.body.data.revisions.at(-1).rev })
+        t.eq(one.body.ok, true, 'W-08 带 rev 读某一版')
+        t.ok(String(one.body.data?.revision?.after ?? '').includes('# 天使'), 'W-08 那一版的正文在 after 里')
+      } finally {
+        closeAllStores()
+        ws.cleanup()
+      }
+    }
   },
 }

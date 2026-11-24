@@ -139,7 +139,7 @@ src/core/           唯一允许碰 fs/db 的地方：identity → resolve → r
 src/store/          纯 DAO：schema v4 / 台账 / 事务 / 唯一连接工厂
 src/                移植的纯函数：shortdoc / render / mindmap / adapters / share-split
 skills/worldbook/   给 agent 的使用说明
-scripts/            迁移脚本（不进发布包）
+scripts/            迁移脚本（**随发布包发出**：2.0 工作区必须用它迁移）
 test/               等价性 + 验收 + 迁移
 ```
 
