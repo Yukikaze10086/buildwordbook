@@ -26,20 +26,16 @@ import { buildForExport } from '../core/export.mjs'
 import { renderMindmapJson } from '../mindmap.mjs'
 
 /**
- * 2.1 明确**不再提供**的 12 个动作。
+ * 2.1 明确**不再提供**的动作（用户 2026-11-25 把「扫描/确认」要回来了，所以这两条已移出本表）。
  *
  * 面板上对应按钮一律灰掉并显示这里的原因（见 client.js 的 RETIRED 表），
  * 用户点不到；即使被旧缓存或手写请求打到，也回一条带 `ACTION_RETIRED` 的回执，
  * 而不是一条"未知动作"的 400 —— 后者看起来像 bug，前者是设计。
  */
 export const RETIRED_ACTIONS = Object.freeze({
-  scan_sources:
-    '2.1 没有「扫描资料 → 生成清单 → 逐条确认」这条投料流水线：资料由会话里的 agent 直接写成条目（wb_write）。',
-  confirm: '2.1 没有「来源清单确认」这一步状态机 —— 投料流水线整体移除。',
   estimate: '2.1 不做 token / 费用预估：峰谷时段与计费规则整体移除。',
   check_offpeak: '2.1 移除了峰谷时段与计费规则，没有地方可查。',
   prompt: '2.1 的生成指令由插件自带的 SKILL 与工具契约承担，不再往工作区存提示词。',
-  task: '2.1 不再生成任务书文件：任务书随投料流水线一起移除。',
   defer: '2.1 没有「择期执行」状态机。',
   run: '面板唤不醒 agent（2.0 也只是给一段可复制的指令）：2.1 改为在会话里直接用 wb_* 工具。',
   store_import:
@@ -47,6 +43,22 @@ export const RETIRED_ACTIONS = Object.freeze({
   clear_temp_docs: '`草稿/` 里是被拒收与截断抢救的原文 —— 删它等于删证据，2.1 不提供一键清空。',
   export_entry: '2.1 只导出整组（单条导出会绕开校准与台账）：用 wb_export。',
   export_ai_library: 'AI文库是 2.0 施工里的死码，2.1 不保留。',
+})
+
+/**
+ * 投料流水线动作（**面板专属**，不进工具面）：`scan` / `confirm` / `task` / `pipeline`。
+ *
+ * 2.0 的同名动作在这里被接回来（用户 2026-11-25 的要求），所以它们**不在**退役表里：
+ *   scan_sources → scan（扫描 大肥鱼仓库/ 生成清单）
+ *   confirm      → confirm（勾选 → 来源清单 + 引用台账 + 分组映射）
+ *   （2.0 的 task 生成任务书，现在由 `task` 按三种运行模式重做）
+ */
+export const PIPELINE_ALIASES = Object.freeze({
+  scan: 'scan',
+  scan_sources: 'scan',
+  confirm: 'confirm',
+  task: 'task',
+  pipeline: 'pipeline',
 })
 
 /** 2.0 动作名 → 2.1 动作名（保留 / 降级 / 合并的 13 条）。 */

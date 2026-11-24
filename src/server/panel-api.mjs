@@ -46,12 +46,14 @@ import { relPath } from '../core/context.mjs'
 import { ok, fail, warn, toReceipt, wbError, CODES } from '../core/envelope.mjs'
 import {
   RETIRED_ACTIONS,
+  PIPELINE_ALIASES,
   isRetired,
   coreActionOf,
   translateBody,
   shapeLegacyResult,
   legacyGetPayload,
 } from './panel-legacy.mjs'
+import { scanSources, confirmSelection, buildTask, pipelineStatus } from '../panel/pipeline.mjs'
 
 export const PANEL_ACTIONS = Object.freeze([
   'status',
@@ -353,7 +355,37 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
       }
     }
 
-    // ③ 2.1 原生动作名 或 2.0 的旧名 → 统一落到 2.1 的动作上
+    // ③ 投料流水线（面板专属，不进工具面）：扫描 / 提交确认 / 生成任务书 / 状态汇总
+    const pipelineAction = PIPELINE_ALIASES[raw]
+    if (pipelineAction) {
+      if (verb === 'GET') throw wbError(CODES.INVALID_CONTENT, `${raw} 只能 POST（GET 通道是只读的）。`)
+      const resolvedPipe = await resolveWorkspace({ body, config, sessions })
+      const pipeCwd = resolvedPipe.cwd
+      if (resolvedPipe.source === 'client-cache') {
+        warnings.push(warn('WORKSPACE_FROM_CACHE', '工作区来自面板缓存的 cwd（sessions 服务不可用或会话还没有 cwd）；切会话后需要面板重新取一次。'))
+      }
+      const pipeContext = buildContext({ cwd: pipeCwd, body, request, config, mode: 'rw' })
+      const data =
+        pipelineAction === 'scan'
+          ? scanSources(pipeContext)
+          : pipelineAction === 'confirm'
+            ? confirmSelection(pipeContext, body)
+            : pipelineAction === 'task'
+              ? buildTask(pipeContext, body)
+              : pipelineStatus(pipeContext)
+      return {
+        status: 200,
+        body: {
+          ...ok(`panel:${raw}`, { ...data, action: raw, core: pipelineAction, readonly: false, workspaceSource: resolvedPipe.source, sessionId: resolvedPipe.sessionId }, {
+            warnings: [...warnings, ...pipeContext.groupWarnings()],
+          }),
+          workspace: pipeCwd,
+          result: { ok: true, ...data },
+        },
+      }
+    }
+
+    // ④ 2.1 原生动作名 或 2.0 的旧名 → 统一落到 2.1 的动作上
     const action = coreActionOf(raw)
     if (!action) {
       throw wbError(CODES.INVALID_CONTENT, `未知的面板动作：${raw}`, {

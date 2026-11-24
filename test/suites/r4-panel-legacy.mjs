@@ -3,8 +3,9 @@
 // 面板 UI 是 2.0 面板的逐字副本：它 POST 2.0 的 25 个动作名、并按 2.0 的载荷形状取值
 // （`result.tree`、`result.text`、`result.next`、`result.changed`…）。这一层只做**形状翻译**，
 // 能力仍然全部来自 core —— 所以这套验的是「翻译对不对」，不是再验一遍能力：
-//   · 12 个不再提供的动作：必须回 `ACTION_RETIRED` + 一句 hint，而不是"未知动作"的 400；
-//   · 13 个可对齐的动作：旧名落到哪个 2.1 动作、`result` 是不是面板读得懂的形状；
+//   · 9 个不再提供的动作：必须回 `ACTION_RETIRED` + 一句 hint，而不是"未知动作"的 400；
+//   · 14 个可对齐的动作（11 条 LEGACY_TO_CORE + 3 条投料流水线）：旧名落到哪个 2.1 动作、
+//     `result` 是不是面板读得懂的形状；
 //   · GET 快照（面板 `loadBook()`，不带 action）与错误回执的 `result`；
 //   · 多组未绑组时 GET 不该整块空白（容错上下文退回默认组 00）。
 import fs from 'node:fs'
@@ -16,7 +17,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).href)
 
 const { handlePanelRequest } = await load('src/server/panel-api.mjs')
-const { RETIRED_ACTIONS, LEGACY_TO_CORE, coreActionOf } = await load('src/server/panel-legacy.mjs')
+const { RETIRED_ACTIONS, LEGACY_TO_CORE, PIPELINE_ALIASES, coreActionOf } = await load('src/server/panel-legacy.mjs')
 
 const RESULTS_HTML = path.join('大肥鱼工作室', '成品', '世界书.html')
 const RESULTS_JSON = path.join('大肥鱼工作室', '成品', '世界书.json')
@@ -59,7 +60,13 @@ export const suite = {
     for (const [name, core] of Object.entries(ALIGNED)) {
       t.eq(coreActionOf(name), core, `${name} → ${core}`)
     }
-    t.eq(Object.keys(RETIRED_ACTIONS).length, 12, '不再提供的旧动作 12 条')
+    t.eq(Object.keys(RETIRED_ACTIONS).length, 9, '不再提供的旧动作 9 条')
+    // 用户 2026-11-25：把「检查工作区 → 生成清单 → 提交确认」接回来 → 这三条必须**不在**退役表里
+    t.eq(['scan_sources', 'confirm', 'task'].filter((name) => name in RETIRED_ACTIONS), [], '扫描/确认/任务书已复活，不该再退役')
+    t.eq(PIPELINE_ALIASES.scan_sources, 'scan', 'scan_sources → scan（投料流水线）')
+    t.eq(PIPELINE_ALIASES.confirm, 'confirm', 'confirm → confirm')
+    t.eq(PIPELINE_ALIASES.task, 'task', 'task → task（三种运行模式的任务书）')
+    t.eq(coreActionOf('scan'), null, '投料动作不进核心动作表（只在面板通道里分派）')
     t.eq(
       Object.keys(RETIRED_ACTIONS).filter((name) => Object.prototype.hasOwnProperty.call(LEGACY_TO_CORE, name)),
       [],
@@ -72,7 +79,15 @@ export const suite = {
         const config = panelConfig(ws)
         const post = (body) => handlePanelRequest({ method: 'POST', body: { ...body, cwd: ws.cwd, sessionId: ws.sessionId }, config })
 
-        /* ① 12 个「不再提供」：说得出理由的回执，不是"未知动作"的 400 */
+        /* ⓪ 投料流水线（用户要求接回来的三步） */
+        const scan = await post({ action: 'scan' })
+        t.eq(scan.body.ok, true, 'scan 能跑（生成清单）')
+        t.eq(scan.body.data?.core, 'scan', 'scan 落到面板的投料动作上')
+        t.ok(Array.isArray(scan.body.result?.inventory?.groups), 'scan 按组回清单（可折叠分节的数据）')
+        const scanAlias = await post({ action: 'scan_sources' })
+        t.eq(scanAlias.body.ok, true, '旧名 scan_sources 也认（2.0 面板照样能用）')
+
+        /* ① 9 个「不再提供」：说得出理由的回执，不是"未知动作"的 400 */
         for (const action of Object.keys(RETIRED_ACTIONS)) {
           const res = await post({ action })
           t.eq(res.body.code, 'ACTION_RETIRED', `${action} → ACTION_RETIRED（不是 INVALID_CONTENT）`)
@@ -82,6 +97,8 @@ export const suite = {
         }
 
         /* 先写入一条：兼容层读的必须是同一份 core 数据 */
+        const taskNoManifest = await post({ action: 'task', mode: 'full' })
+        t.eq(taskNoManifest.body.code, 'INVALID_CONTENT', '没有确认过的来源清单时，task 被拦下（不让 agent 凭空发挥）')
         const created = await post({
           action: 'write',
           mode: 'create',

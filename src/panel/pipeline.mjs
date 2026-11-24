@@ -1,0 +1,590 @@
+// 面板的「投料流水线」（用户 2026-11-25 要求把三步工作流接回来）。
+//
+// 边界（沿用 2.1 的裁决，不许越）：
+//   · **只给面板用**，不注册成 `wb_*` 工具 —— 投料走面板 ≠ 工具（施工 §10）；
+//   · 不自己写 SQL、不自己开库：组信息从 core 的 `groupOptions` 拿，条目计数也从 core 拿；
+//   · 产物只落 `大肥鱼工作室/工作区/工作日志/` + `大肥鱼工作室/任务书.md`：
+//     **绝不写 `设定条目/`**（会被下次对账当成内容）、**绝不写语料目录**（会被自己的扫描吃进去）、
+//     也绝不再出现 `worldbook-out` 那种"相对进程 cwd"的目录。
+//
+// 三件事：
+//   scanSources()    扫描 大肥鱼仓库/ → 清单（含「引用 N 次 / 被 M 条设定引用 / 新增·历史」）
+//   confirmSelection() 逐条勾选 → 来源清单.json（判层用）+ 引用历史.json + 来源核对表.md + 来源分组.json
+//   buildTask()      轻量 / 全量 / 增量 三种模式的待执行文件与可复制指令
+import fs from 'node:fs'
+import path from 'node:path'
+import { REPO_INBOX_NAME, relativeToWorkspace } from '../workspace-layout.mjs'
+import { discoverCorpus } from '../workspace-corpus.mjs'
+import { groupOptions } from '../core/groups.mjs'
+import { wbError, CODES } from '../core/envelope.mjs'
+import { profileFile } from './inventory.mjs'
+import {
+  HISTORY_FILE,
+  HISTORY_MD_FILE,
+  loadHistory,
+  saveHistory,
+  classifySelection,
+  mergeIntoHistory,
+  renderHistoryMarkdown,
+  findHistoryMatch,
+} from './history.mjs'
+import { countEntryRefs } from './refs.mjs'
+
+/** 状态文件名（都在 `工作日志/` 下）。 */
+export const INVENTORY_FILE = '清单.json'
+export const MANIFEST_FILE = '来源清单.json'
+export const GROUP_MAP_FILE = '来源分组.json'
+export const CHECKLIST_MD_FILE = '来源核对表.md'
+
+export function pipelinePaths(paths) {
+  return {
+    inventory: path.join(paths.logs, INVENTORY_FILE),
+    manifest: path.join(paths.logs, MANIFEST_FILE),
+    history: path.join(paths.logs, HISTORY_FILE),
+    historyMd: path.join(paths.logs, HISTORY_MD_FILE),
+    groupMap: path.join(paths.logs, GROUP_MAP_FILE),
+    checklist: path.join(paths.logs, CHECKLIST_MD_FILE),
+    task: paths.task,
+  }
+}
+
+/* ------------------------------ 小工具 ------------------------------ */
+
+function readJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** 原子写：先写临时文件再 rename，避免半截 JSON 把面板打挂。 */
+function writeJson(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = `${file}.tmp-${process.pid}`
+  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+  fs.renameSync(tmp, file)
+  return file
+}
+
+function writeText(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = `${file}.tmp-${process.pid}`
+  fs.writeFileSync(tmp, text, 'utf8')
+  fs.renameSync(tmp, file)
+  return file
+}
+
+export function fmtBytes(n) {
+  if (!Number.isFinite(n)) return '—'
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / 1024 / 1024).toFixed(2)} MB`
+}
+
+/** 比路径用小写 + 正斜杠：Windows 大小写不敏感，两侧口径必须一致。 */
+function normKey(file) {
+  return path.resolve(String(file ?? '')).replace(/\\/g, '/').toLowerCase()
+}
+
+function relOf(cwd, file) {
+  return path.relative(cwd, file).split(path.sep).join('/')
+}
+
+/* --------------------------- 分组映射文件 --------------------------- */
+
+/**
+ * `来源分组.json`：组名 ↔ 文件清单（用户 2026-11-25 的裁决）。
+ *
+ * 为什么要它：语料**扁平**放（不再按组分子目录），但一个工作区可能有多个任务批次（组）。
+ * 于是「这份原料属于哪个组」必须有一份显式记录 —— 它就是生成待执行文件时的分组依据。
+ *
+ * 向后兼容：老工作区里已经存在的 `投递/<组目录>/` 仍然认（扫描时按所在子目录推组），
+ * 读到就补进映射文件；用户手改映射文件也生效。
+ */
+export function loadGroupMap(file) {
+  const parsed = readJson(file)
+  const groups = parsed && typeof parsed.groups === 'object' && parsed.groups ? parsed.groups : {}
+  return { version: 1, updatedAt: parsed?.updatedAt ?? null, groups }
+}
+
+export function saveGroupMap(file, map) {
+  const next = { ...map, version: 1, updatedAt: new Date().toISOString() }
+  writeJson(file, next)
+  return next
+}
+
+/** 按「老式组子目录 → 映射文件 → 当前组」三级判定这份文件属于哪个组。 */
+function groupOfFile(context, file, groupMap) {
+  const rel = relOf(context.cwd, file).split('/')
+  const inboxAt = rel.indexOf(REPO_INBOX_NAME)
+  if (inboxAt >= 0 && rel.length > inboxAt + 2) {
+    const sub = rel[inboxAt + 1]
+    const hit = groupOptions(context.db).find((g) => g.dir && g.dir === sub)
+    if (hit) return hit.gid
+  }
+  const key = normKey(file)
+  for (const [gid, group] of Object.entries(groupMap.groups ?? {})) {
+    if (Array.isArray(group?.files) && group.files.some((f) => normKey(f) === key)) return gid
+  }
+  return context.groupId
+}
+
+/* ------------------------------ 扫描 ------------------------------ */
+
+/**
+ * 扫描语料 → 清单。
+ *
+ * 每条同时给两个「引用」数字（用户裁决：两个都显示）：
+ *   · `times`      —— 台账累计次数（每次提交确认 +1；改名/移动靠内容指纹认亲，不重复计）
+ *   · `refEntries` —— 现有 `设定条目/*.txt` 里「用户原文」定位符命中它的**篇数**
+ *   · `refLocators`—— 命中次数（同一篇里出现两次算 2）
+ */
+export function scanSources(context) {
+  const paths = pipelinePaths(context.paths)
+  const discovery = discoverCorpus(context.cwd)
+  const groupMap = loadGroupMap(paths.groupMap)
+  const history = loadHistory(paths.history)
+  const groups = groupOptions(context.db)
+
+  const warnings = []
+  const entries = []
+
+  for (const file of discovery.corpus.files) {
+    let profile
+    try {
+      profile = profileFile(file)
+    } catch (error) {
+      warnings.push(`画像失败（已跳过）：${relOf(context.cwd, file)} —— ${error.message}`)
+      continue
+    }
+    const previous = findHistoryMatch(history, { kind: 'file', path: file, fingerprint: profile.fingerprint, label: profile.name })
+    entries.push({
+      id: `file:${file}`,
+      kind: 'file',
+      label: profile.name,
+      path: file,
+      relPath: relOf(context.cwd, file),
+      bytes: profile.bytes,
+      size: fmtBytes(profile.bytes),
+      fingerprint: profile.fingerprint,
+      role: profile.suspected,
+      confidence: profile.confidence,
+      reasons: profile.reasons ?? [],
+      warnings: profile.warnings ?? [],
+      /** 台账：历史 / 新增 */
+      status: previous.entry ? 'history' : 'new',
+      /** 靠哪一级认出来的：key（同路径）/ fingerprint（改过名）/ label（同名兜底） */
+      matchedBy: previous.by,
+      times: previous.entry?.times ?? 0,
+      renamedFrom: previous.by === 'fingerprint' ? previous.entry?.path ?? null : null,
+      checked: false,
+      selectable: true,
+    })
+  }
+
+  for (const url of discovery.links.urls) {
+    const previous = findHistoryMatch(history, { kind: 'url', url, label: url })
+    entries.push({
+      id: `url:${url}`,
+      kind: 'url',
+      label: url,
+      url,
+      relPath: null,
+      bytes: null,
+      size: '（未抓取）',
+      fingerprint: null,
+      role: /chat\.deepseek\.com\/share\//.test(url) ? 'share' : 'web-page',
+      confidence: 'high',
+      reasons: ['链接来源：角色由来源类型确定，不参与入库判定'],
+      warnings: [],
+      status: previous.entry ? 'history' : 'new',
+      matchedBy: previous.by,
+      times: previous.entry?.times ?? 0,
+      renamedFrom: null,
+      checked: false,
+      selectable: true,
+    })
+  }
+
+  for (const line of discovery.links.invalid) {
+    entries.push({
+      id: `invalid:${line}`,
+      kind: 'invalid',
+      label: line,
+      relPath: null,
+      bytes: null,
+      size: '—',
+      fingerprint: null,
+      role: 'unknown',
+      confidence: 'low',
+      reasons: [],
+      warnings: ['这一行不是可识别的 http(s) 链接，已忽略'],
+      status: 'new',
+      matchedBy: null,
+      times: 0,
+      renamedFrom: null,
+      checked: false,
+      selectable: false,
+    })
+  }
+
+  // 被现有条目引用了几篇（用户裁决：与台账次数并列显示）
+  const refs = countEntryRefs({ docsDir: context.dirs.docs, files: discovery.corpus.files })
+  warnings.push(...(refs.warnings ?? []))
+  for (const entry of entries) {
+    // 链接/无效行也要有这两个字段（面板统一渲染时不会出现 undefined）
+    entry.refEntries = entry.refEntries ?? 0
+    entry.refLocators = entry.refLocators ?? 0
+    if (entry.kind !== 'file') continue
+    const hit = refs.byPath?.get(normKey(entry.path))
+    entry.refEntries = hit?.entries ?? 0
+    entry.refLocators = hit?.locators ?? 0
+  }
+
+  // 归组 + 把新发现的文件补进映射文件（老的 per-group 子目录也在这条路里被吸收）
+  for (const entry of entries) {
+    if (entry.kind === 'file') entry.gid = groupOfFile(context, entry.path, groupMap)
+    else entry.gid = context.groupId
+  }
+  for (const entry of entries) {
+    if (entry.kind !== 'file') continue
+    const bucket = groupMap.groups[entry.gid] ?? { name: groupNameOf(groups, entry.gid), files: [] }
+    bucket.name = bucket.name || groupNameOf(groups, entry.gid)
+    const list = Array.isArray(bucket.files) ? bucket.files : []
+    if (!list.some((f) => normKey(f) === normKey(entry.path))) list.push(relOf(context.cwd, entry.path))
+    bucket.files = list
+    groupMap.groups[entry.gid] = bucket
+  }
+  saveGroupMap(paths.groupMap, groupMap)
+
+  const sections = buildGroupSections(entries, groups, context.groupId)
+  for (const section of sections) {
+    section.count = section.entries.length
+    section.newCount = section.entries.filter((e) => e.status === 'new').length
+    section.historyCount = section.entries.filter((e) => e.status === 'history').length
+  }
+
+  const inventory = {
+    version: 1,
+    generatedAt: new Date().toISOString(),
+    cwd: context.cwd,
+    corpusDir: relativeToWorkspace(context.paths, discovery.corpus.dir),
+    linksFile: relativeToWorkspace(context.paths, discovery.links.file),
+    counts: {
+      files: discovery.corpus.files.length,
+      urls: discovery.links.urls.length,
+      invalid: discovery.links.invalid.length,
+      fresh: entries.filter((e) => e.status === 'new').length,
+      historical: entries.filter((e) => e.status === 'history').length,
+    },
+    skipped: discovery.corpus.skipped.map((f) => relOf(context.cwd, f)),
+    groups: sections,
+    entries,
+  }
+  writeJson(paths.inventory, inventory)
+
+  return {
+    ok: true,
+    // 面板按 2.0 的 `p.inventory.entries` 读（read 点不需要再改），
+    // `groups` 是这一轮新加的「按组分节 + 可折叠」数据。
+    inventory,
+    inventoryPath: relativeToWorkspace(context.paths, paths.inventory),
+    warnings,
+    next:
+      entries.length === 0
+        ? `还没有可采集的来源：把资料放进「${relativeToWorkspace(context.paths, discovery.corpus.dir)}」，链接写进「${relativeToWorkspace(context.paths, discovery.links.file)}」。`
+        : '逐条勾选要处理的来源，然后点同一个按钮「提交确认」。',
+  }
+}
+
+function groupNameOf(groups, gid) {
+  return groups.find((g) => g.gid === gid)?.name ?? (gid === '00' ? '未分组' : gid)
+}
+
+/** 分组分节：**有文件的组 + 当前组**（当前组即使空也列出来，否则用户以为界面坏了）。 */
+function buildGroupSections(entries, groups, currentGid) {
+  const byGid = new Map()
+  for (const entry of entries) {
+    if (!byGid.has(entry.gid)) byGid.set(entry.gid, [])
+    byGid.get(entry.gid).push(entry)
+  }
+  const gids = [...new Set([currentGid, ...byGid.keys()])]
+  const ordered = gids.sort((a, b) => (a === currentGid ? -1 : b === currentGid ? 1 : String(a).localeCompare(String(b))))
+  return ordered.map((gid) => ({
+    gid,
+    name: groupNameOf(groups, gid),
+    dir: groups.find((g) => g.gid === gid)?.dir ?? '',
+    entries: byGid.get(gid) ?? [],
+  }))
+}
+
+/* ------------------------------ 提交确认 ------------------------------ */
+
+/**
+ * 逐条勾选 → 写四份东西：
+ *   `来源清单.json`（判层唯一依据，`shortdoc.buildRoleResolver` 读它）
+ *   `引用历史.json`（累计次数与首次/最近引用时间）
+ *   `来源核对表.md`（人可读、可手改）
+ *   `来源分组.json`（组 ↔ 文件，供待执行文件用）
+ */
+export function confirmSelection(context, { selected = null, roles = {}, entries: incoming = null } = {}) {
+  const paths = pipelinePaths(context.paths)
+  const inventory = readJson(paths.inventory)
+  if (!inventory || !Array.isArray(inventory.entries)) {
+    throw wbError(CODES.INVALID_CONTENT, '还没有清单，先点「生成清单」。', {
+      hint: '清单在 工作区/工作日志/清单.json；没有它就没得确认。',
+    })
+  }
+
+  const wanted = Array.isArray(selected) ? new Set(selected) : null
+  const useIncoming = Array.isArray(incoming) ? incoming : null
+  const chosen = (useIncoming ?? inventory.entries).filter((entry) => {
+    if (entry.selectable === false) return false
+    if (wanted) return wanted.has(entry.id)
+    // 面板没传 selected 时，看清单里自己记的勾选状态
+    const fromInventory = inventory.entries.find((e) => e.id === entry.id)
+    return entry.checked === true || fromInventory?.checked === true
+  })
+
+  if (chosen.length === 0) {
+    throw wbError(CODES.INVALID_CONTENT, '一条都没勾选，没什么可确认的。', {
+      hint: '在清单里勾上要处理的来源（至少一条）再点「提交确认」。',
+    })
+  }
+
+  const sources = chosen.map((entry) => ({
+    path: entry.relPath ?? entry.path ?? entry.url,
+    role: roles[entry.id] ?? entry.role ?? 'unknown',
+    confirmed: true,
+    group: entry.gid ?? context.groupId,
+    kind: entry.kind,
+    fingerprint: entry.fingerprint ?? null,
+    label: entry.label,
+    url: entry.url ?? null,
+  }))
+
+  const manifest = { version: 1, generatedAt: new Date().toISOString(), cwd: context.cwd, sources }
+  writeJson(paths.manifest, manifest)
+
+  // 台账：classifySelection 要的是"带勾选的 inventory"，这里造一份最小的
+  const classified = classifySelection({ entries: chosen.map((e) => ({ ...e, checked: true })) }, loadHistory(paths.history))
+  const merged = mergeIntoHistory(loadHistory(paths.history), classified)
+  saveHistory(paths.history, merged)
+  writeText(paths.historyMd, renderHistoryMarkdown({ classified, history: merged, title: '世界书助手' }))
+
+  // 分组映射：只记录**这次确认的**文件，避免把上次的残留当成本次任务
+  const groupMap = loadGroupMap(paths.groupMap)
+  const nextGroups = {}
+  for (const source of sources) {
+    if (source.kind !== 'file') continue
+    const gid = source.group ?? context.groupId
+    nextGroups[gid] = nextGroups[gid] ?? { name: groupNameOf(groupOptions(context.db), gid), files: [] }
+    nextGroups[gid].files.push(source.path)
+  }
+  saveGroupMap(paths.groupMap, { ...groupMap, groups: nextGroups })
+
+  writeText(paths.checklist, renderChecklist(manifest, context))
+
+  return {
+    ok: true,
+    confirmed: sources.length,
+    counts: classified.counts,
+    fresh: classified.fresh.map((i) => i.label),
+    historical: classified.historical.map((i) => i.label),
+    renamed: classified.renamed,
+    confirmedGroups: Object.entries(nextGroups).map(([gid, g]) => ({ gid, name: g.name, files: g.files.length })),
+    manifestPath: relativeToWorkspace(context.paths, paths.manifest),
+    historyPath: relativeToWorkspace(context.paths, paths.history),
+    groupMapPath: relativeToWorkspace(context.paths, paths.groupMap),
+    next: '在右侧选一种运行方案（轻量 / 全量 / 增量），生成指令后交给 agent。',
+  }
+}
+
+function renderChecklist(manifest, context) {
+  const lines = [
+    '# 来源核对表',
+    '',
+    `生成时间：${manifest.generatedAt}`,
+    `共确认 ${manifest.sources.length} 项来源。**role 决定「用户原文」能不能用它**：`,
+    '`user-material` / `conversation` 属用户侧，`assistant-output` / `assistant-restate` / `assistant-reasoning` 属 AI 侧，`exclude` 直接排除。',
+    '',
+    '| # | 来源 | 组 | role | 指纹 |',
+    '|---|---|---|---|---|',
+  ]
+  manifest.sources.forEach((source, i) => {
+    lines.push(`| ${i + 1} | ${escapeCell(source.path)} | ${source.group ?? context.groupId} | ${source.role} | ${source.fingerprint ? '有' : '—'} |`)
+  })
+  lines.push('', '> 想改角色就直接改这张表的 `role` 列，然后让 agent 按它写条目；', '> 面板下次「提交确认」会以勾选时选的角色为准覆盖本表。', '')
+  return lines.join('\n')
+}
+
+function escapeCell(value) {
+  return String(value ?? '').replace(/\|/g, '\\|')
+}
+
+/* --------------------------- 三种运行模式 --------------------------- */
+
+export const RUN_MODES = Object.freeze(['light', 'full', 'incremental'])
+
+export const MODE_LABEL = Object.freeze({
+  light: '轻量运行',
+  full: '全量运行',
+  incremental: '增量运行',
+})
+
+/**
+ * 生成待执行文件 + 可复制指令（用户裁决的三种模式）。
+ *
+ * 面板**唤不醒 agent**（2.0/2.1 一致），所以这里的产出是：一份写进工作区的任务书 + 一段指令。
+ *
+ * - 轻量：不生成来源归纳（不溯源分层），不承诺可靠性 —— 最省 token
+ * - 全量：按设计意图走完全部步骤（含已开启的高级功能：图谱 / 演变时间线）
+ * - 增量：只更新受影响条目；**本地没有对应产物时自动按全量执行**（当场判定并在回执里写明）
+ */
+export function buildTask(context, { mode = 'full' } = {}) {
+  const normalized = String(mode ?? 'full')
+  if (!RUN_MODES.includes(normalized)) {
+    throw wbError(CODES.INVALID_CONTENT, `mode 只能是 light / full / incremental，收到：${normalized}`, {
+      hint: '轻量=light，全量=full，增量=incremental。',
+    })
+  }
+  const paths = pipelinePaths(context.paths)
+  const manifest = readJson(paths.manifest)
+  if (!manifest || !Array.isArray(manifest.sources) || manifest.sources.length === 0) {
+    throw wbError(CODES.INVALID_CONTENT, '还没有确认过的来源清单，先点「生成清单 → 提交确认」。', {
+      hint: '任务书要按「已确认来源」写；没有来源清单时生成等于让 agent 凭空发挥。',
+    })
+  }
+
+  const entries = countEntries(context.db, context.groupId)
+  const hasProducts = fs.existsSync(path.join(context.dirs.results, '世界书.html'))
+  const degraded = normalized === 'incremental' && (entries === 0 || !hasProducts)
+  const effectiveMode = degraded ? 'full' : normalized
+  const groupMap = loadGroupMap(paths.groupMap)
+
+  const instruction = renderInstruction({ context, mode: effectiveMode, manifest, groupMap, entries, hasProducts, degraded })
+  writeText(paths.task, instruction)
+
+  return {
+    ok: true,
+    mode: normalized,
+    effectiveMode,
+    degraded,
+    modeLabel: MODE_LABEL[normalized],
+    effectiveLabel: MODE_LABEL[effectiveMode],
+    taskPath: relativeToWorkspace(context.paths, paths.task),
+    instruction,
+    counts: { sources: manifest.sources.length, entries, hasProducts },
+    taskGroups: Object.entries(groupMap.groups ?? {}).map(([gid, g]) => ({ gid, name: g.name ?? '', files: g.files?.length ?? 0 })),
+  }
+}
+
+function countEntries(db, gid) {
+  if (!db) return 0
+  try {
+    return db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL AND parent_sid IS NULL').get(gid).n
+  } catch {
+    return 0
+  }
+}
+
+function renderInstruction({ context, mode, manifest, groupMap, entries, hasProducts, degraded }) {
+  const groupLines = Object.entries(groupMap.groups ?? {}).map(
+    ([gid, group]) => `- 组 ${gid}（${group.name ?? ''}）：${(group.files ?? []).length} 份来源`,
+  )
+  const head = [
+    `# 世界书任务书 · ${MODE_LABEL[mode]}`,
+    '',
+    `生成时间：${new Date().toISOString()}`,
+    `工作区：${context.cwd}`,
+    `已确认来源：${manifest.sources.length} 项（清单：工作区/工作日志/来源清单.json）`,
+    `现有条目：${entries} 篇`,
+    degraded ? '⚠ 本地没有可增量的产物（条目为 0 或成品不存在）→ **本次按全量执行**。' : '',
+    '',
+    '## 分组',
+    ...(groupLines.length ? groupLines : ['- （无）']),
+    '',
+    '## 来源清单',
+    ...manifest.sources.map((s) => `- [${s.role}] ${s.path}${s.group ? `（组 ${s.group}）` : ''}`),
+    '',
+    '## 怎么做',
+  ].filter(Boolean)
+
+  if (mode === 'light') {
+    head.push(
+      '1. 只读上面这份清单里的来源，按最快路径直接写条目：`wb_write{action:"create", target:{category,name}, markdown, reason}`。',
+      '2. **不做来源归纳**：不用管「用户原文」的溯源分层，`AI 补充` 可省略；不跑校验、不导出。',
+      '3. 目标是"先有东西可看"。**这一档不提供可靠性保证** —— 想要可交付的成品，改用全量运行。',
+    )
+  } else if (mode === 'full') {
+    head.push(
+      '1. 先看全景：`wb_search{mode:"index"}`；已有条目用 `wb_read{detail:"full", sid}` 拿 `rev`。',
+      '2. 逐条写：新条目 `wb_write{action:"create"}`；改既有条目必须带 `baseRev`；每条都要写人话 `reason`。',
+      '3. 写到 0 错：`wb_validate{scope:"chapter", strictness:"strict"}`，按 `workOrder` 逐条修。',
+      '4. 出成品：`wb_export{format:"html", outDir:"大肥鱼工作室/成品"}` + `wb_mindmap{format:"html"}`。',
+      '5. 高级功能开着的话继续做：`wb_graph{action:"link",…}` 建关系、`wb_graph{action:"export"}`、`wb_evolution{sid}`。',
+    )
+  } else {
+    head.push(
+      '1. 先比对：把上面清单里标「新增」的来源，与现有条目一一对照，找出**没被任何条目覆盖**的部分。',
+      '2. 只改受影响的条目：`wb_write{action:"update", baseRev, markdown, reason:"增量：<哪个来源的哪一段>"}`；',
+      '3. 不要重写已经写好的条目正文，除非来源变了（来源没变就跳过）。',
+      '4. 收尾同全量：`wb_validate` → `wb_export` → `wb_mindmap`。',
+    )
+  }
+
+  head.push(
+    '',
+    '## 边界',
+    '- 不要用写文件的方式绕过工具改 `设定条目/`（会缺台账）。',
+    '- 不要读成品 HTML/JSON（十万级 token，读了等于抄自己）。',
+    '- 改名/换分类用 `wb_write{action:"move"}`，不要 create 重写一遍。',
+    '',
+  )
+  return head.join('\n')
+}
+
+/** 面板区域 2 的「信息栏」：一次给全，省得面板连打几个请求。 */
+export function pipelineStatus(context) {
+  const paths = pipelinePaths(context.paths)
+  const manifest = readJson(paths.manifest)
+  const inventory = readJson(paths.inventory)
+  const history = loadHistory(paths.history)
+  const entries = countEntries(context.db, context.groupId)
+  const hasProducts = fs.existsSync(path.join(context.dirs.results, '世界书.html'))
+  const confirmed = Array.isArray(manifest?.sources) ? manifest.sources.length : 0
+  const fresh = Array.isArray(inventory?.entries)
+    ? inventory.entries.filter((e) => e.kind !== 'invalid' && e.status === 'new').length
+    : 0
+  const historical = Array.isArray(inventory?.entries)
+    ? inventory.entries.filter((e) => e.kind !== 'invalid' && e.status === 'history').length
+    : 0
+  return {
+    ok: true,
+    group: { gid: context.groupId, name: context.group?.name ?? '' },
+    entries,
+    hasProducts,
+    confirmed,
+    fresh,
+    historical,
+    ledger: (history.entries ?? []).length,
+    hasInventory: Boolean(inventory),
+    hasManifest: confirmed > 0,
+    inventoryAt: inventory?.generatedAt ?? null,
+    manifestAt: manifest?.generatedAt ?? null,
+    mapGroups: Object.entries(loadGroupMap(paths.groupMap).groups ?? {}).map(([gid, g]) => ({
+      gid,
+      name: g.name ?? '',
+      files: g.files?.length ?? 0,
+    })),
+    paths: {
+      inventory: relativeToWorkspace(context.paths, paths.inventory),
+      manifest: relativeToWorkspace(context.paths, paths.manifest),
+      history: relativeToWorkspace(context.paths, paths.history),
+      task: relativeToWorkspace(context.paths, paths.task),
+    },
+  }
+}
+
+export { normKey, relOf }

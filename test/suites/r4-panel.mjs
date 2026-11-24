@@ -213,11 +213,47 @@ const RENDER_POPULATED = {
     log: [{ at: '2026-11-25T01:00:00.000Z', phase: 'workspace_ready', detail: { files: 2, urls: 0 } }],
     prompt: null,
     validationText: '条目文档校验：2 篇，通过 2 篇，0 篇结构错误',
+    // 区域2：已确认来源 + 三种方案里生成出来的任务书
+    confirmed: 3,
+    fresh: 2,
+    historical: 1,
+    instruction: '# 世界书任务书 · 全量运行\n\n## 来源清单\n- [user-material] 大肥鱼仓库/投递/稿子.txt',
+    taskPath: '大肥鱼工作室/任务书.md',
+    // 区域1：按组分节的清单（含「引用 N 次 / 被 M 条设定引用 / 新增·历史」）
+    inventory: {
+      generatedAt: '2026-11-25T01:00:00.000Z',
+      counts: { files: 2, urls: 1, invalid: 0, fresh: 2, historical: 1 },
+      groups: [
+        {
+          gid: '00',
+          name: '未分组',
+          newCount: 1,
+          historyCount: 0,
+          entries: [
+            { id: 'file:/ws/大肥鱼仓库/投递/稿子.txt', kind: 'file', label: '稿子.txt', relPath: '大肥鱼仓库/投递/稿子.txt', bytes: 1234, size: '1.2 KB', role: 'user-material', status: 'new', times: 0, refEntries: 0, refLocators: 0, checked: true, selectable: true },
+          ],
+        },
+        {
+          gid: '01',
+          name: '第二卷',
+          newCount: 1,
+          historyCount: 1,
+          entries: [
+            { id: 'file:/ws/大肥鱼仓库/投递/卷二.txt', kind: 'file', label: '卷二.txt', relPath: '大肥鱼仓库/投递/卷二.txt', bytes: 2048, size: '2.0 KB', role: 'user-material', status: 'history', times: 3, refEntries: 2, refLocators: 3, checked: true, selectable: true },
+            { id: 'url:https://chat.deepseek.com/share/abc', kind: 'url', label: 'https://chat.deepseek.com/share/abc', role: 'share', status: 'new', times: 0, refEntries: 0, refLocators: 0, checked: true, selectable: true },
+          ],
+        },
+      ],
+      entries: [],
+    },
   },
 }
 
 const VIEW_NEEDLE = "const [view, setView] = React.useState('flow')"
 const STATE_NEEDLE = "React.useState({ busy: null, error: null, phase: 'idle', result: null })"
+/** 清单默认收起、快速打开窗口默认关 —— populated 场景要强制打开，否则区域1 的行/分节根本没渲染过。 */
+const INVENTORY_NEEDLE = 'const [inventoryOpen, setInventoryOpen] = React.useState(false)'
+const DOCS_NEEDLE = 'const [docsQuickOpen, setDocsQuickOpen] = React.useState(false)'
 
 /**
  * 把一个场景渲染一遍，返回去重后的问题列表（空 = 干净）。
@@ -229,7 +265,14 @@ function renderScenario(source, { scenario, view }) {
   if (!source.includes(VIEW_NEEDLE)) return ['找不到 view 的 useState 字面量，渲染烟雾需要更新']
   if (!source.includes(STATE_NEEDLE)) return ['找不到初始 state 字面量，渲染烟雾需要更新']
   let patched = source.replace(VIEW_NEEDLE, `const [view, setView] = React.useState('${view}')`)
-  if (scenario === 'populated') patched = patched.replace(STATE_NEEDLE, `React.useState(${JSON.stringify(RENDER_POPULATED)})`)
+  if (scenario === 'populated') {
+    patched = patched.replace(STATE_NEEDLE, `React.useState(${JSON.stringify(RENDER_POPULATED)})`)
+    if (!patched.includes(INVENTORY_NEEDLE)) return ['找不到 inventoryOpen 的 useState 字面量，渲染烟雾需要更新']
+    if (!patched.includes(DOCS_NEEDLE)) return ['找不到 docsQuickOpen 的 useState 字面量，渲染烟雾需要更新']
+    patched = patched
+      .replace(INVENTORY_NEEDLE, 'const [inventoryOpen, setInventoryOpen] = React.useState(true)')
+      .replace(DOCS_NEEDLE, 'const [docsQuickOpen, setDocsQuickOpen] = React.useState(true)')
+  }
   const body = makeRenderHarness(patched)
   if (typeof body !== 'function') return ['没抓到正文组件（slots.register 的 name 变了）']
   const problems = []

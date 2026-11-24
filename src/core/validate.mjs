@@ -8,6 +8,7 @@ import { displayId } from './identity.mjs'
 import { prepareForRead } from './reconcile.mjs'
 import { wbError, CODES } from './envelope.mjs'
 import { relPath } from './context.mjs'
+import { roleResolverFor } from './sources.mjs'
 
 export function validateWorldbook(context, { scope = 'chapter', sid = null, name = null, category = null, subPath = null, text = null, strictness = 'normal' } = {}) {
   if (!['entry', 'chapter'].includes(scope)) {
@@ -21,7 +22,7 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
 
   if (scope === 'entry') {
     const row = resolveOrThrow(context, { sid, name, category, subPath })
-    const scan = scanShortdocs({ docsDir: context.dirs.docs, resolver: null })
+    const scan = scanShortdocs({ docsDir: context.dirs.docs, resolver: roleResolverFor(context) })
     const targetFile = row.file
     const errors = scan.errors.filter((line) => String(line).includes(targetFile.split('/').pop() ?? targetFile))
     const warnings = scan.warnings.filter((line) => String(line).includes(targetFile.split('/').pop() ?? targetFile))
@@ -49,7 +50,7 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
     }
   }
 
-  const scan = scanShortdocs({ docsDir: context.dirs.docs, resolver: null })
+  const scan = scanShortdocs({ docsDir: context.dirs.docs, resolver: roleResolverFor(context) })
   const conflicts = []
   const workOrder = []
   for (const line of scan.errors) {

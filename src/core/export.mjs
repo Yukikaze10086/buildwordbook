@@ -15,6 +15,7 @@ import { RESULTS_BOOK_HTML, RESULTS_BOOK_JSON, RESULTS_MINDMAP_HTML, RESULTS_MIN
 import { wbError, CODES, warn } from './envelope.mjs'
 import { relPath } from './context.mjs'
 import { prepareForRead } from './reconcile.mjs'
+import { roleResolverFor } from './sources.mjs'
 
 const FORMATS = new Set(['html', 'json', 'markdown'])
 
@@ -55,7 +56,7 @@ function atomicWriteFile(fileAbs, content) {
 /** 构建一次世界书对象；校验不过就抛（此时一个字节都没写）。 */
 export function buildForExport(context, { title = null, exclude = [] } = {}) {
   prepareForRead(context)
-  const scan = scanShortdocs({ docsDir: context.dirs.docs, resolver: null })
+  const scan = scanShortdocs({ docsDir: context.dirs.docs, resolver: roleResolverFor(context) })
   if (scan.errors.length > 0) {
     throw wbError(CODES.INVALID_CONTENT, `条目文档有 ${scan.errors.length} 处结构/引用错误，先修再导出。`, {
       hint: '用 wb_validate 看完整清单；**已有成品没有被改动**。',

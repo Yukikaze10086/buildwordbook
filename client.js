@@ -117,13 +117,18 @@ window.__ModuleLoader__.load({
      *
      * 动作三态表见 `开发文档/03-迁移与对齐/对齐-2.0面板与2.1接口.md`。
      */
+    /**
+     * 2.1 **不再提供**的面板动作 → 一句人话原因。必须与 Host 的
+     * `src/server/panel-legacy.mjs`（`RETIRED_ACTIONS`）**一模一样**（9 条）。
+     *
+     * 注意：`scan_sources` / `confirm` / `task` **不在**这里 —— 用户 2026-11-25 要求把
+     * 「检查工作区 → 生成清单 → 提交确认」三步工作流接回来，它们现在是真能用的
+     * （扫描/确认/生成任务书，见 `src/panel/pipeline.mjs`）。
+     */
     const RETIRED = {
-      scan_sources: '2.1 没有「扫描资料 → 生成清单」这条流水线：资料由会话里的 agent 用 wb_write 直接写成条目。',
-      confirm: '2.1 没有「来源清单确认」这一步状态机 —— 投料流水线整体移除。',
       estimate: '2.1 不做 token / 费用预估：峰谷时段与计费规则整体移除。',
       check_offpeak: '2.1 移除了峰谷时段与计费规则。',
       prompt: '2.1 的生成指令由插件自带的 SKILL 与工具契约承担，不再往工作区存提示词。',
-      task: '2.1 不再生成任务书文件。',
       defer: '2.1 没有「择期执行」状态机。',
       run: '面板唤不醒 agent（2.0 也只是给一段可复制的指令）：2.1 改为在会话里直接用 wb_* 工具。',
       store_import: '旧库导入走 scripts/migrate-2.1.0.mjs（旁路库 + 影子校验 + 切换），面板不执行。',
@@ -1011,7 +1016,12 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       const [checked, setChecked] = React.useState({})
       /** 清单里每条来源的角色（可改；提交确认时写回来源清单） */
       const [roles, setRoles] = React.useState({})
-      const [decision, setDecision] = React.useState(null)
+      /** 清单是否展开（= 「生成清单」按钮是否已变成「提交确认」） */
+      const [inventoryOpen, setInventoryOpen] = React.useState(false)
+      /** 运行方案：light / full / incremental */
+      const [runMode, setRunMode] = React.useState('full')
+      /** 条目文档的「快速打开窗口」 */
+      const [docsQuickOpen, setDocsQuickOpen] = React.useState(false)
       const [prompt, setPrompt] = React.useState('')
       const [promptTouched, setPromptTouched] = React.useState(false)
       /* bookPath / setBookPath 随「校验并渲染」输入框一起移除（v1.6.4）——
@@ -1102,7 +1112,8 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         if (SEEN_SESSION === liveSession) return
         SEEN_SESSION = liveSession
         setChecked({})
-        setDecision(null)
+        setInventoryOpen(false)
+        setDocsQuickOpen(false)
         setWorldbook(null)
         setNotice(null)
         setState({ busy: null, error: null, phase: 'idle', result: null })
@@ -1431,10 +1442,11 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
           setDocFile(null)
           // 错误可能在两层：路由外壳的 `error`，或它包在 `result.error` 里 —— 都看
           setDocsErr(res.error ?? res.result?.error ?? '读取失败')
-          return
+          return null
         }
         setDocFile(res.result ?? null)
         setDocsErr(null)
+        return res.result ?? null
       }, [])
 
       /** 目录树里的第一篇（进入设定集时自动打开它）。 */
@@ -2422,15 +2434,22 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       const emptyStep = (label, key) => h('span', { className: 'wb-step', key }, label)
 
       /**
-       * ① 载入（2.1 版）：只剩**工作区归位**与**组绑定**两件事。
+       * ① 载入（用户 2026-11-25 定版）：**三控件同行** —— 当前组 / 检查工作区 / 生成清单。
        *
-       * 2.0 的这一区是「检查工作区 → 扫描并生成清单 → 提交确认」三步投料流水线。
-       * 2.1 把投料整条删掉（资料由会话里的 agent 用 wb_write 直接写成条目），
-       * 而**组绑定只由面板写**（D-25）—— 多组工作区里没有这个下拉，工具会一直回 GROUP_REQUIRED。
-       * 所以这一格不是"留白"，是把 2.0 的"清单确认"换成了 2.1 真正需要的那一步。
+       * 关键交互：`生成清单` 与 `提交确认` 是**同一个按钮位**的双态控件（不是两个并排按钮）。
+       * 点「生成清单」→ 扫描 + 清单展开 → 按钮就地变成「提交确认」；提交成功后再变回来。
+       *
+       * 清单按**组**分节、每节可折叠（用户要求）。每行给两个引用数字：
+       *   · 引用 N 次        —— 台账累计（每次确认 +1，改名/移动靠内容指纹认亲）
+       *   · 被 M 条设定引用  —— 现有 设定条目/*.txt 里「用户原文」定位符命中它的篇数
        */
       const groupList = Array.isArray(result.groups) ? result.groups : []
       const currentGid = result.group?.gid ?? null
+      // `inventory` 在上面「结果派生」那一段已经声明过（= result.inventory），这里直接复用
+      const invGroups = Array.isArray(inventory?.groups) ? inventory.groups : []
+      const invEntries = invGroups.flatMap((group) => group.entries ?? [])
+      const listOpen = Boolean(inventory) && inventoryOpen
+
       const bindGroup = async (gid) => {
         if (!gid || gid === currentGid) return
         setState((s) => ({ ...s, busy: 'groups' }))
@@ -2440,121 +2459,321 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
           setNotice(`绑定组失败：${data.message ?? data.error ?? '未知原因'}`)
           return
         }
-        setNotice(`已绑定到组 ${gid}（本会话的写读都落到这个组）。`)
+        setNotice(`已绑定到组 ${gid}（本会话的读写在落到这个组）。`)
         void refresh()
         void loadBook()
       }
 
+      /** 生成清单：扫 大肥鱼仓库/ → 清单（含引用次数与新增/历史）。 */
+      const runScan = async () => {
+        const data = await run('scan')
+        const p = pickPayload(data) ?? {}
+        if (p.ok === false || data?.ok === false) {
+          setNotice(`生成清单失败：${p.error ?? data?.message ?? '未知原因'}`)
+          return
+        }
+        setInventoryOpen(true)
+        const total = p.inventory?.entries?.length ?? 0
+        setNotice(
+          total === 0
+            ? p.next ?? '没扫到来源：把资料放进 大肥鱼仓库/投递/ 或写进链接清单。'
+            : `已生成清单：${total} 项（新增 ${p.inventory?.counts?.fresh ?? 0} / 历史 ${p.inventory?.counts?.historical ?? 0}）。勾选后点同一个按钮「提交确认」。`,
+        )
+      }
+
+      /** 提交确认：勾选 → 来源清单 + 引用台账 + 分组映射（判层从此是真的）。 */
+      const submitConfirm = async () => {
+        const ids = invEntries.filter((e) => e.selectable !== false && checked[e.id] === true).map((e) => e.id)
+        if (ids.length === 0) {
+          setNotice('先勾选至少一条来源，再点「提交确认」。')
+          return
+        }
+        const data = await run('confirm', { selected: ids, roles })
+        const p = pickPayload(data) ?? {}
+        if (p.ok === false || data?.ok === false) {
+          setNotice(`提交确认失败：${p.error ?? p.hint ?? data?.message ?? '未知原因'}`)
+          return
+        }
+        setInventoryOpen(false)
+        setState((s) => ({ ...s, result: { ...s.result, inventory: null } }))
+        setNotice(
+          `已确认 ${p.confirmed ?? ids.length} 项来源（历史 ${p.counts?.historical ?? 0} / 新增 ${p.counts?.fresh ?? 0}）。` +
+            '来源清单已写进 工作区/工作日志/ —— 从此「用户原文」的判层有依据了。',
+        )
+        void refresh()
+      }
+
+      const scanButtonLabel =
+        busy === 'scan'
+          ? '扫描中…'
+          : busy === 'confirm'
+            ? '提交中…'
+            : listOpen
+              ? '提交确认'
+              : '生成清单'
+
       zones.push(
         h(
           Zone,
-          { key: 'prep', title: '① 载入（工作区与组）' },
+          { key: 'prep', title: '① 载入' },
           h(
             'div',
-            { className: 'wb-flow' },
-            h(
-              'span',
-              { className: 'wb-flowLine' },
-              ...flowStep('检查工作区', wsReady, 's1'),
-              ...flowStep('打开仓库', wsReady, 's2'),
-              ...flowStep('绑定组', Boolean(currentGid), 's3'),
-            ),
-          ),
-          h(
-            'div',
-            { className: 'wb-toolbar', style: { marginTop: '6px' } },
-            h('span', { className: 'wb-k' }, '当前组'),
+            { className: 'wb-actions wb-three', style: { marginTop: 0 } },
+            // 控件一：当前组（D-25：组绑定只由面板写）
             h(
               'select',
               {
                 className: 'wb-select',
                 value: currentGid ?? '',
                 disabled: busy !== null,
-                title: '每个会话绑定一个组；组 = 任务批次（第二卷 / 外传…），目录各自独立',
+                title: '每个会话绑定一个组；组 = 任务批次（第二卷 / 外传…）',
                 onChange: (ev) => void bindGroup(ev.target.value),
               },
               ...(groupList.length
-                ? groupList.map((g) =>
-                    h('option', { key: g.gid, value: g.gid }, `${g.gid} · ${g.name}${g.dir ? `（${g.dir}/）` : ''}`),
-                  )
-                : [h('option', { key: 'none', value: '' }, currentGid ? `${currentGid}（未列出）` : '（还没有库：第一次写入时自动建）')]),
+                ? groupList.map((g) => h('option', { key: g.gid, value: g.gid }, `${g.gid} · ${g.name}`))
+                : [h('option', { key: 'none', value: '' }, currentGid ? `${currentGid}（未列出）` : '（还没有库）')]),
             ),
-            h('span', { className: 'wb-meta' }, groupList.length ? `共 ${groupList.length} 组` : ''),
-          ),
-          h(
-            'div',
-            { className: 'wb-actions wb-three', style: { marginTop: '8px' } },
+            // 控件二：检查工作区（幂等，不删任何文件；**不自动变身「打开仓库」** —— 用户要求三控件固定）
             h(
               'button',
               {
-                className: `wb-btn${wsReady ? '' : ' primary'}`,
+                className: 'wb-btn',
                 disabled: busy !== null,
-                title: wsReady ? '打开大肥鱼仓库，把资料放进 投递/' : '缺什么建什么，一次建齐工作区目录（幂等，不删任何文件）',
-                onClick: () => (wsReady ? void openDir(repoDir, '打开大肥鱼仓库') : void checkAndCreate()),
+                title: '缺什么建什么，一次建齐工作区目录（幂等，不删任何文件）；点几次都安全',
+                onClick: () => void checkAndCreate(),
               },
-              busy === 'check_workspace' ? '检查中…' : wsReady ? '打开仓库' : '检查工作区',
+              busy === 'check_workspace' ? '检查中…' : '检查工作区',
             ),
-            h('button', { className: 'wb-btn', disabled: true, title: RETIRED.scan_sources }, '生成清单（2.1 已移除）'),
-            h('button', { className: 'wb-btn', disabled: true, title: RETIRED.confirm }, '提交确认（2.1 已移除）'),
-          ),
-          h(
-            'p',
-            { className: 'wb-hint', key: 'why' },
-            '2.1 没有「扫描 → 生成清单 → 提交确认」这条投料流水线：资料交给会话里的 agent，它用 wb_write 直接写成条目；',
-            '面板这一侧只做看状态、读条目、校验、导出与开关。',
-          ),
-        ),
-      )
-      /**
-       * ② 校验（2.1 版）。
-       *
-       * 2.0 的这一格是「执行概览（时段 / 倒计时 / 输入 token / 预计费用）+ 执行方式二选一 +
-       * 生成任务并执行」。这四样在 2.1 全部不存在：峰谷计费、token 预估、任务书、择期执行
-       * 随投料流水线一起删掉了，`estimate` / `check_offpeak` / `task` / `run` / `defer`
-       * 也都在「不再提供」的表里。
-       *
-       * 与其留一张永远显示「（正在查询…）」的假表，不如把这一格换成 2.1 真有的那件事：
-       * **确定性校验**。它正好补上"提交确认"留下的空位 —— 校验报告就是用户与 agent 的待办来源。
-       */
-      zones.push(
-        h(
-          Zone,
-          { key: 'exec', title: '② 校验' },
-          h(
-            'div',
-            { className: 'wb-grid' },
-            h('div', { className: 'wb-k', key: 'k1' }, '当前组'),
-            h('div', { className: 'wb-v', key: 'v1' }, currentGid ? `${currentGid} · ${result.group?.name ?? ''}` : '—'),
-            h('div', { className: 'wb-k', key: 'k2' }, '组内条目'),
-            h('div', { className: 'wb-v', key: 'v2' }, `${docsCount} 篇`),
-            h('div', { className: 'wb-k', key: 'k3' }, '设定条目目录'),
-            h('div', { className: 'wb-v', key: 'v3', title: docsDir ?? '' }, docsDir ? relPath(docsDir, workspaceRef.current) : NEED_STATUS),
-          ),
-          h(
-            'div',
-            { className: 'wb-toolbar', style: { marginTop: '8px' } },
+            // 控件三：生成清单 ⇄ 提交确认（同一个按钮位）
             h(
               'button',
-              { className: 'wb-btn primary', disabled: busy !== null, title: '按条目文档做确定性校验：结构 / 引用 / 同名 / 空字段 / 未归类（零 token）', onClick: () => void validateAll() },
-              busy === 'verify_store' ? '校验中…' : '校验整组',
+              {
+                className: 'wb-btn primary',
+                disabled: busy !== null || (listOpen && invEntries.filter((e) => e.selectable !== false && checked[e.id] === true).length === 0),
+                title: listOpen ? '把勾选的来源写成「来源清单」+ 引用台账（判层从此有依据）' : '扫 大肥鱼仓库/ 下的资料与链接清单，生成可勾选的清单',
+                onClick: () => void (listOpen ? submitConfirm() : runScan()),
+              },
+              scanButtonLabel,
             ),
-            h('button', { className: 'wb-btn', disabled: busy !== null || !docsDir, onClick: () => void openDir(docsDir, '打开设定条目目录') }, '打开条目目录'),
-            h('button', { className: 'wb-btn', disabled: true, title: RETIRED.estimate }, '重新估算（2.1 已移除）'),
           ),
-          validationText
+          // 清单：按组分节、可折叠
+          listOpen
             ? h(
-                Fold,
-                { key: 'vr', style: { marginTop: '6px' }, summary: '校验报告 —— 点这里展开/收起' },
-                h('pre', { className: 'wb-code', style: { marginTop: '6px', whiteSpace: 'pre-wrap' } }, validationText),
+                'div',
+                { className: 'wb-attached', key: 'inv' },
+                ...invGroups.map((group) =>
+                  h(
+                    'details',
+                    { className: 'wb-details', key: `g-${group.gid}` },
+                    h(
+                      'summary',
+                      { className: 'wb-foldBtn' },
+                      `组 ${group.gid} · ${group.name}（${group.entries.length} 份` +
+                        `${group.entries.length ? ` · 新增 ${group.newCount ?? 0} / 历史 ${group.historyCount ?? 0}` : ''}）`,
+                    ),
+                    group.entries.length
+                      ? h(
+                          'div',
+                          { className: 'wb-list', style: { marginTop: '6px' } },
+                          ...group.entries.map((entry) =>
+                            h(
+                              'div',
+                              { className: 'wb-row', key: entry.id },
+                              h('input', {
+                                type: 'checkbox',
+                                checked: checked[entry.id] === true,
+                                disabled: entry.selectable === false || busy !== null,
+                                onChange: (ev) => setChecked((c) => ({ ...c, [entry.id]: ev.target.checked })),
+                              }),
+                              h('span', { className: `wb-tag${entry.status === 'new' ? ' new' : ''}` }, entry.status === 'new' ? '新增' : '历史'),
+                              h('span', { className: 'wb-tag' }, entry.kind === 'file' ? '文件' : entry.kind === 'url' ? '链接' : '无效'),
+                              h('span', { className: 'wb-name', title: entry.relPath ?? entry.label }, entry.label),
+                              entry.kind === 'file'
+                                ? h(
+                                    'select',
+                                    {
+                                      className: 'wb-select',
+                                      title: '这条来源的角色 —— 决定它算用户侧还是 AI 侧（「用户原文」只能用用户侧）',
+                                      value: roles[entry.id] ?? entry.role ?? 'unknown',
+                                      onChange: (ev) => setRoles((r) => ({ ...r, [entry.id]: ev.target.value })),
+                                    },
+                                    ROLE_OPTIONS.map(([value, label]) => h('option', { key: value, value }, label)),
+                                  )
+                                : h('span', { className: 'wb-tag' }, entry.role ?? '—'),
+                              entry.kind === 'file'
+                                ? h(
+                                    'span',
+                                    { className: 'wb-meta', title: '台账累计引用次数 · 被现有设定条目引用篇数' },
+                                    `引用 ${entry.times ?? 0} 次 · 被 ${entry.refEntries ?? 0} 条设定引用`,
+                                  )
+                                : null,
+                              h('span', { className: 'wb-meta' }, entry.size ?? ''),
+                            ),
+                          ),
+                        )
+                      : h('p', { className: 'wb-hint' }, '这个组还没有来源。'),
+                  ),
+                ),
+                h(
+                  'p',
+                  { className: 'wb-hint' },
+                  '「引用 N 次」= 台账累计（每次确认 +1，改名/移动靠内容指纹仍认得出）；「被 M 条设定引用」= 现有条目里「用户原文」指向它的篇数。',
+                ),
               )
-            : h('p', { className: 'wb-hint', key: 'vir' }, '还没有校验报告。点「校验整组」跑一次 —— 零 token，纯脚本。'),
+            : null,
           h(
-            'p',
-            { className: 'wb-hint', key: 'why2' },
-            '2.1 不再做 token / 费用预估，也没有峰谷时段与任务书：正文由会话里的 agent 用 wb_* 工具写，面板不唤醒 agent。',
+            'div',
+            { className: 'wb-toolbar', key: 'why1bar', style: { marginTop: '6px' } },
+            h('button', { className: 'wb-btn', disabled: busy !== null || !wsReady, onClick: () => void openDir(repoDir, '打开大肥鱼仓库') }, '打开仓库'),
+            h(
+              'span',
+              { className: 'wb-hint', style: { margin: 0 } },
+              '资料放 大肥鱼仓库/投递/（扁平放即可，分组由「提交确认」记进 工作日志/来源分组.json）；链接写 大肥鱼仓库/链接清单.txt，一行一个。',
+            ),
           ),
         ),
       )
+      /** 区域3 的「用编辑器打开」：先按 sid 读出条目文档，拿它的绝对路径再交给远端通道。 */
+      const openEntryExternally = async (sid) => {
+        const doc = await openDoc(sid)
+        if (doc?.file) void openFile(doc.file, '打开条目文档')
+        else setNotice('条目文档读取失败 —— 看「快速打开窗口」里的错误提示。')
+      }
+
+      /**
+       * ② 执行（用户 2026-11-25 定版）：**左右分栏** —— 左信息、右方案。
+       *
+       * 左：当前组 / 已确认来源 / 新增·历史 / 条目数 / 最近导出 / 校验状态（一眼看全，不用点开折叠）。
+       * 右：三张方案卡（轻量 / 全量 / 增量）+ 「生成指令」。
+       *
+       * ⚠️ 面板**唤不醒 agent**（2.0/2.1 一致）：右侧产出的是**任务书 + 可复制指令**。
+       * 三种模式的区别见 开发文档/01-设计/面板-三区布局与投料回流-2026-11-25.md。
+       */
+      const confirmedCount = Number.isFinite(result.confirmed) ? result.confirmed : 0
+      const freshCount = Number.isFinite(result.fresh) ? result.fresh : 0
+      const historicalCount = Number.isFinite(result.historical) ? result.historical : 0
+      const hasProducts = bookReady
+      /** 增量在本地没有产物时会降级为全量 —— 卡片上必须先说清，别让 agent 事后猜。 */
+      const incrementalDegrades = docsCount === 0 || !hasProducts
+
+      /** 生成任务书（三种模式之一）：写 大肥鱼工作室/任务书.md，回一段可复制指令。 */
+      const generateInstruction = async (mode) => {
+        const data = await run('task', { mode })
+        const p = pickPayload(data) ?? {}
+        if (p.ok === false || data?.ok === false) {
+          setNotice(`生成指令失败：${p.error ?? p.hint ?? data?.message ?? '未知原因'}`)
+          return
+        }
+        setNotice(
+          p.degraded
+            ? `${p.modeLabel} 在本地没有可增量的产物 → 已按${p.effectiveLabel}生成任务书：${p.taskPath}`
+            : `已生成${p.effectiveLabel}任务书：${p.taskPath}`,
+        )
+      }
+
+      const modeCards = [
+        ['light', '轻量运行', '不做来源归纳与溯源分层，直接出稿；**不保证可靠性**，最省 token。'],
+        ['full', '全量运行', '按设计意图走完全部步骤；高级功能开着时一并执行（图谱 / 演变时间线）。'],
+        ['incremental', '增量运行', incrementalDegrades ? '本地还没有产物 → **本次会自动按全量执行**。' : '只更新受影响条目，不重写已有正文。'],
+      ]
+      const instruction = typeof result.instruction === 'string' ? result.instruction : ''
+      const taskPath = typeof result.taskPath === 'string' ? result.taskPath : null
+
+      const infoZone = h(
+        Zone,
+        { key: 'info', title: '执行概览' },
+        h(
+          'div',
+          { className: 'wb-grid' },
+          h('div', { className: 'wb-k', key: 'k1' }, '当前组'),
+          h('div', { className: 'wb-v', key: 'v1' }, currentGid ? `${currentGid} · ${result.group?.name ?? ''}` : '—'),
+          h('div', { className: 'wb-k', key: 'k2' }, '已确认来源'),
+          h('div', { className: 'wb-v', key: 'v2' }, confirmedCount ? `${confirmedCount} 项` : '还没确认'),
+          h('div', { className: 'wb-k', key: 'k3' }, '新增 / 历史'),
+          h('div', { className: 'wb-v', key: 'v3' }, confirmedCount ? `${freshCount} / ${historicalCount}` : '—'),
+          h('div', { className: 'wb-k', key: 'k4' }, '现有条目'),
+          h('div', { className: 'wb-v', key: 'v4' }, `${docsCount} 篇`),
+          h('div', { className: 'wb-k', key: 'k5' }, '最近导出'),
+          h('div', { className: 'wb-v', key: 'v5' }, hasProducts ? '已生成成品' : '还没导出'),
+          h('div', { className: 'wb-k', key: 'k6' }, '校验'),
+          h('div', { className: 'wb-v', key: 'v6' }, validationText ? '有报告（见下方）' : '还没跑'),
+        ),
+        h(
+          'div',
+          { className: 'wb-toolbar', style: { marginTop: '8px' } },
+          h(
+            'button',
+            { className: 'wb-btn', disabled: busy !== null, title: '按条目文档做确定性校验：结构 / 引用 / 同名 / 空字段 / 未归类（零 token）', onClick: () => void validateAll() },
+            busy === 'verify_store' ? '校验中…' : '校验整组',
+          ),
+          h('button', { className: 'wb-btn', disabled: busy !== null || !docsDir, onClick: () => void openDir(docsDir, '打开设定条目目录') }, '打开条目目录'),
+        ),
+        validationText
+          ? h(
+              Fold,
+              { key: 'vr', style: { marginTop: '6px' }, summary: '校验报告 —— 点这里展开/收起' },
+              h('pre', { className: 'wb-code', style: { marginTop: '6px', whiteSpace: 'pre-wrap' } }, validationText),
+            )
+          : h('p', { className: 'wb-hint', key: 'vir' }, '还没有校验报告。点「校验整组」跑一次 —— 零 token，纯脚本。'),
+      )
+
+      const decideZone = h(
+        Zone,
+        { key: 'decide', title: '运行方案（三选一）' },
+        ...modeCards.map(([value, label, tone]) =>
+          h(
+            'label',
+            { className: `wb-choice${runMode === value ? ' sel' : ''}${value === 'incremental' && incrementalDegrades ? ' peak' : ' safe'}`, key: value },
+            h('input', {
+              type: 'radio',
+              name: 'run-mode',
+              checked: runMode === value,
+              disabled: busy !== null,
+              onChange: () => setRunMode(value),
+            }),
+            h('span', null, h('strong', null, label), h('span', { className: 'wb-choiceTone' }, tone)),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'wb-toolbar', style: { marginTop: '8px' } },
+          h(
+            'button',
+            {
+              className: 'wb-btn primary',
+              disabled: busy !== null || confirmedCount === 0,
+              title: confirmedCount ? '按所选方案写一份任务书（大肥鱼工作室/任务书.md）并给出可复制指令' : '先提交确认来源',
+              onClick: () => void generateInstruction(runMode),
+            },
+            busy === 'task' ? '生成中…' : '生成指令',
+          ),
+          h(
+            'button',
+            { className: 'wb-btn', disabled: busy !== null || instruction === '', onClick: () => void copy(COPY_LAUNCH, instruction) },
+            copyLabel(COPY_LAUNCH, '复制指令'),
+          ),
+        ),
+        instruction
+          ? h(
+              Fold,
+              { key: 'ins', style: { marginTop: '6px' }, summary: `指令全文 —— 点这里展开/收起${taskPath ? `（已写入 ${taskPath}）` : ''}` },
+              h('pre', { className: 'wb-code', style: { marginTop: '6px', whiteSpace: 'pre-wrap' } }, instruction),
+            )
+          : h(
+              'p',
+              { className: 'wb-hint', key: 'noins' },
+              confirmedCount === 0
+                ? '先在上面的 ① 载入里「生成清单 → 提交确认」，这里才有可执行的方案。'
+                : '选一种方案，点「生成指令」。面板只产出任务书与指令，正文由会话里的 agent 写。',
+            ),
+      )
+
+      const goZone = h(
+        Zone,
+        { key: 'go', title: '② 执行' },
+        h('div', { className: 'wb-pair', key: 'pair' }, infoZone, decideZone),
+      )
+      zones.push(goZone)
       // ── ③ 产出 ──
       // 三行：世界书（打开 / 导出 HTML）、思维导图（生成 / 打开）、条目文档（打开 / 融合预览）。
       // 每行四段：名字 + 短引导 → 按钮 → **一句功能简介（≤20 字）** → 完整路径（弱色，单独一行）。
@@ -2641,6 +2860,72 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         return merged && exported
       }
 
+      /**
+       * ③ 产出：条目文档 + AI文库 **合并成一行**（用户 2026-11-25 的要求）。
+       *
+       * 为什么不再叫"生成文件"：条目文档**不是被导出的**——agent 写完条目，`工作区/设定条目/`
+       * 里就已经是那些 txt 了。所以这一行只做**取用窗口**：列出来，点一条直接用编辑器打开。
+       * AI文库 在 2.1 里没有生成路径（2.0 死码），位置保留但如实说明。
+       */
+      const quickDocs = (() => {
+        if (!docsQuickOpen) return null
+        const rows = []
+        for (const cat of docsTree?.categories ?? []) {
+          for (const sec of cat.sections ?? []) {
+            for (const it of sec.entries ?? []) {
+              rows.push(
+                h(
+                  'div',
+                  { className: 'wb-row', key: it.fileName },
+                  h('span', { className: 'wb-tag' }, cat.categoryName),
+                  h('span', { className: 'wb-name' }, it.entryName),
+                  h(
+                    'button',
+                    { className: 'wb-btn', disabled: busy !== null, onClick: () => void openEntryExternally(it.fileName) },
+                    '用编辑器打开',
+                  ),
+                ),
+              )
+            }
+          }
+        }
+        if (docsBusy) rows.push(h('div', { className: 'wb-meta', key: 'busy' }, '读取中…'))
+        if (!docsBusy && rows.length === 0) rows.push(h('p', { className: 'wb-hint', key: 'empty' }, docsErr ?? '设定条目目录里还没有 txt。'))
+        return h('div', { className: 'wb-list', key: 'qwin', style: { marginTop: '6px' } }, ...rows)
+      })()
+
+      const docsQuickRow = h(
+        'div',
+        { className: 'wb-out', key: 'docs' },
+        h(
+          'div',
+          { className: 'wb-outTitle', key: 'title' },
+          '条目文档 / AI文库：',
+          h('span', { className: docsCount ? 'st ok' : 'st' }, docsCount ? `${docsCount} 篇` : '无'),
+        ),
+        h(
+          'button',
+          {
+            className: 'wb-btn primary',
+            key: 'open',
+            disabled: busy !== null || !docsDir,
+            title: '列出 设定条目/ 下的 txt，点一条用编辑器打开（它不是"导出"，写完就已经在盘上了）',
+            onClick: () => {
+              setDocsQuickOpen((v) => !v)
+              if (!docsTree) void loadDocs()
+            },
+          },
+          docsQuickOpen ? '收起窗口' : '快速打开',
+        ),
+        h('div', { className: 'wb-outDesc', key: 'desc' }, 'agent 写完条目，txt 就已经在 工作区/设定条目/ 里了 —— 这里是取用窗口，不是导出。'),
+        h('button', { className: 'wb-btn', key: 'dir', disabled: busy !== null || !docsDir, onClick: () => void openDir(docsDir, '打开设定条目目录') }, '打开目录'),
+        h(
+          'div',
+          { className: 'wb-hint', key: 'ai' },
+          'AI文库：2.1 不生成（2.0 的导航包属死码）。要交给外部 AI，直接把 设定条目/ 或 成品/世界书.json 给它。',
+        ),
+        quickDocs,
+      )
       zones.push(
         h(
           Zone,
@@ -2695,8 +2980,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
               },
             },
           }),
-          retiredRow({ key: 'docs', name: '条目文档', guide: '2.0 会把全库导成一份只读 txt 快照；2.1 不需要 —— txt 本来就是权威源，直接打开目录取。', action: 'export_entry' }),
-          retiredRow({ key: 'ailib', name: 'AI文库', guide: '2.0 给外部 AI 的导航包（README + 思维导图 + 世界书 JSON）。', action: 'export_ai_library' }),
+          docsQuickRow,
           /**
            * 省 token 提示（v1.7.30）。
            *
