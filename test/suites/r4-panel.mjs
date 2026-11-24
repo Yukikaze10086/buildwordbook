@@ -131,13 +131,33 @@ function makeRenderHarness(source) {
     __ModuleLoader__: { load(entry) { captured = entry } },
     localStorage: { getItem: () => null, setItem: () => {} },
   }
+  // hook 计数：React 的规则是"同一实例每次渲染 hook 数量/顺序必须一致"，
+  // 数量一变就抛错、组件被卸载 → 面板永久黑屏。这里把它变成可断言的东西。
+  const hookCounter = { n: 0 }
+  const bump = () => {
+    hookCounter.n += 1
+  }
   const React = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
-    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
-    useEffect: () => {},
-    useCallback: (fn) => fn,
-    useMemo: (fn) => fn(),
-    useRef: (value) => ({ current: value }),
+    useState: (init) => {
+      bump()
+      return [typeof init === 'function' ? init() : init, () => {}]
+    },
+    useEffect: () => {
+      bump()
+    },
+    useCallback: (fn) => {
+      bump()
+      return fn
+    },
+    useMemo: (fn) => {
+      bump()
+      return fn()
+    },
+    useRef: (value) => {
+      bump()
+      return { current: value }
+    },
   }
   const run = new Function('window', 'document', 'fetch', 'localStorage', source)
   run(windowStub, { querySelector: () => null }, () => Promise.resolve({ ok: true, json: async () => ({}) }), windowStub.localStorage)
@@ -155,7 +175,7 @@ function makeRenderHarness(source) {
     },
   }
   mod.apply(ctx)
-  return body
+  return { body, hookCounter }
 }
 
 /** 走一遍渲染树，收集「undefined 子节点 / 文本里 undefined|NaN / 元素没有 type」。 */
@@ -320,15 +340,16 @@ function renderScenario(source, { scenario, view }) {
       .replace(DOCS_NEEDLE, 'const [docsQuickOpen, setDocsQuickOpen] = React.useState(true)')
       .replace(IMPORT_NEEDLE, 'const [importOpen, setImportOpen] = React.useState(true)')
   }
-  const body = makeRenderHarness(patched)
-  if (typeof body !== 'function') return ['没抓到正文组件（slots.register 的 name 变了）']
+  const harness = makeRenderHarness(patched)
+  const body = harness.body
+  if (typeof body !== 'function') return { problems: ['没抓到正文组件（slots.register 的 name 变了）'], hookCount: 0 }
   const problems = []
   try {
     walkRenderTree(body({ sessionId: 'sess-smoke' }), `${scenario}/${view}`, problems)
   } catch (error) {
     problems.push(`渲染抛错：${error?.message}`)
   }
-  return [...new Set(problems)]
+  return { problems: [...new Set(problems)], hookCount: harness.hookCounter.n }
 }
 
 export const suite = {
@@ -510,11 +531,33 @@ export const suite = {
       t.includes(source, VIEW_NEEDLE, 'view 的 useState 字面量还在（烟雾探针；字面量一改，测试必须跟着更新）')
       t.includes(source, STATE_NEEDLE, '初始 state 字面量还在（烟雾探针）')
       for (const scenario of ['empty', 'populated']) {
+        const hookCounts = []
         for (const view of ['flow', 'settings', 'book', 'map']) {
-          const problems = renderScenario(source, { scenario, view })
+          const { problems, hookCount } = renderScenario(source, { scenario, view })
           t.eq(problems.length, 0, `渲染 ${scenario}/${view} 干净${problems.length ? `：${problems.slice(0, 3).join(' / ')}` : ''}`)
+          hookCounts.push({ view, hookCount })
         }
+        /**
+         * **黑屏守门（动态）**：React 的规则是同一个组件实例每次渲染 hook 数量必须一致；
+         * 一旦某个 hook 落在「某个 view 提前 return 之后」，切换页面时数量就变，
+         * React 抛 "Rendered fewer hooks than expected" 并把组件卸载 —— 面板从那一刻起永久黑屏。
+         * 用户实测过：重启后只有第一次操作能显示。这条断言就是钉住它。
+         */
+        const counts = [...new Set(hookCounts.map((h) => h.hookCount))]
+        t.eq(counts.length, 1, `${scenario}：四个视图的 hook 数量一致（实际 ${hookCounts.map((h) => `${h.view}=${h.hookCount}`).join(' / ')}）`)
+        t.ok(hookCounts[0].hookCount > 20, `${scenario}：确实跑到了 hook（${hookCounts[0].hookCount} 个，不是空跑）`)
       }
+
+      /**
+       * **黑屏守门（静态）**：第一个视图分支之后不许再出现 hook。
+       * 动态那条只在"每个视图都渲染成功"时才有意义；这条直接钉源码位置。
+       */
+      const firstBranch = source.indexOf("if (view === 'book')")
+      const tail = firstBranch > 0 ? source.slice(firstBranch) : ''
+      const strayHooks = tail.match(/React\.(useState|useEffect|useCallback|useMemo|useRef)\(/g) ?? []
+      // 无条件断言：锚找不到时 tail 为空 → 这条会假绿，所以先单独钉住锚
+      t.ok(firstBranch > 0, '找到视图分支起点（静态守门的锚）')
+      t.eq(strayHooks.length, 0, `视图分支之后没有 hook（否则切页面必黑屏）：${strayHooks.join(' ') || '无'}`)
     }
   },
 }

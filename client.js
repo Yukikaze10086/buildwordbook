@@ -1064,6 +1064,15 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       /** 世界书页的四个格 + 当前"看哪个组"（只看，不改当前组） */
       const [wbTab, setWbTab] = React.useState('book')
       const [wbGid, setWbGid] = React.useState(null)
+      /**
+       * ⚠️ 这两个 ref 必须在**所有视图分支之前**声明。
+       *
+       * 它们原先写在悬浮导入面板那一段（流程视图里），而 book / settings 视图会提前 return ——
+       * 于是切页面时 hook 数量变了，React 直接抛 "Rendered fewer hooks than expected"，
+       * 面板从那一刻起永久黑屏（用户实测：重启后只有第一次操作能显示）。
+       */
+      const fileInputRef = React.useState(() => ({ current: null }))[0]
+      const importTargetIdRef = React.useState(() => ({ current: null }))[0]
       const [prompt, setPrompt] = React.useState('')
       const [promptTouched, setPromptTouched] = React.useState(false)
       /* bookPath / setBookPath 随「校验并渲染」输入框一起移除（v1.6.4）——
@@ -3102,8 +3111,6 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
        *   `导入文件` · `导入链接` · `打开仓库`
        * 前两个切换下面的页面，第三个直接打开本地仓库文件夹（原先的「打开本地文件夹」搬到这里）。
        */
-      const fileInputRef = React.useState(() => ({ current: null }))[0]
-      const importTargetIdRef = React.useState(() => ({ current: null }))[0]
       const importModal = !importOpen
         ? null
         : h(
@@ -3439,6 +3446,41 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       )
     }
 
+    /**
+     * 错误边界（bad: 面板永久黑屏的兜底）。
+     *
+     * 用户实测过：渲染期一旦抛错，React 会把整棵子树卸载 → 面板变成一块空白，
+     * 而且因为页签是 keepMounted 的，之后切回来还是空。这里至少把**错误信息**显示出来。
+     *
+     * ⚠️ 错误边界必须是 class（React 只认 getDerivedStateFromError / componentDidCatch）。
+     * 测试桩里没有 `React.Component`，所以拿不到就退回原组件 —— 单测照旧跑。
+     */
+    const PanelRoot = (() => {
+      const Base = React.Component
+      if (typeof Base !== 'function') return WorldbookBody
+      class PanelBoundary extends Base {
+        constructor(props) {
+          super(props)
+          this.state = { error: null }
+        }
+        static getDerivedStateFromError(error) {
+          return { error }
+        }
+        render() {
+          if (this.state.error) {
+            return h(
+              'div',
+              { className: 'wb-root', style: { padding: '10px' } },
+              h('div', { className: 'wb-warn' }, `世界书面板渲染出错：${this.state.error?.message ?? String(this.state.error)}`),
+              h('p', { className: 'wb-hint' }, '刷新页面可以恢复；把这行消息连同「当时在哪个页面」发给插件维护者。'),
+            )
+          }
+          return this.props.children
+        }
+      }
+      return (props) => h(PanelBoundary, null, h(WorldbookBody, props))
+    })()
+
     function WorldbookTitle() {
       // 这两个是**页签标题**组件，在 Body 之外 —— 拿不到 hostVersion，用基名
       return h('span', { className: 'wb-title' }, h('span', { className: 'wb-dot' }), BASE_NAME)
@@ -3480,7 +3522,8 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
 
           // 阶段二：正文与标题，key 用类型的 id
           const disposeBody = ctx.slots.inject(TAB_SLOT, () =>
-            ctx.slots.register({ name: TAB_SLOT, key: TAB_ID }, WorldbookBody),
+            // 走错误边界：渲染抛错时显示一行错误，而不是整块空白
+            ctx.slots.register({ name: TAB_SLOT, key: TAB_ID }, PanelRoot),
           )
           const disposeTitle = ctx.slots.inject(TITLE_SLOT, () =>
             ctx.slots.register({ name: TITLE_SLOT, key: TAB_ID }, WorldbookTitle),
