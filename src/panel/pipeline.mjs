@@ -15,7 +15,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { REPO_INBOX_NAME, relativeToWorkspace } from '../workspace-layout.mjs'
 import { discoverCorpus } from '../workspace-corpus.mjs'
-import { groupOptions, createGroup } from '../core/groups.mjs'
+import { groupOptions, createGroup, groupDirsOf } from '../core/groups.mjs'
+import { bindSession } from '../core/subject.mjs'
 import { wbError, CODES } from '../core/envelope.mjs'
 import { profileFile } from './inventory.mjs'
 import {
@@ -498,7 +499,7 @@ export const MODE_LABEL = Object.freeze({
  * - 全量：按设计意图走完全部步骤（含已开启的高级功能：图谱 / 演变时间线）
  * - 增量：只更新受影响条目；**本地没有对应产物时自动按全量执行**（当场判定并在回执里写明）
  */
-export function buildTask(context, { mode = 'full' } = {}) {
+export function buildTask(context, { mode = 'full', group = null } = {}) {
   const normalized = String(mode ?? 'full')
   if (!RUN_MODES.includes(normalized)) {
     throw wbError(CODES.INVALID_CONTENT, `mode 只能是 light / full / incremental，收到：${normalized}`, {
@@ -513,13 +514,45 @@ export function buildTask(context, { mode = 'full' } = {}) {
     })
   }
 
-  const entries = countEntries(context.db, context.groupId)
-  const hasProducts = fs.existsSync(path.join(context.dirs.results, '世界书.html'))
+  /**
+   * **目标组**（用户 2026-11-25 第 4 条）：
+   *   如果确认的来源都属于某一个组，就按那个组出任务书 —— 并且把**会话绑到该组**，
+   *   这样 agent 后续 wb_write 写出来的条目才会落进 `设定条目/<组目录>/`、成品落进 `成品/<组目录>/`。
+   *   否则（跨组或多组）退回显式传入的 group，再退回当前组。
+   */
+  const groupIds = [...new Set((manifest.sources ?? []).map((s) => s.group).filter(Boolean))]
+  const requested = typeof group === 'string' && group ? group : null
+  const targetGid = requested ?? (groupIds.length === 1 ? groupIds[0] : context.groupId)
+  if (requested && groupIds.length > 0 && !groupIds.includes(requested)) {
+    throw wbError(CODES.INVALID_CONTENT, `组 ${requested} 里没有已确认的来源，没法出任务书。`, {
+      hint: `已确认的来源属于：${groupIds.join('、')}。先在 ① 里切到那个组，或重新勾选。`,
+    })
+  }
+  const targetGroup = groupOptions(context.db).find((g) => g.gid === targetGid) ?? context.group
+  const targetDirs = groupDirsOf(context.paths, targetGroup)
+  // 绑组：产物落点由组决定（D-25 面板是唯一写绑定表的地方）
+  if (context.sessionId && context.sessionId !== null && targetGid !== context.groupId) {
+    bindSession(context.config.dataDir, context.sessionId, targetGid)
+  }
+  const entries = countEntries(context.db, targetGid)
+  const hasProducts = fs.existsSync(path.join(targetDirs.results, '世界书.html'))
   const degraded = normalized === 'incremental' && (entries === 0 || !hasProducts)
   const effectiveMode = degraded ? 'full' : normalized
   const groupMap = loadGroupMap(paths.groupMap)
 
-  const instruction = renderInstruction({ context, mode: effectiveMode, manifest, groupMap, entries, hasProducts, degraded })
+  const groupSources = (manifest.sources ?? []).filter((s) => !s.group || s.group === targetGid)
+  const scopedManifest = { ...manifest, sources: groupSources }
+  const instruction = renderInstruction({
+    context,
+    mode: effectiveMode,
+    manifest: scopedManifest,
+    groupMap,
+    entries,
+    hasProducts,
+    degraded,
+    group: targetGroup,
+    dirs: targetDirs,
+  })
   writeText(paths.task, instruction)
 
   return {
@@ -527,11 +560,16 @@ export function buildTask(context, { mode = 'full' } = {}) {
     mode: normalized,
     effectiveMode,
     degraded,
+    group: { gid: targetGid, name: targetGroup?.name ?? '' },
+    dirs: {
+      docs: relativeToWorkspace(context.paths, targetDirs.docs),
+      results: relativeToWorkspace(context.paths, targetDirs.results),
+    },
     modeLabel: MODE_LABEL[normalized],
     effectiveLabel: MODE_LABEL[effectiveMode],
     taskPath: relativeToWorkspace(context.paths, paths.task),
     instruction,
-    counts: { sources: manifest.sources.length, entries, hasProducts },
+    counts: { sources: groupSources.length, entries, hasProducts },
     taskGroups: Object.entries(groupMap.groups ?? {}).map(([gid, g]) => ({ gid, name: g.name ?? '', files: g.files?.length ?? 0 })),
   }
 }
@@ -545,7 +583,7 @@ function countEntries(db, gid) {
   }
 }
 
-function renderInstruction({ context, mode, manifest, groupMap, entries, hasProducts, degraded }) {
+function renderInstruction({ context, mode, manifest, groupMap, entries, hasProducts, degraded, group = null, dirs = null }) {
   const groupLines = Object.entries(groupMap.groups ?? {}).map(
     ([gid, group]) => `- 组 ${gid}（${group.name ?? ''}）：${(group.files ?? []).length} 份来源`,
   )
@@ -556,6 +594,9 @@ function renderInstruction({ context, mode, manifest, groupMap, entries, hasProd
     `工作区：${context.cwd}`,
     `已确认来源：${manifest.sources.length} 项（清单：工作区/工作日志/来源清单.json）`,
     `现有条目：${entries} 篇`,
+    group ? `目标组：${group.gid} · ${group.name ?? ''}` : '',
+    dirs ? `条目写入：${relativeToWorkspace(context.paths, dirs.docs)}/` : '',
+    dirs ? `成品输出：${relativeToWorkspace(context.paths, dirs.results)}/` : '',
     degraded ? '⚠ 本地没有可增量的产物（条目为 0 或成品不存在）→ **本次按全量执行**。' : '',
     '',
     '## 分组',
@@ -587,6 +628,8 @@ function renderInstruction({ context, mode, manifest, groupMap, entries, hasProd
       '2. 只改受影响的条目：`wb_write{action:"update", baseRev, markdown, reason:"增量：<哪个来源的哪一段>"}`；',
       '3. 不要重写已经写好的条目正文，除非来源变了（来源没变就跳过）。',
       '4. 收尾同全量：`wb_validate` → `wb_export` → `wb_mindmap`。',
+      '',
+      '> 增量只改**当前组**的世界书与设定文件；不要动别的组。',
     )
   }
 
@@ -849,6 +892,11 @@ export function progressOf(context) {
 
   const reported = Array.isArray(readJson(paths.progress)?.events) ? readJson(paths.progress).events.slice(-8) : []
   const confirmed = Array.isArray(manifest?.sources) ? manifest.sources.length : 0
+  // 时段必须"随北京时间实时"：面板每 3 秒拉一次这里，拿到 nowMs 与下一次变价时刻，
+  // 中间的秒数由面板用本地时钟倒数；跨过 changeAt 时面板会立刻再拉一次。
+  const settings = loadPanelSettings(context.paths).settings
+  const windows = effectiveWindows(settings)
+  const offpeak = statusForPanel({ peakWindows: windows.peakWindows, holidays: windows.holidays })
 
   /** 里程碑：state 只三种 —— done / active / pending */
   const milestones = []
@@ -890,6 +938,8 @@ export function progressOf(context) {
   return {
     ok: true,
     headline,
+    nowMs: now,
+    offpeak,
     milestones,
     counts: { entries, revisions: revs.total },
     lastWriteAt: lastWriteAt ? new Date(lastWriteAt).toISOString() : null,

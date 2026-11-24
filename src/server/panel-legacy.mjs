@@ -18,6 +18,7 @@ import {
   RESULTS_BOOK_JSON,
   RESULTS_MINDMAP_HTML,
   RESULTS_MINDMAP_JSON,
+  RESULTS_GRAPH_HTML,
   relativeToWorkspace,
 } from '../workspace-layout.mjs'
 import { categoryById } from '../categories.mjs'
@@ -261,6 +262,40 @@ export function mindmapTreeOf(context, worldbook = null) {
   }
 }
 
+/**
+ * 每个组的成品存在性（③ 产出区的「组切换」用）。
+ *
+ * 只 stat 三样东西：世界书.html / 思维导图.html / 知识图谱.html。
+ * 组目录名来自 groups 表的 `dir`（默认组是 ''，落根 `成品/`）。
+ */
+export function groupProductsOf(context) {
+  const rows = groupOptionsSafe(context.db)
+  const out = []
+  for (const row of rows) {
+    const dir = row.dir ? path.join(context.paths.results, row.dir) : context.paths.results
+    out.push({
+      gid: row.gid,
+      name: row.name,
+      dir: row.dir ?? '',
+      book: fs.existsSync(path.join(dir, RESULTS_BOOK_HTML)),
+      bookJson: fs.existsSync(path.join(dir, RESULTS_BOOK_JSON)),
+      mindmap: fs.existsSync(path.join(dir, RESULTS_MINDMAP_HTML)),
+      graph: fs.existsSync(path.join(dir, RESULTS_GRAPH_HTML)),
+      resultsDir: dir,
+    })
+  }
+  return out
+}
+
+function groupOptionsSafe(db) {
+  try {
+    if (!db) return []
+    return db.prepare('SELECT gid, name, dir FROM groups WHERE archived_at IS NULL ORDER BY gid').all()
+  } catch {
+    return []
+  }
+}
+
 function countsOf(context) {
   const { db } = context
   const empty = { entries: 0, children: 0, deleted: 0, revisions: 0, relations: 0 }
@@ -300,6 +335,7 @@ export function statusShape(data, context) {
     group: data.group ?? null,
     groups: data.groups ?? [],
     counts,
+    groupProducts: groupProductsOf(context),
     repo: context.paths.repo,
     studio: context.paths.studio,
     docsDir: context.dirs.docs,

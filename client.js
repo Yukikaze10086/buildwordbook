@@ -1057,6 +1057,10 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       const [importGroups, setImportGroups] = React.useState([{ id: 0, name: '', files: [] }])
       const [importLinks, setImportLinks] = React.useState([{ url: '', name: '' }])
       const [importBusy, setImportBusy] = React.useState(null)
+      /** ③ 产出区的四个格：book / docs / map / graph */
+      const [prodTab, setProdTab] = React.useState('book')
+      /** 运行方案里选的目标组（任务书按它出，并把会话绑过去） */
+      const [runGroup, setRunGroup] = React.useState(null)
       const [prompt, setPrompt] = React.useState('')
       const [promptTouched, setPromptTouched] = React.useState(false)
       /* bookPath / setBookPath 随「校验并渲染」输入框一起移除（v1.6.4）——
@@ -1361,16 +1365,29 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
           }
         }
         void pull()
+        // 每秒看一眼：跨过「下一次变价」那一刻立刻补一次（时段是实时的，不能等 3 秒的心跳）
+        let lastChangeAt = null
         const timer = setInterval(() => {
           void pull()
         }, 3000)
+        const flipTimer = setInterval(() => {
+          const at = stateRef.current?.offpeak?.changeAt
+          if (!Number.isFinite(at)) return
+          if (at === lastChangeAt) return
+          if (Date.now() < at) return
+          lastChangeAt = at
+          void pull()
+        }, 1000)
         return () => {
           alive = false
           clearInterval(timer)
+          clearInterval(flipTimer)
         }
       }, [])
 
+      const stateRef = React.useState(() => ({ current: null }))[0]
       const result = state.result ?? {}
+      stateRef.current = result
       const phase = state.phase
       const busy = state.busy
       /** 2.1 没有投料流水线，`inventory` / `discovery` 恒为空 —— 保留读取点只为不炸旧载荷。 */
@@ -1711,26 +1728,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         h('span', { className: 'wb-title' }, h('span', { className: 'wb-dot' }), displayName(hostVersion)),
         h('span', { style: { flex: 1 } }),
         h('button', { className: 'wb-btn', disabled: busy !== null, title: '重查工作区状态与成品', onClick: () => void refresh() }, '刷新'),
-        h(
-          'button',
-          {
-            className: `wb-btn${view === 'book' ? ' primary' : ''}`,
-            disabled: busy !== null,
-            title: view === 'book' ? '再点一次返回流程' : '世界书视图：整本 / 以条目查看',
-            onClick: () => toggleView('book'),
-          },
-          '世界书',
-        ),
-        h(
-          'button',
-          {
-            className: `wb-btn${view === 'map' ? ' primary' : ''}`,
-            disabled: busy !== null,
-            title: view === 'map' ? '再点一次返回流程' : '在面板里查阅思维导图',
-            onClick: () => toggleView('map'),
-          },
-          '思维导图',
-        ),
+        // 「世界书 / 思维导图」两个视图入口已并入 ③ 产出区的四格（用户 2026-11-25 第 5 条）
         h(
           'button',
           {
@@ -2860,15 +2858,13 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         ),
       )
       /**
-       * ② 执行（用户 2026-11-25 修正版）：沿用 2.0 的左右分栏与设计语言。
+       * ② 执行（用户 2026-11-25 第 1–4 条修正）：
        *
-       * **「执行概览」变成状态区**（用户要求）：
-       *   · 当前执行情况（面板自己的：正在生成清单 / 等待提交确认 / 等待选择运行方案 …）
-       *   · agent 的工作流节点（能推断的就推断：正在写条目、成品已导出；agent 也能主动上报）
-       *   · 警告（高峰期贵一倍）—— 从浮窗挪进来
-       *   · 运行方案的解释 —— 也从卡片挪进来
-       *   · 五格事实：组名 / 时段 / 价格预期 / 待处理体量 / 文件状态
-       * 右侧只留**三张方案卡 + 生成指令**（选择在这里做，解释在左边读）。
+       *   左「执行概览」：五格事实 → 警告 → **状态控件放在最底部**（当前执行情况 + agent 节点）
+       *   右「运行方案」：三张卡（介绍搬回卡里，统一口径）+ 目标组 + 生成指令
+       *
+       * 时段是**实时**的：`progress` 每 3 秒回一次 `nowMs / offpeak(changeAt)`，
+       * 中间的秒数由本地每秒 tick 倒数；跨过 changeAt 的那一刻立刻再拉一次（不等 3 秒）。
        */
       const offpeak = result.offpeak ?? null
       const estimate = result.estimate ?? null
@@ -2881,6 +2877,23 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       const peakMultiplier = Number.isFinite(estimate?.cost?.peakMultiplier) ? estimate.cost.peakMultiplier : null
       const peakTone = offpeak?.isPeak === true
       const toneClass = offpeak ? (peakTone ? 'wb-tonePeak' : 'wb-toneOffpeak') : ''
+
+      /** 人类可读的倒计时（本地每秒重算；不依赖服务端刷新） */
+      const fmtDuration = (ms) => {
+        if (!Number.isFinite(ms) || ms < 0) return '—'
+        const total = Math.max(0, Math.floor(ms / 1000))
+        const hh = Math.floor(total / 3600)
+        const mm = Math.floor((total % 3600) / 60)
+        const ss = total % 60
+        if (hh > 0) return `${hh} 小时 ${mm} 分`
+        if (mm > 0) return `${mm} 分 ${ss} 秒`
+        return `${ss} 秒`
+      }
+      /** 实时剩下的时长：优先用 changeAt 现算（换行即变），没有就给服务端那份 */
+      const liveRemain = Number.isFinite(offpeak?.changeAt) ? Math.max(0, offpeak.changeAt - Date.now()) : offpeak?.remainMs ?? null
+      const liveRemainLabel = Number.isFinite(liveRemain) ? fmtDuration(liveRemain) : '—'
+      const peakHeadline = peakTone ? `高峰期，还剩 ${liveRemainLabel}` : `低价时段（半价），还剩 ${liveRemainLabel}`
+
       const confirmedCount = Number.isFinite(progress?.confirmed)
         ? progress.confirmed
         : Number.isFinite(result.confirmed)
@@ -2890,7 +2903,6 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       const instruction = typeof result.instruction === 'string' ? result.instruction : ''
       const taskPath = typeof result.taskPath === 'string' ? result.taskPath : null
 
-      /** 面板自己那半边状态：任意时刻都只有一句，用户不用猜"点了没反应"。 */
       const panelStatus =
         busy === 'scan'
           ? '正在生成清单…'
@@ -2902,53 +2914,95 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
                 ? '正在导入…'
                 : listOpen
                   ? '清单已展开：勾选后点「提交确认」'
-                  : hasInventory
+                  : hasPendingInventory
                     ? '有清单待确认（点 ▸ 展开）'
                     : confirmedCount > 0 && !instruction
                       ? '来源已确认，等待选择运行方案'
                       : instruction
                         ? '任务书已生成，等你复制给 agent'
                         : '等待生成清单'
-      const agentStatus = progress?.writing
-        ? 'agent 正在写条目'
-        : progress?.headline && progress.headline !== '等待生成清单' && confirmedCount > 0
-          ? progress.headline
-          : ''
+      const agentStatus = progress?.writing ? 'agent 正在写条目' : progress?.headline && confirmedCount > 0 ? progress.headline : ''
       const milestones = Array.isArray(progress?.milestones) ? progress.milestones : []
       const reportedEvents = Array.isArray(progress?.reported) ? progress.reported.slice(-3) : []
 
+      /** 三张方案卡：介绍搬回卡里，口径统一成一句（用户给的原文） */
       const modeCards = [
-        ['light', '轻量运行'],
-        ['full', '全量运行'],
-        ['incremental', '增量运行'],
+        ['light', '轻量运行', '节省开销，不保证权威'],
+        ['full', '全量运行', '全额开销，全部功能开启'],
+        [
+          'incremental',
+          '增量运行',
+          incrementalDegrades
+            ? '修订当前版本（本地还没有产物 → 本次自动按全量执行）'
+            : '修订当前版本（按组执行时只改该组的世界书与设定文件；未选组时改默认世界书）',
+        ],
       ]
-      const modeExplain = [
-        ['轻量运行', '不做来源归纳与溯源分层，直接出稿；不保证可靠性，最省 token。'],
-        ['全量运行', '按设计意图走完全部步骤；高级功能开着时一并执行（图谱 / 演变时间线）。'],
-        ['增量运行', incrementalDegrades ? '本地还没有产物 → 本次会自动按全量执行。' : '只更新受影响条目，不重写已有正文。'],
-      ]
+      const runGroupOptions = groupList.length ? groupList : [{ gid: currentGid ?? '00', name: result.group?.name ?? '默认组' }]
 
       const generateInstruction = async (mode) => {
-        const data = await run('task', { mode })
+        const data = await run('task', { mode, group: runGroup ?? currentGid ?? undefined })
         const p = pickPayload(data) ?? {}
         if (p.ok === false || data?.ok === false) {
           setNotice(`生成指令失败：${p.error ?? p.hint ?? data?.message ?? '未知原因'}`)
           return
         }
         setNotice(
-          p.degraded
-            ? `${p.modeLabel} 在本地没有可增量的产物 → 已按${p.effectiveLabel}生成任务书：${p.taskPath}`
-            : `已生成${p.effectiveLabel}任务书：${p.taskPath}`,
+          `${p.degraded ? `${p.modeLabel} 在本地没有可增量的产物 → 已按${p.effectiveLabel}生成` : `已生成${p.effectiveLabel}`}任务书：` +
+            `${p.taskPath}${p.group ? `（目标组 ${p.group.gid} · ${p.group.name}，已把当前会话绑到该组）` : ''}`,
         )
+        void refresh()
       }
 
       const infoZone = h(
         Zone,
         { key: 'info', title: '执行概览' },
-        // 状态：面板 + agent + 里程碑
+        // 五格事实
         h(
           'div',
-          { className: 'wb-statusline', key: 'status' },
+          { className: 'wb-grid' },
+          h('div', { className: 'wb-k', key: 'k1' }, '组名'),
+          h('div', { className: 'wb-v', key: 'v1' }, currentGid ? `${currentGid} · ${result.group?.name ?? '（默认组）'}` : '（默认组）'),
+          h('div', { className: 'wb-k', key: 'k2' }, '时段'),
+          h(
+            'div',
+            { className: `wb-v ${toneClass}`, key: 'v2', title: offpeak ? `北京时间 ${offpeak.hhmm}（${offpeak.weekdayLabel}）` : '点「生成清单」或等一次心跳' },
+            offpeak ? peakHeadline : '—（点「生成清单」算一次）',
+          ),
+          h('div', { className: 'wb-k', key: 'k3' }, '价格预期'),
+          h(
+            'div',
+            { className: 'wb-v', key: 'v3' },
+            costOff !== null ? `低价 ¥${costOff} / 高峰 ¥${costPeak}${peakMultiplier ? `（高峰贵 ${peakMultiplier} 倍）` : ''}` : '—（点「生成清单」自动算）',
+          ),
+          h('div', { className: 'wb-k', key: 'k4' }, '待处理体量'),
+          h('div', { className: 'wb-v', key: 'v4' }, sizeBytes !== null ? `${fmtBytes(sizeBytes)} · ≈ ${fmtNum(totalTokens)} token` : '—（点「生成清单」自动算）'),
+          h('div', { className: 'wb-k', key: 'k5' }, '文件状态'),
+          h(
+            'div',
+            { className: 'wb-v', key: 'v5' },
+            fileStatus ? `历史 ${fileStatus.historical} · 新增 ${fileStatus.fresh}（共 ${fileStatus.total}）` : '—（点「生成清单」自动算）',
+          ),
+        ),
+        // 警告（高峰期）
+        peakTone
+          ? h(
+              'div',
+              { className: 'wb-warn', key: 'peakWarn', style: { marginTop: '8px' } },
+              `⚠ 现在是高峰期：同样的活要贵 ${peakMultiplier ?? '数'} 倍（低价 ¥${costOff} → 高峰 ¥${costPeak}）。` +
+                `建议等 ${liveRemainLabel} 后再跑。`,
+            )
+          : null,
+        estimate
+          ? h(
+              'p',
+              { className: 'wb-hint', key: 'estNote' },
+              `${estimate.caveat ?? '预计值'} 口径：输入 ×${estimate.factors?.inputFactor ?? '—'}、输出 ×${estimate.factors?.outputFactor ?? '—'}；单价 deepseek-flash。`,
+            )
+          : null,
+        // 状态控件（用户要求：放在执行概览**底部**）
+        h(
+          'div',
+          { className: 'wb-statusline', key: 'status', style: { marginTop: '10px' } },
           h('span', { className: 'wb-dot' }),
           h('span', null, panelStatus),
           agentStatus ? h('span', { className: 'wb-meta' }, ` · ${agentStatus}`) : null,
@@ -2969,61 +3023,12 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
               ...reportedEvents.map((ev, i) => h('span', { className: 'wb-chip active', key: `r${i}` }, ev.label ?? String(ev))),
             )
           : null,
-        // 警告（从浮窗搬进来）
-        peakTone
-          ? h(
-              'div',
-              { className: 'wb-warn', key: 'peakWarn', style: { marginTop: '6px' } },
-              `⚠ 现在是高峰期：同样的活要贵 ${peakMultiplier ?? '数'} 倍（低价 ¥${costOff} → 高峰 ¥${costPeak}）。` +
-                `建议等 ${offpeak?.remainLabel ?? '一段'} 后再跑。`,
-            )
-          : null,
-        // 五格事实
-        h(
-          'div',
-          { className: 'wb-grid', style: { marginTop: '6px' } },
-          h('div', { className: 'wb-k', key: 'k1' }, '组名'),
-          h('div', { className: 'wb-v', key: 'v1' }, currentGid ? `${currentGid} · ${result.group?.name ?? '（默认组）'}` : '（默认组）'),
-          h('div', { className: 'wb-k', key: 'k2' }, '时段'),
-          h('div', { className: `wb-v ${toneClass}`, key: 'v2', title: offpeak ? `北京时间 ${offpeak.nowIso}` : '' }, offpeak ? offpeak.headline : '—（点「生成清单」算一次）'),
-          h('div', { className: 'wb-k', key: 'k3' }, '价格预期'),
-          h(
-            'div',
-            { className: 'wb-v', key: 'v3' },
-            costOff !== null ? `低价 ¥${costOff} / 高峰 ¥${costPeak}${peakMultiplier ? `（高峰贵 ${peakMultiplier} 倍）` : ''}` : '—（点「生成清单」自动算）',
-          ),
-          h('div', { className: 'wb-k', key: 'k4' }, '待处理体量'),
-          h('div', { className: 'wb-v', key: 'v4' }, sizeBytes !== null ? `${fmtBytes(sizeBytes)} · ≈ ${fmtNum(totalTokens)} token` : '—（点「生成清单」自动算）'),
-          h('div', { className: 'wb-k', key: 'k5' }, '文件状态'),
-          h(
-            'div',
-            { className: 'wb-v', key: 'v5' },
-            fileStatus ? `历史 ${fileStatus.historical} · 新增 ${fileStatus.fresh}（共 ${fileStatus.total}）` : '—（点「生成清单」自动算）',
-          ),
-        ),
-        // 方案解释（从卡片搬进来）
-        h(
-          'div',
-          { className: 'wb-field', key: 'modes', style: { marginTop: '8px' } },
-          h('span', { className: 'wb-fieldLabel' }, '运行方案是什么意思'),
-          ...modeExplain.map(([label, text]) =>
-            h('div', { className: 'wb-hint', key: label }, h('strong', null, `${label}：`), text),
-          ),
-        ),
-        estimate
-          ? h(
-              'p',
-              { className: 'wb-hint', key: 'estNote' },
-              `${estimate.caveat ?? '预计值'} 口径：输入 ×${estimate.factors?.inputFactor ?? '—'}、输出 ×${estimate.factors?.outputFactor ?? '—'}；` +
-                `单价取 deepseek-flash（元/百万 token）。`,
-            )
-          : null,
       )
 
       const decideZone = h(
         Zone,
         { key: 'decide', title: '运行方案（三选一）' },
-        ...modeCards.map(([value, label]) =>
+        ...modeCards.map(([value, label, desc]) =>
           h(
             'label',
             { className: `wb-choice${runMode === value ? ' sel' : ''}${value === 'incremental' && incrementalDegrades ? ' peak' : ' safe'}`, key: value },
@@ -3034,18 +3039,35 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
               disabled: busy !== null,
               onChange: () => setRunMode(value),
             }),
-            h('span', null, h('strong', null, label), h('span', { className: 'wb-choiceTone' }, runMode === value ? '已选择' : '点一下选择')),
+            h('span', null, h('strong', null, label), h('span', { className: 'wb-choiceTone' }, desc)),
+          ),
+        ),
+        // 目标组：以组执行时任务书按这个组出，并把会话绑过去（产物才会落进该组目录）
+        h(
+          'div',
+          { className: 'wb-toolbar', style: { marginTop: '8px' } },
+          h('span', { className: 'wb-k' }, '目标组'),
+          h(
+            'select',
+            {
+              className: 'wb-select',
+              value: runGroup ?? currentGid ?? '',
+              disabled: busy !== null,
+              title: '任务书按这个组出；生成时会把当前会话绑到该组，条目写进 设定条目/<组目录>/',
+              onChange: (ev) => setRunGroup(ev.target.value),
+            },
+            ...runGroupOptions.map((g) => h('option', { key: g.gid, value: g.gid }, `${g.gid} · ${g.name}`)),
           ),
         ),
         h(
           'div',
-          { className: 'wb-toolbar', style: { marginTop: '8px' } },
+          { className: 'wb-toolbar', style: { marginTop: '6px' } },
           h(
             'button',
             {
               className: 'wb-btn primary',
               disabled: busy !== null || confirmedCount === 0,
-              title: '按所选方案写一份任务书（大肥鱼工作室/任务书.md）并给出可复制指令',
+              title: '按所选方案与目标组写一份任务书（大肥鱼工作室/任务书.md）并给出可复制指令',
               onClick: () => void generateInstruction(runMode),
             },
             busy === 'task' ? '生成中…' : '生成指令',
@@ -3062,7 +3084,6 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       )
 
       zones.push(h(Zone, { key: 'go', title: '② 执行' }, h('div', { className: 'wb-pair', key: 'pair' }, infoZone, decideZone)))
-
       /**
        * 悬浮导入面板（H5 浮层）。
        *
@@ -3270,99 +3291,50 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
               ),
             ),
           )
-      // ── ③ 产出 ──
-      // 三行：世界书（打开 / 导出 HTML）、思维导图（生成 / 打开）、条目文档（打开 / 融合预览）。
-      // 每行四段：名字 + 短引导 → 按钮 → **一句功能简介（≤20 字）** → 完整路径（弱色，单独一行）。
-      // 生成类动作跑完后顺手刷新一次 status，让引导语跟着变。
-      /**
-       * 产出行（v1.3）：**四行同一套版式**。
-       *
-       *   名称：无/已生成（左）        拿到产物（右对齐）
-       *   一句介绍（左）               重新生成 / 生成文件 / 生成仓库（右对齐）
-       *
-       * 「拿到产物」永远在上面并做主按钮 —— 那才是用户点这一行的目的；
-       * 生成是手段，不是目的。
-       */
-      const outRow = ({ key, name, done, guide, path, getter, maker }) => {
-        const btn = (a, primary) =>
-          h(
-            'button',
-            {
-              className: `wb-btn${primary ? ' primary' : ''}`,
-              key: a.label,
-              disabled: busy !== null || a.disabled === true,
-              title: a.disabled === true && a.reason ? a.reason : undefined,
-              onClick: a.onClick,
-            },
-            a.label,
-          )
-        return h(
-          'div',
-          { className: 'wb-out', key },
-          h(
-            'div',
-            { className: 'wb-outTitle', key: 'title' },
-            `${name}：`,
-            h('span', { className: done ? 'st ok' : 'st' }, done ? '已生成' : '无'),
-          ),
-          btn(getter, done),
-          h('div', { className: 'wb-outDesc', key: 'desc' }, guide),
-          btn(maker, false),
-          path ? h('div', { className: 'wb-outPath', key: 'path', title: path }, relPath(path, workspaceRef.current)) : null,
-        )
-      }
 
-      /**
-       * 「2.1 不再提供」的产出行：灰掉 + **一行写清原因**（用户要求：不要让按钮点了报错）。
-       * 与 outRow 同一套版式，只是没有"拿到产物"这个动作。
-       */
-      const retiredRow = ({ key, name, guide, action }) =>
-        h(
-          'div',
-          { className: 'wb-out', key },
-          h('div', { className: 'wb-outTitle', key: 'title' }, `${name}：`, h('span', { className: 'st' }, '2.1 已移除')),
-          h('button', { className: 'wb-btn', key: 'dead', disabled: true, title: RETIRED[action] }, '不再提供'),
-          h('div', { className: 'wb-outDesc', key: 'desc' }, guide),
-          h('div', { className: 'wb-hint', key: 'why' }, `⚠ ${RETIRED[action]}`),
-        )
+      // ── ③ 产出（用户 2026-11-25 第 5 条：四个格，思维导图并进来；未开的高级功能置灰） ──
+      //
+      // 四个格：**世界书 / 设定条目 / 思维导图 / 知识图谱**。
+      // · 世界书、设定条目 始终可用；
+      // · 思维导图 要 features.mindmap、知识图谱 要 features.graph，没开就置灰并说明去哪开；
+      // · 有组文件时，右侧多一个「产出组」下拉 —— 直接在这些组的成品之间切换，
+      //   不用回 ① 去改当前组（只读，切换不影响写入落点）。
+      const groupProducts = Array.isArray(result.groupProducts) ? result.groupProducts : []
+      const mindmapOn = result.features?.mindmap === true
+      const graphOn = result.features?.graph === true
+      const prodTabs = [
+        ['book', '世界书', true],
+        ['docs', '设定条目', true],
+        ['map', '思维导图', mindmapOn],
+        ['graph', '知识图谱', graphOn],
+      ]
+      const prodGid = result._prodGid ?? currentGid
+      const prod =
+        groupProducts.find((g) => g.gid === prodGid) ??
+        groupProducts.find((g) => g.gid === currentGid) ??
+        groupProducts[0] ??
+        null
+      const prodFile = (name) => (prod?.resultsDir ? `${String(prod.resultsDir).split('\\').join('/')}/${name}` : null)
+      const canRegenerate = !prod || prod.gid === currentGid
 
-      const produce = (action) => async () => {
-        const data = await run(action)
+      const produce = (action, extra = {}) => async () => {
+        const data = await run(action, extra)
         const p = pickPayload(data) ?? {}
         if (p.ok === false) {
-          setNotice(`${action}：${(p.errors ?? [])[0] ?? p.hint ?? '失败'}`)
-          return false
-        }
-        if (p.empty === true) {
-          setNotice(p.hint ?? '还没有条目文档。')
+          setNotice(`${action}：${(p.errors ?? [])[0] ?? p.error ?? p.hint ?? '失败'}`)
           return false
         }
         setNotice(p.next ?? `${action} 完成。`)
         void refresh()
-        // 返回是否真的产出了东西 —— 调用方据此决定要不要延时打开文件夹
         return true
       }
 
-      /**
-       * 「重新生成」= **一条链**：先融合预览（`merge_docs`），再导出成品（`export_docs`）。
-       *
-       * 这两个动作本来就有先后关系，分两个按钮只会让用户猜「我该点哪个」。
-       * 合并成一次点击之后，本地预览与可分享成品一定同时是最新的 —— 不会出现
-       * "预览是新的、成品是旧的"这种自相矛盾的状态。
-       */
       const regenerateBook = async () => {
-        const merged = await produce('merge_docs')()
-        const exported = await produce('export_docs')()
-        return merged && exported
+        if (!(await produce('merge_docs')())) return false
+        return produce('export_docs')()
       }
 
-      /**
-       * ③ 产出：条目文档 + AI文库 **合并成一行**（用户 2026-11-25 的要求）。
-       *
-       * 为什么不再叫"生成文件"：条目文档**不是被导出的**——agent 写完条目，`工作区/设定条目/`
-       * 里就已经是那些 txt 了。所以这一行只做**取用窗口**：列出来，点一条直接用编辑器打开。
-       * AI文库 在 2.1 里没有生成路径（2.0 死码），位置保留但如实说明。
-       */
+      /** 条目文档的快速打开窗口（列 设定条目/ 下的 txt，点一条用编辑器打开） */
       const quickDocs = (() => {
         if (!docsQuickOpen) return null
         const rows = []
@@ -3375,11 +3347,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
                   { className: 'wb-row', key: it.fileName },
                   h('span', { className: 'wb-tag' }, cat.categoryName),
                   h('span', { className: 'wb-name' }, it.entryName),
-                  h(
-                    'button',
-                    { className: 'wb-btn', disabled: busy !== null, onClick: () => void openEntryExternally(it.fileName) },
-                    '用编辑器打开',
-                  ),
+                  h('button', { className: 'wb-btn', disabled: busy !== null, onClick: () => void openEntryExternally(it.fileName) }, '用编辑器打开'),
                 ),
               )
             }
@@ -3390,110 +3358,145 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         return h('div', { className: 'wb-list', key: 'qwin', style: { marginTop: '6px' } }, ...rows)
       })()
 
-      const docsQuickRow = h(
-        'div',
-        { className: 'wb-out', key: 'docs' },
-        h(
-          'div',
-          { className: 'wb-outTitle', key: 'title' },
-          '条目文档 / AI文库：',
-          h('span', { className: docsCount ? 'st ok' : 'st' }, docsCount ? `${docsCount} 篇` : '无'),
-        ),
-        h(
-          'button',
-          {
-            className: 'wb-btn primary',
-            key: 'open',
-            disabled: busy !== null || !docsDir,
-            title: '列出 设定条目/ 下的 txt，点一条用编辑器打开（它不是"导出"，写完就已经在盘上了）',
-            onClick: () => {
-              setDocsQuickOpen((v) => !v)
-              if (!docsTree) void loadDocs()
-            },
-          },
-          docsQuickOpen ? '收起窗口' : '快速打开',
-        ),
-        h('div', { className: 'wb-outDesc', key: 'desc' }, 'agent 写完条目，txt 就已经在 工作区/设定条目/ 里了 —— 这里是取用窗口，不是导出。'),
-        h('button', { className: 'wb-btn', key: 'dir', disabled: busy !== null || !docsDir, onClick: () => void openDir(docsDir, '打开设定条目目录') }, '打开目录'),
-        h(
-          'div',
-          { className: 'wb-hint', key: 'ai' },
-          'AI文库：2.1 不生成（2.0 的导航包属死码）。要交给外部 AI，直接把 设定条目/ 或 成品/世界书.json 给它。',
-        ),
-        quickDocs,
-      )
+      const prodBody = (() => {
+        if (prodTab === 'docs') {
+          return [
+            h(
+              'div',
+              { className: 'wb-toolbar', key: 'bar' },
+              h(
+                'button',
+                {
+                  className: 'wb-btn primary',
+                  disabled: busy !== null || !docsDir,
+                  title: '列出 设定条目/ 下的 txt，点一条用编辑器打开（它不是"导出"，写完就已经在盘上了）',
+                  onClick: () => {
+                    setDocsQuickOpen((v) => !v)
+                    if (!docsTree) void loadDocs()
+                  },
+                },
+                docsQuickOpen ? '收起窗口' : '快速打开',
+              ),
+              h('button', { className: 'wb-btn', key: 'dir', disabled: busy !== null || !docsDir, onClick: () => void openDir(docsDir, '打开设定条目目录') }, '打开目录'),
+            ),
+            h(
+              'div',
+              { className: 'wb-hint', key: 'desc' },
+              `agent 写完条目，txt 就已经在 ${relPath(docsDir, workspaceRef.current)}/ 里了（当前组 ${currentGid ?? '—'}）；这里是取用窗口，不是导出。`,
+            ),
+            quickDocs,
+          ]
+        }
+        const spec =
+          prodTab === 'book'
+            ? { name: '世界书', file: '世界书.html', exists: prod?.book === true, onMake: regenerateBook, onOpen: () => void openFile(prodFile('世界书.html'), '打开世界书') }
+            : prodTab === 'map'
+              ? { name: '思维导图', file: '世界书思维导图.html', exists: prod?.mindmap === true, onMake: () => produce('mindmap')(), onOpen: () => void openFile(prodFile('世界书思维导图.html'), '打开思维导图') }
+              : { name: '知识图谱', file: '知识图谱.html', exists: prod?.graph === true, onMake: () => produce('export', { kind: 'graph' })(), onOpen: () => void openFile(prodFile('知识图谱.html'), '打开知识图谱') }
+        const off = (prodTab === 'map' && !mindmapOn) || (prodTab === 'graph' && !graphOn)
+        return [
+          h(
+            'div',
+            { className: 'wb-out', key: 'row' },
+            h(
+              'div',
+              { className: 'wb-outTitle', key: 'title' },
+              `${spec.name}：`,
+              h('span', { className: spec.exists ? 'st ok' : 'st' }, spec.exists ? '已生成' : '无'),
+            ),
+            h(
+              'button',
+              { className: 'wb-btn primary', key: 'get', disabled: busy !== null || !spec.exists, title: spec.exists ? '按关联程序打开' : '尚未生成', onClick: spec.onOpen },
+              '打开',
+            ),
+            h('div', { className: 'wb-outDesc', key: 'desc' }, prod ? `产出组 ${prod.gid} · ${prod.name}` : '还没有成品目录'),
+            prodTab === 'book' || prodTab === 'map'
+              ? h(
+                  'button',
+                  {
+                    className: 'wb-btn',
+                    key: 'view',
+                    disabled: busy !== null || (prodTab === 'map' && !mindmapOn),
+                    title: '不打开文件，直接在面板里读',
+                    onClick: () => toggleView(prodTab === 'book' ? 'book' : 'map'),
+                  },
+                  '在面板里看',
+                )
+              : null,
+            h(
+              'button',
+              {
+                className: 'wb-btn',
+                key: 'make',
+                disabled: busy !== null || off || docsCount === 0 || !canRegenerate,
+                title: off
+                  ? '这项是高级功能，先去 ⚙ 设置 → 高级功能打开'
+                  : !canRegenerate
+                    ? `当前组不是 ${prod?.gid}：先回 ① 切到该组再生成`
+                    : docsCount === 0
+                      ? '条目文档为 0 篇'
+                      : `重新生成${spec.name}`,
+                onClick: () => void spec.onMake(),
+              },
+              '重新生成',
+            ),
+            off
+              ? h(
+                  'div',
+                  { className: 'wb-hint', key: 'why' },
+                  `这是高级功能，当前关闭。去 ⚙ 设置 → 高级功能 打开「${spec.name}」，agent 才调得到、这里才生得出来。`,
+                )
+              : null,
+          ),
+        ]
+      })()
+
       zones.push(
         h(
           Zone,
           { key: 'out', title: '③ 产出' },
-          /**
-           * v1.3：四行**同一套版式**（世界书 / 思维导图 / 条目文档 / AI文库）。
-           * 每行左边「名称：无/已生成」+ 一句介绍，右边两个右对齐按钮：
-           * 上面是「拿到产物」，下面是「重新生成 / 生成文件 / 生成仓库」。
-           */
-          outRow({
-            key: 'book',
-            name: '世界书',
-            done: bookReady,
-            guide: '最终交付物，单文件 HTML，可离线打开、直接分享。',
-            path: bookHtmlPath || null,
-            getter: {
-              label: '导出文件',
-              disabled: !bookReady,
-              reason: !bookReady ? '尚未生成，先点「重新生成」' : undefined,
-              // 优先开成品（成品/世界书.html），没有就开本地预览
-              onClick: () => void openFile(outputs.book ? bookHtmlPath : previewPath, '打开世界书'),
-            },
-            maker: {
-              label: '重新生成',
-              disabled: docsCount === 0,
-              reason: docsCount === 0 ? '条目文档为 0 篇' : undefined,
-              // 一条链：融合预览 + 导出成品（两个产物一定同时是最新的）
-              onClick: async () => {
-                // 脚本写盘后延时 3 秒打开所在文件夹，让用户直接看到成果
-                if (await regenerateBook()) openFolderSoon(outDir, '世界书 HTML')
-              },
-            },
-          }),
-          outRow({
-            key: 'map',
-            name: '思维导图',
-            done: outputs.mindmap === true,
-            guide: '竖版自包含 HTML，另有 .md 与 .json 两种形态。',
-            path: mindmapPath || null,
-            getter: {
-              label: '导出文件',
-              disabled: !outputs.mindmap,
-              reason: !outputs.mindmap ? '尚未生成，先点「重新生成」' : undefined,
-              onClick: () => void openFile(mindmapPath, '打开思维导图'),
-            },
-            maker: {
-              label: '重新生成',
-              disabled: docsCount === 0,
-              reason: docsCount === 0 ? '条目文档为 0 篇' : undefined,
-              onClick: async () => {
-                if (await produce('mindmap')()) openFolderSoon(outDir, '思维导图')
-              },
-            },
-          }),
-          docsQuickRow,
-          /**
-           * 省 token 提示（v1.7.30）。
-           *
-           * 实测（404 工作区 332 次模型调用）：最大的一笔浪费是 agent **grep 成品 HTML**
-           * （一次 189 KB 结果）和反复 grep 工单。成品是派生的，读它等于让 agent 抄自己。
-           * 这条提示放在产出区，因为用户要复制指令时正好在这里。
-           */
+          // 四个格（未启用高级功能的置灰）
           h(
-            'p',
-            { className: 'wb-hint', key: 'tokenTip' },
-            '省 token：成品与投影（`成品/*.html`、`工作区/世界书.json`）都是**脚本派生的结果**，别让 agent 读它们 —— ' +
-              '一份成品 HTML 就是十万级 token。要查设定，让它用 wb_search / wb_read（只回片段/单条）。',
+            'div',
+            { className: 'wb-toolbar', key: 'tabs' },
+            ...prodTabs.map(([key, label, on]) =>
+              h(
+                'button',
+                {
+                  className: `wb-btn${prodTab === key ? ' primary' : ''}`,
+                  key,
+                  disabled: !on,
+                  title: on ? `看${label}` : `「${label}」是高级功能，已在设置里关闭`,
+                  onClick: () => setProdTab(key),
+                },
+                label,
+              ),
+            ),
+            h('span', { style: { flex: 1 } }),
+            // 有组文件才出现「产出组」切换（只读，不改写入落点）
+            groupProducts.length > 1
+              ? h(
+                  'select',
+                  {
+                    className: 'wb-select',
+                    value: prod?.gid ?? '',
+                    disabled: busy !== null,
+                    title: '在不同组的成品之间切换（只影响"打开哪个"）',
+                    onChange: (ev) => setState((s) => ({ ...s, result: { ...s.result, _prodGid: ev.target.value } })),
+                  },
+                  ...groupProducts.map((g) =>
+                    h(
+                      'option',
+                      { key: g.gid, value: g.gid },
+                      `${g.gid} · ${g.name}${g.book || g.mindmap || g.graph ? '' : '（无成品）'}`,
+                    ),
+                  ),
+                )
+              : null,
           ),
+          ...prodBody,
         ),
       )
-
-
       return h(
         'div',
         { className: 'wb-root', ref: rootRef },

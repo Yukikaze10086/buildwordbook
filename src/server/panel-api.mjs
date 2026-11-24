@@ -38,7 +38,7 @@ import { readEntry } from '../core/read.mjs'
 import { searchEntries } from '../core/search.mjs'
 import { commitEntry } from '../core/write.mjs'
 import { deleteEntry } from '../core/remove.mjs'
-import { exportWorldbook, exportMindmap } from '../core/export.mjs'
+import { exportWorldbook, exportMindmap, exportGraphHtml } from '../core/export.mjs'
 import { validateWorldbook } from '../core/validate.mjs'
 import { readFeatures, writeFeatures, FEATURE_ORDER } from '../core/features.mjs'
 import { prepareForRead } from '../core/reconcile.mjs'
@@ -257,6 +257,8 @@ async function runAction(context, action, body, config) {
     case 'export': {
       const outDir = body.outDir ?? relativeToWorkspace(context.paths, context.dirs.results)
       if (body.kind === 'mindmap') return exportMindmap(context, { format: body.format ?? 'html', out: outDir })
+      // ③ 产出区的「知识图谱」格（2.1 的 wb_graph action=export 同一个 core）
+      if (body.kind === 'graph') return exportGraphHtml(context, { out: outDir })
       return exportWorldbook(context, { format: body.format ?? 'html', outDir, exclude: body.exclude ?? [] })
     }
 
