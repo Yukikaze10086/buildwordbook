@@ -23,6 +23,8 @@ import {
 } from '../workspace-layout.mjs'
 import { categoryById } from '../categories.mjs'
 import { FEATURE_ORDER } from '../core/features.mjs'
+import { loadPanelSettings } from '../panel/settings.mjs'
+import { promptLibrary } from '../panel/prompt.mjs'
 import { buildForExport } from '../core/export.mjs'
 import { renderMindmapJson } from '../mindmap.mjs'
 
@@ -353,7 +355,15 @@ export function statusShape(data, context) {
     },
     features: data.features ?? {},
     featureOrder: [...FEATURE_ORDER],
-    settings: {},
+    /**
+     * ⚠️ 这里必须回**真实设置**，不能回 `{}`。
+     *
+     * 面板用 `mergeResult()` 合并回包：新值里带了 `settings` 这个键（哪怕是空对象），
+     * 就会把上一次的整份设置覆盖掉。于是"点一下开关 → 保存成功 → 下一次 status 回来 → 又变回未勾选"，
+     * 用户看到的就是**设置页点不动**。提示词同理（它存在 settings.prompt 里）。
+     */
+    settings: loadPanelSettings(context.paths).settings,
+    promptLibrary: promptLibrary(),
     log: [],
     prompt: null,
   }

@@ -58,6 +58,19 @@ export const suite = {
         t.ok(typeof pipeline.promptLibrary?.defaultPrompt === 'string' && pipeline.promptLibrary.defaultPrompt.length > 20, '提示词库带默认提示词')
         t.eq(pipeline.promptLibrary.tags.length, 4, '提示词库带四个快速选项')
 
+        /**
+         * 回归（用户实测"设置页点不动、提示词空"）：
+         * ① `status` 以前回 `settings: {}` —— 面板 mergeResult 时会把整份设置覆盖成空，
+         *    于是"点了开关 → 保存成功 → 下一次 status → 又变回未勾选"；
+         * ② `promptLibrary` 只在 pipeline 里回、客户端从不合并 → 快速选项与默认提示词都拿不到。
+         */
+        const statusShot = (await post({ action: 'status' })).body.result
+        t.eq(statusShot.settings?.useUserSource, true, 'status 回真实设置（不是空对象）')
+        t.eq(statusShot.promptLibrary?.tags?.length, 4, 'status 也带提示词库（面板不必等 pipeline）')
+        await post({ action: 'settings', patch: { twoPhase: true } })
+        const afterWrite = (await post({ action: 'status' })).body.result
+        t.eq(afterWrite.settings?.twoPhase, true, '保存过的设置不会被下一次 status 抹掉')
+
         // 语义开关 → 能力开关
         const on = (await post({ action: 'settings', patch: { mindmap: true, graph: true, evolution: true, strictValidate: true } })).body.result
         t.includes(on.changed, 'mindmap', 'changed 里有 mindmap')
@@ -106,6 +119,12 @@ export const suite = {
         await post({ action: 'task', mode: 'full' })
         const md3 = fs.readFileSync(ws.paths.task, 'utf8')
         t.includes(md3, DEFAULT_TASK_PROMPT.split('\n')[0], '提示词清空后注入默认提示词')
+
+        // 客户端静态守卫：默认提示词要**回填**进输入框（不是只挂在 placeholder 上）
+        const clientSrc = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+        t.includes(clientSrc, '|| promptLib.defaultPrompt', '提示词输入框回填默认提示词')
+        t.includes(clientSrc, 'promptTags.includes(tag.key)', '快速选项按勾选状态高亮')
+        t.includes(clientSrc, '当前注入：', '预览上方显示"当前注入"来源')
       } finally {
         ws.cleanup()
       }

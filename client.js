@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.13'
+    const CLIENT_BUILD = '2026-11-25.14'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -1406,6 +1406,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
             result: mergeResult(s.result, {
               offpeak: p.offpeak ?? null,
               settings: p.settings ?? s.result?.settings,
+              promptLibrary: p.promptLibrary ?? s.result?.promptLibrary,
               inventory: p.inventory ?? null,
               confirmed: p.confirmed ?? 0,
               hasManifest: p.hasManifest === true,
@@ -2359,9 +2360,11 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           h('span', { className: 'wb-fieldLabel' }, '世界书提示词'),
           h('textarea', {
             className: 'wb-input',
-            style: { minHeight: '88px' },
-            placeholder: promptLib.defaultPrompt || '不填 = 用默认提示词 + 契约',
-            value: panelSettings.prompt ?? '',
+            style: { minHeight: '96px' },
+            // 用户要求：把默认提示词**回填**到输入框（不是只放 placeholder），
+            // 但存储里仍然是空 —— 空 = 用默认，直接改这段就是"以它为基础改"。
+            placeholder: '不填 = 用默认提示词 + 契约',
+            value: String(panelSettings.prompt ?? '') || promptLib.defaultPrompt || '',
             onChange: (ev) => {
               setPromptTouched(true)
               setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: ev.target.value } } }))
@@ -2386,9 +2389,10 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
               {
                 className: 'wb-btn',
                 disabled: busy !== null,
-                onClick: () => setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: '', promptTags: [] } } })),
+                title: '把提示词清空 = 回到内置默认（快速选项保留）',
+                onClick: () => setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: '' } } })),
               },
-              '清空',
+              '恢复默认',
             ),
             h(
               'button',
@@ -2424,7 +2428,13 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           ),
           h('p', { className: 'wb-hint', style: { margin: '4px 0 0' } }, `选中后会自动并进提示词（不重复追加）。都不选也没有文本 → 用默认提示词。`),
         ),
-        // 预览：实际会写进任务书的那段
+        h(
+          'p',
+          { className: 'wb-hint', key: 'src', style: { margin: '2px 0 0' } },
+          `当前注入：${String(panelSettings.prompt ?? '').trim() ? '你的文本' : '默认提示词'}` +
+            `${promptTags.length ? ` + ${promptTags.length} 个快速选项（${promptTags.map((k) => promptLib.tags.find((t) => t.key === k)?.label ?? k).join('、')}）` : '（未选快速选项）'}`,
+        ),
+        // 预览：实际会写进任务书的那段（勾选/输入都会立刻反映到这里）
         h(
           Fold,
           { key: 'preview', summary: '预览：任务书里会写成什么 —— 点这里展开/收起' },
