@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.17'
+    const CLIENT_BUILD = '2026-11-25.18'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -2866,6 +2866,29 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         void refresh()
       }
 
+      /** W-18：删组（条目软删、目录保留、可恢复）。默认组 00 不给删。 */
+      const archiveGroup = async (gid) => {
+        const target = String(gid ?? '').trim()
+        if (!target || target === '00') {
+          setNotice('默认组 00 不能删：未分组的条目都在它下面。')
+          return
+        }
+        const yes =
+          typeof window !== 'undefined' && typeof window.confirm === 'function'
+            ? window.confirm(`删除组 ${target}？组里的条目会软删（进 草稿/.已删/，可恢复），目录保留。`)
+            : true
+        if (!yes) return
+        const data = await callAction('groups', { archive: target }, sidOf())
+        const p = data?.data ?? data?.result ?? data ?? {}
+        if (data?.ok === false || p?.ok === false) {
+          setNotice(`删除组失败：${p.message ?? p.error ?? data?.message ?? '未知原因'}`)
+          return
+        }
+        setNotice(`已删除组 ${target}：条目软删 ${p.archived?.softDeleted ?? 0} 条，目录保留，随时可恢复。`)
+        setRunGroup(null)
+        void refresh()
+      }
+
       /** 生成清单：扫 大肥鱼仓库/ → 清单（含引用次数、新增/历史、体量与价格）。 */
       const runScan = async () => {
         const data = await run('scan')
@@ -3197,16 +3220,31 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
             { className: 'wb-v', key: 'v1' },
             // 一个控件两用：显示当前组 + 选择这次任务的目标组（用户要求复用）
             h(
-              'select',
-              {
-                className: 'wb-select',
-                style: { width: '100%' },
-                value: runGroup ?? currentGid ?? '',
-                disabled: busy !== null,
-                title: '显示当前组；选别的组 = 这次任务书按那个组出（生成时会把会话绑过去）',
-                onChange: (ev) => setRunGroup(ev.target.value),
-              },
-              ...runGroupOptions.map((g) => h('option', { key: g.gid, value: g.gid }, `${g.gid} · ${g.name}`)),
+              'div',
+              { style: { display: 'flex', gap: '6px', alignItems: 'center' } },
+              h(
+                'select',
+                {
+                  className: 'wb-select',
+                  style: { flex: 1 },
+                  value: runGroup ?? currentGid ?? '',
+                  disabled: busy !== null,
+                  title: '显示当前组；选别的组 = 这次任务书按那个组出（生成时会把会话绑过去）',
+                  onChange: (ev) => setRunGroup(ev.target.value),
+                },
+                ...runGroupOptions.map((g) => h('option', { key: g.gid, value: g.gid }, `${g.gid} · ${g.name}`)),
+              ),
+              // W-18：删组入口（二次确认；条目软删、目录保留）
+              h(
+                'button',
+                {
+                  className: 'wb-btn',
+                  disabled: busy !== null || (runGroup ?? currentGid) === '00',
+                  title: '删除这个组：条目软删进 草稿/.已删/（可恢复），目录保留',
+                  onClick: () => void archiveGroup(runGroup ?? currentGid),
+                },
+                '删除组',
+              ),
             ),
           ),
           h('div', { className: 'wb-k', key: 'k2' }, '时段'),
