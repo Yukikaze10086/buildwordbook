@@ -47,7 +47,16 @@ window.__ModuleLoader__.load({
      * 拿不到版本时退回不带版本号的名字（而不是显示一个猜的）。
      */
     const BASE_NAME = '世界书助手'
-    const displayName = (v) => (typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v}` : BASE_NAME)
+    /**
+     * 客户端构建号。**每次改 client.js 都要往上加**。
+     *
+     * 为什么需要它：client.js 是当静态资源发给浏览器的，DSH 重启**不会**改变它的 URL ——
+     * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
+     * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
+     */
+    const CLIENT_BUILD = '2026-11-25.9'
+    const displayName = (v) =>
+      typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
     const DISPLAY_NAME = BASE_NAME
 
@@ -1165,6 +1174,9 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         setChecked({})
         setInventoryOpen(false)
         setDocsQuickOpen(false)
+        // 换了工作区：这两个"选中的组"必须清掉，否则会拿着上一个工作区的 gid 去查
+        setWbGid(null)
+        setRunGroup(null)
         // 切会话/切工作区：立刻按新工作区回读清单（否则 3 秒内可能拿着上一个工作区的清单）
         void loadPipeline()
         setWorldbook(null)
@@ -1410,6 +1422,8 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
               result: mergeResult(s.result, {
                 progress: p,
                 inventory: p.inventory ?? null,
+                // 心跳也带 offpeak：每 3 秒按**服务端**口径刷新（它有节假日表；本地那份只是兜底）
+                offpeak: p.offpeak ?? s.result?.offpeak ?? null,
                 confirmed: p.confirmed ?? s.result?.confirmed ?? 0,
               }),
             }))
@@ -2552,6 +2566,20 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       /* ------------------------- 流程视图 ------------------------- */
       const zones = []
       if (state.error) zones.push(h('div', { className: 'wb-warn', key: 'err' }, state.error))
+      /**
+       * 工作区来源不是「会话」也不是「用户显式选」时，把这件事说出来。
+       * 以前这种情况只是"面板里什么数据都没有"，用户根本不知道是工作区没解析对。
+       */
+      const wsSource = result.workspaceSource
+      if (wsSource && wsSource !== 'session' && wsSource !== 'explicit') {
+        zones.push(
+          h(
+            'div',
+            { className: 'wb-warn', key: 'wssrc' },
+            `工作区来源：${wsSource === 'client-cache' ? '面板缓存的 cwd（宿主会话服务没给出 cwd）' : wsSource} —— 如果下面的数据对不上，先切一下会话或重启 DSH。`,
+          ),
+        )
+      }
 
       /**
        * 「检查工作区」= 一次把工作区**归位**：建齐目录与模板文件，
@@ -2887,6 +2915,40 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
        * 中间的秒数由本地每秒 tick 倒数；跨过 changeAt 的那一刻立刻再拉一次（不等 3 秒）。
        */
       const offpeak = result.offpeak ?? null
+      /**
+       * **本地兜底时段**（按北京时间，规则与 `src/panel/offpeak.mjs` 一致）：
+       *   工作日 09:00–12:00 / 14:00–18:00 为高峰，其余（含周末、法定节假日）为低价。
+       *
+       * 为什么要这一份：时段是"现在就存在的事实"，不该依赖任何一次请求成功。
+       * 之前只要 `pipeline` 那一次没回来，这一格就永远显示"点「生成清单」算一次"。
+       * 服务端那份到了就以服务端为准（它还带节假日表）；没到就先本地算。
+       */
+      const localOffpeak = (() => {
+        const bj = new Date(Date.now() + 8 * 3600 * 1000)
+        const day = bj.getUTCDay()
+        const hour = bj.getUTCHours() + bj.getUTCMinutes() / 60
+        const weekend = day === 0 || day === 6
+        const inPeak = !weekend && ((hour >= 9 && hour < 12) || (hour >= 14 && hour < 18))
+        const at = (h, offsetDays = 0) => {
+          const t = Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate() + offsetDays, h, 0, 0)
+          return t - 8 * 3600 * 1000
+        }
+        let changeAt
+        if (inPeak) changeAt = hour < 12 ? at(12) : at(18)
+        else if (!weekend && hour < 9) changeAt = at(9)
+        else if (!weekend && hour >= 12 && hour < 14) changeAt = at(14)
+        else {
+          let d = 1
+          for (; d < 8; d += 1) {
+            const w = (day + d) % 7
+            if (w !== 0 && w !== 6) break
+          }
+          changeAt = at(9, d)
+        }
+        return { isPeak: inPeak, changeAt, weekend, source: 'local' }
+      })()
+      /** 服务端优先；没拿到就用本地那份 */
+      const shownOffpeak = offpeak ?? localOffpeak
       const estimate = result.estimate ?? null
       const fileStatus = result.fileStatus ?? null
       const progress = result.progress ?? null
@@ -2895,8 +2957,8 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       const costOff = Number.isFinite(estimate?.cost?.offpeak) ? estimate.cost.offpeak : null
       const costPeak = Number.isFinite(estimate?.cost?.peak) ? estimate.cost.peak : null
       const peakMultiplier = Number.isFinite(estimate?.cost?.peakMultiplier) ? estimate.cost.peakMultiplier : null
-      const peakTone = offpeak?.isPeak === true
-      const toneClass = offpeak ? (peakTone ? 'wb-tonePeak' : 'wb-toneOffpeak') : ''
+      const peakTone = shownOffpeak?.isPeak === true
+      const toneClass = peakTone ? 'wb-tonePeak' : 'wb-toneOffpeak'
 
       /** 人类可读的倒计时（本地每秒重算；不依赖服务端刷新） */
       const fmtDuration = (ms) => {
@@ -2910,7 +2972,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         return `${ss} 秒`
       }
       /** 实时剩下的时长：优先用 changeAt 现算（换行即变），没有就给服务端那份 */
-      const liveRemain = Number.isFinite(offpeak?.changeAt) ? Math.max(0, offpeak.changeAt - Date.now()) : offpeak?.remainMs ?? null
+      const liveRemain = Number.isFinite(shownOffpeak?.changeAt) ? Math.max(0, shownOffpeak.changeAt - Date.now()) : shownOffpeak?.remainMs ?? null
       const liveRemainLabel = Number.isFinite(liveRemain) ? fmtDuration(liveRemain) : '—'
       const peakHeadline = peakTone ? `高峰期，还剩 ${liveRemainLabel}` : `低价时段（半价），还剩 ${liveRemainLabel}`
 
@@ -3001,8 +3063,14 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
           h('div', { className: 'wb-k', key: 'k2' }, '时段'),
           h(
             'div',
-            { className: `wb-v ${toneClass}`, key: 'v2', title: offpeak ? `北京时间 ${offpeak.hhmm}（${offpeak.weekdayLabel}）` : '点「生成清单」或等一次心跳' },
-            offpeak ? peakHeadline : '—（点「生成清单」算一次）',
+            {
+              className: `wb-v ${toneClass}`,
+              key: 'v2',
+              title: offpeak
+                ? `服务端判定 · 北京时间 ${offpeak.hhmm ?? ''}（${offpeak.weekdayLabel ?? ''}）`
+                : '本地按北京时间估算（服务端时段还没回来）；规则：工作日 9-12 / 14-18 高峰，其余低价',
+            },
+            peakHeadline,
           ),
           h('div', { className: 'wb-k', key: 'k3' }, '价格预期'),
           h(

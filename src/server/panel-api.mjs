@@ -97,7 +97,23 @@ async function cwdOfSession(sessions, sessionId) {
   if (!sessions || typeof sessions.get !== 'function' || !sessionId) return null
   try {
     const session = await sessions.get(sessionId)
-    return validDir(session?.header?.cwd ?? null)
+    /**
+     * 会话里"工作区"的字段名**不只有一种**（不同宿主版本 / 不同会话来源）：
+     * header.cwd 是主流；也见过 cwd / workspace.cwd / header.workspace.cwd。
+     * 只认一种的后果很隐蔽：面板每个请求都 WORKSPACE_UNRESOLVED，界面上表现为"什么都没数据"。
+     */
+    const candidates = [
+      session?.header?.cwd,
+      session?.cwd,
+      session?.header?.workspace?.cwd,
+      session?.workspace?.cwd,
+      session?.header?.workdir,
+    ]
+    for (const candidate of candidates) {
+      const dir = validDir(candidate ?? null)
+      if (dir) return dir
+    }
+    return null
   } catch {
     return null
   }
