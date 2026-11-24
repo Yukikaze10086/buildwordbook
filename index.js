@@ -20,6 +20,7 @@ import { evolutionTimeline, exportEvolutionMarkdown } from './src/core/evolution
 import { validateWorldbook } from './src/core/validate.mjs'
 import { assertFeature } from './src/core/features.mjs'
 import { ok, toReceipt, warn, CODES, wbError } from './src/core/envelope.mjs'
+import { handlePanelRequest } from './src/server/panel-api.mjs'
 import * as dao from './src/store/dao.mjs'
 import { makeBundledSkillProvider } from './src/skill-provider.mjs'
 import { READ, SEARCH, WRITE, DELETE, APPEND, EXPORT, MINDMAP, GRAPH, EVOLUTION, VALIDATE } from './src/tool-schemas.mjs'
@@ -320,5 +321,33 @@ export function apply(ctx, config) {
   }
   if (typeof ctx.inject === 'function') ctx.inject(['skills'], registerSkills)
 
-  logLine(ctx, 'info', `[worldbook] 2.1.0 已注册 10 个工具；组绑定在 ${CONFIG.dataDir}`)
+  // 面板通道（施工 §6.7）：面板不走工具，走 /api/worldbook；动作在这里转给与工具相同的 core。
+  // connection 是可选服务：老版本 / 非 Web profile 没有它时，工具面照旧可用，面板缺席。
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['connection'], (scope) => {
+      try {
+        scope.connection.fetch.register({
+          path: '/api/worldbook',
+          methods: ['GET', 'POST'],
+          requestBody: 'buffered',
+          fetch: async (request) => {
+            const method = String(request?.method ?? 'GET').toUpperCase()
+            const body = request?.body && typeof request.body === 'object' ? request.body : {}
+            const result = await handlePanelRequest({ method, body, request, config: CONFIG })
+            if (typeof Response === 'function') {
+              return new Response(JSON.stringify(result.body), {
+                status: result.status,
+                headers: { 'content-type': 'application/json; charset=utf-8' },
+              })
+            }
+            return result
+          },
+        })
+      } catch (error) {
+        logLine(ctx, 'warn', `[worldbook] 面板路由注册失败：${error.message}`)
+      }
+    })
+  }
+
+  logLine(ctx, 'info', `[worldbook] 2.1.0 已注册 10 个工具 + 面板通道；组绑定在 ${CONFIG.dataDir}`)
 }
