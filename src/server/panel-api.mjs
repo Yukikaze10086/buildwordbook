@@ -33,7 +33,7 @@ import { layoutPaths, ensureWorkspaceLayout, relativeToWorkspace } from '../work
 import { openStoreCached } from '../store/open.mjs'
 import { createContext } from '../core/context.mjs'
 import { withSubject, listBindings, bindSession } from '../core/subject.mjs'
-import { groupOptions, createGroup } from '../core/groups.mjs'
+import { groupOptions, createGroup, archiveGroupWithEntries } from '../core/groups.mjs'
 import { readEntry } from '../core/read.mjs'
 import { searchEntries } from '../core/search.mjs'
 import { commitEntry } from '../core/write.mjs'
@@ -314,6 +314,16 @@ async function runAction(context, action, body, config) {
       if (typeof body.create === 'string' && body.create.trim()) {
         return { created: createGroup({ db: context.db, name: body.create }), groups: groupOptions(context.db) }
       }
+      // W-18：删组入口（条目软删、目录保留、可恢复）
+      if (body.archive) {
+        const gid = String(body.archive)
+        if (gid === '00') throw wbError(CODES.INVALID_CONTENT, '默认组 00 不能删。', { hint: '它承载未分组的条目。' })
+        if (!groupOptions(context.db).some((row) => row.gid === gid)) {
+          throw wbError(CODES.NOT_FOUND, `组 ${gid} 不存在。`, { data: { options: groupOptions(context.db) } })
+        }
+        const archived = archiveGroupWithEntries({ db: context.db, gid })
+        return { archived, groups: groupOptions(context.db), archivedGroups: groupOptions(context.db, { includeArchived: true }) }
+      }
       return { groups: groupOptions(context.db), bound: context.boundGid ?? null }
     }
 
@@ -496,15 +506,18 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
 }
 
 /**
- * GET 快照用的容错上下文：多组工作区里会话没绑组时 `createContext` 会抛 `GROUP_REQUIRED`，
- * 而"看一眼世界书"不该因为没绑组就整块空白 —— 退回**默认组 00** 的只读视图；
- * 面板顶部的组选择器会把当前组显示出来，用户自己切换。
+ * GET 快照用的容错上下文。
+ *
+ * W-17：「没指定组」（GROUP_REQUIRED）才允许退回默认组 00 —— 这时用户本来就没说要哪一组；
+ * 但「指定了组却越权/不存在」（GROUP_FORBIDDEN / NOT_FOUND）**必须原样报错**。
+ * 以前的写法两者一律退回 00：页面选 03 却显示 00 的世界书，这正是验收 33 明令禁止的形态
+ * （把跨组错误吞成"空数据"，用户以为是"这个组还没有内容"）。
  */
 function tolerantContext({ cwd, body, request, config }) {
   try {
     return buildContext({ cwd, body, request, config, mode: 'rw' })
   } catch (error) {
-    if (error?.code === CODES.GROUP_REQUIRED || error?.code === CODES.GROUP_FORBIDDEN) {
+    if (error?.code === CODES.GROUP_REQUIRED) {
       return buildContext({ cwd, body: { ...body, group: null, sessionId: null }, request: {}, config, mode: 'rw' })
     }
     throw error

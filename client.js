@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.15'
+    const CLIENT_BUILD = '2026-11-25.16'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -77,18 +77,17 @@ window.__ModuleLoader__.load({
       '6. 写完跑 scan_docs 看报告改到没有错误，再跑 verify_entities 复查。\n' +
       '7. 成品由脚本零 token 派生（export_docs / mindmap），不要自己写 HTML/CSS。'
 
+    /**
+     * W-16：只留**真实会出现的四个**阶段。
+     * 2.0 的 cost_ready / offpeak_decided / running / deferred / done 在 2.1 永远不会出现，
+     * 留着它们等于在界面上编一份不存在的进度（对应分支全是死分支，已一并删掉）。
+     */
     const PHASE_LABEL = {
       idle: '未开始',
-      workspace_checked: '已检查工作区',
       workspace_ready: '工作区就绪',
       inventory_ready: '待确认清单已生成',
       confirmed: '已确认来源',
-      cost_ready: '已估算成本',
-      offpeak_decided: '已选择执行方式',
-      running: '正在运行',
-      deferred: '择期执行',
-      done: '已完成',
-      ready_for_agent: '等待 agent 撰写',
+      task_ready: '任务书已生成',
     }
 
     /** 结果区里可复制的目标：启动指令 / 工单 / 提示词。 */
@@ -2497,7 +2496,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
               ['索引状态', products?.store?.ok ? '已就绪（库只是目录，删了照读）' : '还没建 —— 第一次写入时自动建'],
               ['条目 / 子条目 / 修订', storeCounts ? `${storeCounts.entries} / ${storeCounts.children} / ${storeCounts.revisions}` : '—'],
               ['当前组', result.group ? `${result.group.gid} · ${result.group.name}` : '—'],
-              ['当前阶段（2.0 状态机）', `${PHASE_LABEL[phase] ?? phase}（${phase}）`],
+              ['当前阶段（按盘上文件判）', `${PHASE_LABEL[phase] ?? phase}（${phase}）`],
             ].flatMap(([k, v]) => [
               h('div', { className: 'wb-k', key: `k-${k}` }, k),
               h('div', { className: 'wb-v', key: `v-${k}` }, v),
@@ -2674,7 +2673,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
        */
       const wsReady = phase !== 'idle'
       const listReady = hasInventory
-      const confirmedReady = phase === 'confirmed' || phase === 'cost_ready' || phase === 'running' || phase === 'done' || phase === 'deferred'
+      const confirmedReady = phase === 'confirmed' || phase === 'task_ready'
       const planReady = Boolean(result.decision)
       const flowStep = (label, done, key) => [
         key ? h('span', { className: 'wb-arrow', key: `a-${key}` }, '→') : null,

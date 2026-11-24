@@ -1,0 +1,138 @@
+// S3 面板收尾（W-16 ~ W-18）：面板层的三个"看起来对、其实在骗人"的地方。
+//
+//   W-16 phase 死分支：只留真实会出现的阶段（workspace_ready / inventory_ready / confirmed / task_ready）
+//   W-17 跨组错误不再吞成空：指定了组但越权/不存在 → 必须报错，不能显示 00 的数据
+//   W-18 删组入口：条目软删、目录保留、status.groups 不再列出
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { makeWorkspace, docText } from '../support/workspace.mjs'
+import { bootPlugin } from '../support/plugin.mjs'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).href)
+
+const { handlePanelRequest } = await load('src/server/panel-api.mjs')
+const { phaseOf, REAL_PHASES } = await load('src/server/panel-legacy.mjs')
+const { createContext } = await load('src/core/context.mjs')
+const { openStoreCached, closeAllStores } = await load('src/store/open.mjs')
+const dao = await load('src/store/dao.mjs')
+
+function configFor(ws) {
+  return { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', title: '世界观设定书', dataDir: ws.dataDir, packageDir: ROOT, version: '2.1.0' }
+}
+
+export const suite = {
+  name: 'r4/面板收尾',
+  layer: 'panel',
+  kind: 'new',
+  batch: 'R4',
+  async run(t) {
+    /* ── W-16：phase 只按盘上文件判，且只回真实值 ────────── */
+    {
+      const ws = await makeWorkspace({ name: 'phase' })
+      try {
+        const config = configFor(ws)
+        const post = (body) => handlePanelRequest({ method: 'POST', body: { cwd: ws.cwd, sessionId: ws.sessionId, ...body }, config })
+        const context = createContext({ cwd: ws.cwd, mode: 'rw' })
+
+        t.eq(REAL_PHASES.length, 4, 'W-16 只有 4 个真实阶段')
+        t.eq(['cost_ready', 'offpeak_decided', 'running', 'deferred', 'done', 'ready_for_agent'].filter((name) => REAL_PHASES.includes(name)), [], 'W-16 永久不出现的阶段名不在表里')
+
+        t.eq(phaseOf(context), 'workspace_ready', 'W-16 空工作区 → workspace_ready')
+        const fresh = await post({ action: 'status' })
+        t.eq(fresh.body.result.phase, 'workspace_ready', 'W-16 status 回真实阶段')
+
+        fs.writeFileSync(path.join(context.paths.logs, '清单.json'), '{}', 'utf8')
+        t.eq(phaseOf(context), 'inventory_ready', 'W-16 有清单 → inventory_ready')
+
+        fs.writeFileSync(path.join(context.paths.logs, '来源清单.json'), JSON.stringify({ sources: [] }), 'utf8')
+        t.eq(phaseOf(context), 'confirmed', 'W-16 有来源清单 → confirmed')
+
+        fs.writeFileSync(context.paths.task, '# 任务书\n', 'utf8')
+        t.eq(phaseOf(context), 'task_ready', 'W-16 有任务书 → task_ready')
+        const later = await post({ action: 'status' })
+        t.eq(later.body.result.phase, 'task_ready', 'W-16 status 跟着盘上文件走（不再是恒 workspace_ready）')
+
+        // 静态守门：客户端 PHASE_LABEL 不许再有这些永不出现的名字
+        const client = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+        const block = /const PHASE_LABEL = \{([\s\S]*?)\n    \}/.exec(client)?.[1] ?? ''
+        t.ok(block.length > 0, 'W-16 找得到客户端的 PHASE_LABEL')
+        for (const dead of ['cost_ready', 'offpeak_decided', 'deferred', 'ready_for_agent', 'workspace_checked']) {
+          t.eq(block.includes(dead), false, `W-16 PHASE_LABEL 不再有 ${dead}（死分支）`)
+        }
+        t.eq(client.includes("const confirmedReady = phase === 'confirmed' || phase === 'task_ready'"), true, 'W-16 confirmedReady 改判真实阶段')
+      } finally {
+        closeAllStores()
+        ws.cleanup()
+      }
+    }
+
+    /* ── W-17：指定了组但越权 → 报错，不显示 00 的数据 ───── */
+    {
+      const ws = await makeWorkspace({ name: 'cross-group' })
+      try {
+        const config = configFor(ws)
+        const post = (body) => handlePanelRequest({ method: 'POST', body: { cwd: ws.cwd, sessionId: ws.sessionId, ...body }, config })
+
+        const made = await post({ action: 'groups', create: '第二组' })
+        const gid = made.body.data?.created?.gid ?? made.body.data?.created?.gid
+        t.ok(gid && gid !== '00', 'W-17 建了第二个组')
+        await post({ action: 'groups', bind: gid })
+
+        // 页面选了一个不存在的组：必须报错，而不是安静地给 00 的世界书
+        const wrong = await handlePanelRequest({ method: 'GET', body: { cwd: ws.cwd, sessionId: ws.sessionId, group: '99' }, config })
+        t.eq(wrong.body.ok, false, 'W-17 不存在的组 → 快照报错')
+        t.ok(['GROUP_FORBIDDEN', 'NOT_FOUND', 'GROUP_REQUIRED'].includes(wrong.body.code), 'W-17 给的是明确错误码（不是空数据）')
+        t.eq(wrong.status === 403 || wrong.status === 200, true, 'W-17 状态码是 403/200 之一（有明确回执）')
+
+        // 正常绑定的组仍然能看
+        const okGet = await handlePanelRequest({ method: 'GET', body: { cwd: ws.cwd, sessionId: ws.sessionId, group: gid }, config })
+        t.eq(okGet.body.ok, true, 'W-17 自己的组照常能看')
+        t.eq(okGet.body.products?.cwd, ws.cwd, 'W-17 快照带工作区')
+      } finally {
+        closeAllStores()
+        ws.cleanup()
+      }
+    }
+
+    /* ── W-18：删组入口 ─────────────────────────────────── */
+    {
+      const ws = await makeWorkspace({ name: 'archive-group' })
+      try {
+        const config = configFor(ws)
+        const post = (body) => handlePanelRequest({ method: 'POST', body: { cwd: ws.cwd, sessionId: ws.sessionId, ...body }, config })
+        const plugin = await bootPlugin({ dataDir: ws.dataDir })
+
+        const made = await post({ action: 'groups', create: '待删组' })
+        const gid = made.body.data?.created?.gid
+        t.ok(gid && gid !== '00', 'W-18 组建好了')
+        await post({ action: 'groups', bind: gid })
+
+        const written = await plugin.call('wb_write', {
+          action: 'create',
+          target: { category: 'species', name: '将被删' },
+          markdown: docText({ title: '将被删' }),
+          reason: 'W-18 夹具',
+        }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        t.eq(written.ok, true, 'W-18 组里先写一条条目')
+
+        const bad = await post({ action: 'groups', archive: '00' })
+        t.eq(bad.body.ok, false, 'W-18 默认组 00 不能删')
+
+        const archived = await post({ action: 'groups', archive: gid })
+        t.eq(archived.body.ok, true, 'W-18 删组成功')
+        t.eq(archived.body.data.groups.some((row) => row.gid === gid), false, 'W-18 status.groups 不再列出它')
+        t.eq(archived.body.data.archivedGroups.some((row) => row.gid === gid && row.archived === true), true, 'W-18 归档组带 archived 标记（可审计）')
+
+        const db = openStoreCached({ file: ws.paths.store })
+        const rows = dao.listEntries(db, { groupId: gid, includeDeleted: true })
+        t.ok(rows.length > 0 && rows.every((row) => row.deleted_at), 'W-18 组内条目软删（deleted_at 非空）')
+        t.eq(rows.every((row) => row.file && !String(row.file).includes('..')), true, 'W-18 条目记录还在（可恢复）')
+      } finally {
+        closeAllStores()
+        ws.cleanup()
+      }
+    }
+  },
+}

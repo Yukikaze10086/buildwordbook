@@ -321,19 +321,30 @@ function countsOf(context) {
 /* ------------------------------ 形状：status ------------------------------ */
 
 /**
- * 2.0 的 `status` 载荷。
+ * W-16：面板真实会出现的阶段名（2.1 没有状态机，不要再编 2.0 的 11 个名字）。
  *
- * ⚠️ `phase` 是 2.0 状态机的阶段名。2.1 没有状态机，所以只给两个真实值：
- *   · 工作区目录就绪 → `workspace_ready`（面板据此启用「打开仓库」）
- *   · 否则            → `idle`
- * **不要**编 `confirmed` / `running` / `done`：那会让 ② 执行区的死按钮看起来可用。
+ * `running` / `deferred` / `cost_ready` / `offpeak_decided` / `done` 这些在 2.1
+ * **永远不会出现**，面板里对应的分支就是死分支 —— 这里只按盘上的真实文件判：
+ *   清单.json 在 → inventory_ready；来源清单.json 在 → confirmed；任务书.md 在 → task_ready。
  */
+export const REAL_PHASES = Object.freeze(['workspace_ready', 'inventory_ready', 'confirmed', 'task_ready'])
+
+/** 按盘上文件判当前阶段（只在真实取值里选，绝不回一个"永远不会出现"的名字）。 */
+export function phaseOf(context) {
+  const logs = context?.paths?.logs ?? null
+  const exists = (file) => Boolean(file) && fs.existsSync(file)
+  if (exists(context?.paths?.task)) return 'task_ready'
+  if (exists(logs ? path.join(logs, '来源清单.json') : null)) return 'confirmed'
+  if (exists(logs ? path.join(logs, '清单.json') : null)) return 'inventory_ready'
+  return 'workspace_ready'
+}
+
 export function statusShape(data, context) {
   const counts = data.counts ?? countsOf(context)
   const products = productsOf(context)
   return {
     ok: true,
-    phase: 'workspace_ready',
+    phase: phaseOf(context),
     version: data.version ?? null,
     workspace: context.cwd,
     group: data.group ?? null,
@@ -523,7 +534,7 @@ export function shapeLegacyResult(raw, data, context) {
     case 'store_init': {
       const base = statusShape(data, context)
       // `created` 由 panel-api 按 ensureWorkspaceLayout 的真实返回填进来；没有就给空数组
-      return { ...base, ready: true, created: data?.created ?? [], migrated: [], phase: 'workspace_ready' }
+      return { ...base, ready: true, created: data?.created ?? [], migrated: [], phase: phaseOf(context) }
     }
     case 'list_shortdocs':
       return docsTreeShape(data, context)

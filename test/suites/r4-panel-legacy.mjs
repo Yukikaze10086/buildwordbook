@@ -157,13 +157,15 @@ export const suite = {
           t.eq(res.body.result.ready, true, `${action} → result.ready=true`)
         }
         const checked = await post({ action: 'check_workspace' })
-        t.eq(checked.body.result.phase, 'workspace_ready', 'phase 是真实值 workspace_ready（不编 confirmed/done）')
+        // W-16 之后 phase 按盘上文件判：这个工作区此时已经有 清单.json（前面跑过 scan），
+        // 所以真实值是 inventory_ready —— 关键断言是「只回真实值」，不是写死某一个。
+        t.ok(['workspace_ready', 'inventory_ready', 'confirmed', 'task_ready'].includes(checked.body.result.phase), 'phase 只回真实值（不编 confirmed/done 这种死阶段）')
 
         /* ⑦ 旧 status 的 result 形状 */
         const legacyStatus = await post({ action: 'status' })
         const ls = legacyStatus.body.result
         t.eq(ls.ok, true, '旧 status 的 result.ok=true')
-        t.eq(ls.phase, 'workspace_ready', '旧 status 的 result.phase')
+        t.ok(['workspace_ready', 'inventory_ready', 'confirmed', 'task_ready'].includes(ls.phase), '旧 status 的 result.phase 是真实阶段')
         t.eq(ls.docs.count, 1, 'result.docs.count = 条目数')
         t.eq(ls.group.gid, '00', 'result.group 回当前组')
         t.eq(Array.isArray(ls.featureOrder) && ls.featureOrder.length, 10, 'result.featureOrder 是 10 个开关的顺序')
