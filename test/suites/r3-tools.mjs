@@ -18,9 +18,13 @@ export const suite = {
     {
       const ws = await makeWorkspace({ name: 'boot' })
       try {
+        // 假 ctx 故意让 ctx.dataDir / ctx.skills 裸读即抛（Cordis 语义）；
+        // 这里能 boot 成功，本身就是“没有裸读未声明服务”的回归保护。
         const plugin = await bootPlugin({ dataDir: ws.dataDir })
         t.eq(plugin.order.slice().sort(), ['wb_append', 'wb_delete', 'wb_evolution', 'wb_export', 'wb_graph', 'wb_mindmap', 'wb_read', 'wb_search', 'wb_validate', 'wb_write'], '10 个 wb_* 全部注册且名字正确')
-        t.eq(plugin.providers.length, 1, '技能 provider 注册了 1 个')
+        t.eq(plugin.factories.length, 1, '技能 provider 注册了 1 次')
+        t.eq(typeof plugin.factories[0], 'function', 'registerProvider 收到的是**工厂函数**（宿主契约）')
+        t.eq(plugin.providers.length, 1, '工厂被调用后产出了 provider')
         const candidates = await plugin.providers[0].list()
         t.eq(candidates.candidates.map((c) => c.name), ['worldbook'], 'bundle 自带技能被 provider 发现')
         const definition = await plugin.providers[0].get(candidates.candidates[0])
@@ -30,6 +34,15 @@ export const suite = {
           t.eq(definition2.parameters.type, 'object', `${name} 的 parameters 是标准 JSON Schema`)
           t.ok(definition2.output?.schema && typeof definition2.output.render === 'function', `${name} 有 output.schema 与 render`)
         }
+
+        // skills 服务缺席时插件仍须激活（工具照旧），这是可选服务该有的降级
+        const withoutSkills = await bootPlugin({ dataDir: ws.dataDir, withSkills: false })
+        t.eq(withoutSkills.tools.size, 10, 'skills 服务缺席时 10 个工具照样注册（可选服务降级）')
+        t.eq(withoutSkills.factories.length, 0, 'skills 缺席时不会尝试注册 provider')
+
+        // 宿主提供 dataDir 服务（通过 inject 正常拿到）时也不炸
+        const withService = await bootPlugin({ dataDir: ws.dataDir, withDataDirService: true })
+        t.eq(withService.tools.size, 10, 'ctx.dataDir 通过 inject 提供时也能正常激活')
       } finally {
         ws.cleanup()
       }

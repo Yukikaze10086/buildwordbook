@@ -32,10 +32,32 @@ const SKILL_ROOT = path.join(HERE, 'skills')
 
 const DEFAULT_CONFIG = { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', title: '世界观设定书' }
 
+/**
+ * 读一个**可选**的宿主服务。
+ *
+ * 为什么必须包 try/catch：Cordis 里访问没有在 `inject` 声明的服务属性会**直接抛错**
+ * （实测诊断：「cannot get property "dataDir" without inject」）。这不是“可能没有”，
+ * 而是“一读就炸”，而且炸在 apply() 的第一行，导致后面注册工具、注册技能全部不执行 ——
+ * 表现就是整个插件静默消失（fiberPhase: failed）。可选服务一律走这里。
+ */
+function optionalService(ctx, name) {
+  try {
+    return ctx?.[name] ?? null
+  } catch {
+    return null
+  }
+}
+
+function logLine(ctx, level, message) {
+  const logger = optionalService(ctx, 'logger')
+  if (logger && typeof logger[level] === 'function') logger[level](message)
+}
+
 /** 插件数据目录：绑定表**不能**放工作区（禁止事项 17）。 */
 function resolveDataDir(ctx, config) {
   if (config.dataDir) return path.resolve(config.dataDir)
-  if (ctx?.dataDir) return path.resolve(ctx.dataDir)
+  const fromCtx = optionalService(ctx, 'dataDir')
+  if (fromCtx) return path.resolve(String(fromCtx))
   if (process.env.DSH_PROFILE_DIR) return path.join(process.env.DSH_PROFILE_DIR, '.dsh-worldbook')
   return path.join(os.homedir(), '.dsh', 'plugin-data', 'dsh-worldbook')
 }
@@ -47,9 +69,7 @@ function normalizeConfig(ctx, raw = {}) {
   }
   config.dataDir = resolveDataDir(ctx, raw ?? {})
   const unknown = Object.keys(raw ?? {}).filter((key) => !['repoDir', 'studioDir', 'title', 'dataDir'].includes(key))
-  if (unknown.length > 0 && typeof ctx?.logger?.warn === 'function') {
-    ctx.logger.warn(`[worldbook] 忽略不认识的配置项：${unknown.join(', ')}`)
-  }
+  if (unknown.length > 0) logLine(ctx, 'warn', `[worldbook] 忽略不认识的配置项：${unknown.join(', ')}`)
   return config
 }
 
@@ -287,18 +307,18 @@ export function apply(ctx, config) {
 
   // 技能：bundle 自带的 skills/ 不在宿主的扫描根里，必须自己注册 provider。
   // 用 ctx.inject 是因为 skills 是可选服务：它缺席时插件仍应正常激活（工具照旧可用）。
+  // **契约要点**：registerProvider 收的是**工厂函数**（宿主每次需要 provider 时调用它），
+  // 传 provider 对象不算错但不符合宿主口径——2.0 当年就是传的工厂。
   const registerSkills = (skillCtx) => {
     try {
-      const provider = makeBundledSkillProvider({ skillRoot: SKILL_ROOT, providerName: 'worldbook-bundle' })
-      skillCtx.skills.registerProvider(provider)
+      const skills = optionalService(skillCtx, 'skills')
+      if (!skills || typeof skills.registerProvider !== 'function') return
+      skills.registerProvider(() => makeBundledSkillProvider({ skillRoot: SKILL_ROOT, providerName: 'worldbook-bundle' }))
     } catch (error) {
-      if (typeof ctx.logger?.warn === 'function') ctx.logger.warn(`[worldbook] 技能 provider 注册失败：${error.message}`)
+      logLine(ctx, 'warn', `[worldbook] 技能 provider 注册失败：${error.message}`)
     }
   }
   if (typeof ctx.inject === 'function') ctx.inject(['skills'], registerSkills)
-  else if (ctx.skills?.registerProvider) registerSkills(ctx)
 
-  if (typeof ctx.logger?.info === 'function') {
-    ctx.logger.info(`[worldbook] 2.1.0 已注册 10 个工具；组绑定在 ${CONFIG.dataDir}`)
-  }
+  logLine(ctx, 'info', `[worldbook] 2.1.0 已注册 10 个工具；组绑定在 ${CONFIG.dataDir}`)
 }
