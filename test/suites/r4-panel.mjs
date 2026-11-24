@@ -24,6 +24,223 @@ function panelConfig(ws) {
   }
 }
 
+/**
+ * 剥掉注释（字符串 / 模板字符串 / 正则字面量原样保留），用于「源码里有没有 JSX」这类扫描。
+ *
+ * 不能只用正则剥：client.js 的**注释**里就写着 `<Card order={n}>`、`<details>`、`<summary>`、`<a>`，
+ * 按「`<` 后跟字母」直接判会误报；而反过来「把反引号里的内容全删」又会把真 JSX 藏掉（源码里模板字符串很多）。
+ * 所以按字符扫一遍，区分「代码 / 字符串 / 模板字符串 / 正则字面量 / 注释」，注释替换成空白（块注释保留换行）。
+ */
+function stripComments(source) {
+  const REGEX_AFTER_CHAR = new Set(['(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '+', '-', '*', '%', '^', '~', '<', '>'])
+  const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'case', 'do', 'else', 'yield', 'await'])
+  const stack = [{ kind: 'code', brace: 0 }]
+  let out = ''
+  let i = 0
+  let prev = '' // 代码态上一个有意义的字符（判断 `/` 是除号还是正则起点）
+  let word = '' // 代码态最近一个标识符（`return /re/` 这种要回看前一个词）
+  const top = () => stack[stack.length - 1]
+
+  while (i < source.length) {
+    const ctx = top()
+    const ch = source[i]
+
+    if (ctx.kind === 'string') {
+      if (ch === '\\') { out += source.slice(i, i + 2); i += 2; continue }
+      out += ch
+      i += 1
+      if (ch === ctx.quote) stack.pop()
+      continue
+    }
+
+    if (ctx.kind === 'template') {
+      if (ch === '\\') { out += source.slice(i, i + 2); i += 2; continue }
+      if (ch === '`') { out += ch; i += 1; stack.pop(); prev = 'x'; word = ''; continue }
+      if (ch === '$' && source[i + 1] === '{') { out += '${'; i += 2; stack.push({ kind: 'code', brace: 0 }); prev = '{'; word = ''; continue }
+      out += ch
+      i += 1
+      continue
+    }
+
+    // ── 代码态：先处理注释 ──
+    const next = source[i + 1]
+    if (ch === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') i += 1
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      i += 2
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
+        if (source[i] === '\n') out += '\n' // 块注释里的换行保留，行号不错位
+        i += 1
+      }
+      i += 2
+      out += ' '
+      prev = ' '
+      word = ''
+      continue
+    }
+    if (ch === '"' || ch === "'") { stack.push({ kind: 'string', quote: ch }); out += ch; i += 1; prev = ''; word = ''; continue }
+    if (ch === '`') { stack.push({ kind: 'template' }); out += ch; i += 1; prev = ''; word = ''; continue }
+    if (ch === '/' && (prev === '' || REGEX_AFTER_CHAR.has(prev) || REGEX_AFTER_WORD.has(word))) {
+      let j = i + 1
+      let inClass = false
+      let closed = -1
+      while (j < source.length) {
+        const c = source[j]
+        if (c === '\\') { j += 2; continue }
+        if (c === '\n') break
+        if (inClass) { if (c === ']') inClass = false; j += 1; continue }
+        if (c === '[') { inClass = true; j += 1; continue }
+        if (c === '/') { closed = j; break }
+        j += 1
+      }
+      if (closed !== -1) {
+        j = closed + 1
+        while (j < source.length && /[a-z]/i.test(source[j])) j += 1
+        out += source.slice(i, j)
+        i = j
+        prev = 'x'
+        word = ''
+        continue
+      }
+    }
+
+    if (ch === '{') ctx.brace += 1
+    else if (ch === '}') {
+      if (stack.length > 1 && ctx.brace === 0) { stack.pop(); out += ch; i += 1; prev = '}'; word = ''; continue }
+      ctx.brace -= 1
+    }
+    out += ch
+    if (!/\s/.test(ch)) {
+      if (/[A-Za-z_$0-9]/.test(ch)) word += ch
+      else word = ''
+      prev = ch
+    }
+    i += 1
+  }
+  return out
+}
+
+/* ── 渲染烟雾测试的支撑（原先在 _tmp/render-smoke.mjs，一次性脚本不进发布包，故内置）── */
+
+/** 用最小 React 桩求值 client.js，返回正文组件（slots 里 name=sidebar.right.pane.tab 的那个）。 */
+function makeRenderHarness(source) {
+  let captured = null
+  const windowStub = {
+    __ModuleLoader__: { load(entry) { captured = entry } },
+    localStorage: { getItem: () => null, setItem: () => {} },
+  }
+  const React = {
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+    useEffect: () => {},
+    useCallback: (fn) => fn,
+    useMemo: (fn) => fn(),
+    useRef: (value) => ({ current: value }),
+  }
+  const run = new Function('window', 'document', 'fetch', 'localStorage', source)
+  run(windowStub, { querySelector: () => null }, () => Promise.resolve({ ok: true, json: async () => ({}) }), windowStub.localStorage)
+  const mod = captured.factory((name) => {
+    if (name !== 'react') throw new Error(`客户端只许 require('react')，收到 ${name}`)
+    return React
+  })
+  let body = null
+  const ctx = {
+    effect(fn) { return fn() },
+    sidebarRightTabs: { register: () => () => {} },
+    slots: {
+      inject(_slot, fn) { return fn() },
+      register(options, component) { if (options.name === 'sidebar.right.pane.tab') body = component; return () => {} },
+    },
+  }
+  mod.apply(ctx)
+  return body
+}
+
+/** 走一遍渲染树，收集「undefined 子节点 / 文本里 undefined|NaN / 元素没有 type」。 */
+function walkRenderTree(node, where, problems) {
+  // null 是合法的"这一格不画"（React 会忽略）；undefined 才是漏了返回值
+  if (node === undefined) {
+    problems.push(`${where}: undefined 子节点`)
+    return
+  }
+  if (node === null) return
+  if (typeof node === 'boolean') return
+  if (typeof node === 'string' || typeof node === 'number') {
+    if (String(node).includes('undefined') || String(node).includes('NaN')) problems.push(`${where}: 文本里出现 ${JSON.stringify(String(node).slice(0, 80))}`)
+    return
+  }
+  if (Array.isArray(node)) {
+    node.forEach((child, index) => walkRenderTree(child, `${where}[${index}]`, problems))
+    return
+  }
+  if (typeof node !== 'object') return
+  if (!node.type) problems.push(`${where}: 元素没有 type`)
+  const typeName = typeof node.type === 'function' ? node.type.name || 'anonymous' : String(node.type)
+  walkRenderTree(node.children ?? [], `${where}>${typeName}`, problems)
+}
+
+/** populated 场景的初始 state：真机上第一帧之后（status 已经填进去）就是这个样子。 */
+const RENDER_POPULATED = {
+  busy: null,
+  error: null,
+  phase: 'workspace_ready',
+  result: {
+    ok: true,
+    phase: 'workspace_ready',
+    version: '2.1.0',
+    workspace: 'D:/ws',
+    group: { gid: '00', name: '未分组', dir: '' },
+    groups: [
+      { gid: '00', name: '未分组', dir: '' },
+      { gid: '01', name: '第二卷', dir: '第二卷' },
+    ],
+    counts: { entries: 2, children: 1, revisions: 3, deleted: 0, relations: 4 },
+    docs: { count: 2, errors: 0 },
+    outputs: { book: true, preview: false, mindmap: true },
+    repo: 'D:/ws/大肥鱼仓库',
+    studio: 'D:/ws/大肥鱼工作室',
+    docsDir: 'D:/ws/大肥鱼工作室/工作区/设定条目',
+    tempDocsDir: 'D:/ws/大肥鱼工作室/工作区/草稿',
+    resultsDir: 'D:/ws/大肥鱼工作室/成品',
+    resultsBookHtml: 'D:/ws/大肥鱼工作室/成品/世界书.html',
+    resultsMindmap: 'D:/ws/大肥鱼工作室/成品/世界书思维导图.html',
+    previewPath: null,
+    features: { read: true, search: true, write: true, delete: true, append: true, export: true, mindmap: true, graph: false, evolution: false, validate: false },
+    featureOrder: ['read', 'search', 'write', 'delete', 'append', 'export', 'mindmap', 'graph', 'evolution', 'validate'],
+    settings: {},
+    log: [{ at: '2026-11-25T01:00:00.000Z', phase: 'workspace_ready', detail: { files: 2, urls: 0 } }],
+    prompt: null,
+    validationText: '条目文档校验：2 篇，通过 2 篇，0 篇结构错误',
+  },
+}
+
+const VIEW_NEEDLE = "const [view, setView] = React.useState('flow')"
+const STATE_NEEDLE = "React.useState({ busy: null, error: null, phase: 'idle', result: null })"
+
+/**
+ * 把一个场景渲染一遍，返回去重后的问题列表（空 = 干净）。
+ *
+ * 探针字面量找不到 → 直接算问题（**不许静默跳过**）：源码里 `useState('flow')` 这种
+ * 字面量一变，烟雾测试就会白跑，所以先把它钉住。
+ */
+function renderScenario(source, { scenario, view }) {
+  if (!source.includes(VIEW_NEEDLE)) return ['找不到 view 的 useState 字面量，渲染烟雾需要更新']
+  if (!source.includes(STATE_NEEDLE)) return ['找不到初始 state 字面量，渲染烟雾需要更新']
+  let patched = source.replace(VIEW_NEEDLE, `const [view, setView] = React.useState('${view}')`)
+  if (scenario === 'populated') patched = patched.replace(STATE_NEEDLE, `React.useState(${JSON.stringify(RENDER_POPULATED)})`)
+  const body = makeRenderHarness(patched)
+  if (typeof body !== 'function') return ['没抓到正文组件（slots.register 的 name 变了）']
+  const problems = []
+  try {
+    walkRenderTree(body({ sessionId: 'sess-smoke' }), `${scenario}/${view}`, problems)
+  } catch (error) {
+    problems.push(`渲染抛错：${error?.message}`)
+  }
+  return [...new Set(problems)]
+}
+
 export const suite = {
   name: 'r4/面板通道与客户端契约',
   layer: 'panel',
@@ -90,6 +307,11 @@ export const suite = {
         const back = await post({ action: 'features', patch: { graph: false } })
         t.eq(back.body.data.features.graph, false, '也能关')
 
+        // 软删必须赶在切组之前：条目建在组 00，`groups bind 01` 之后拿组 00 的 sid 去删就是越组
+        // （core 回 NOT_FOUND，看着像「面板删不了」）。删除前那次 update 已把 rev 推到 2。
+        const deleted = await post({ action: 'delete', sid: created.body.data.sid, baseRev: 2, reason: '面板删' })
+        t.eq(deleted.body.ok, true, '面板能软删')
+
         const groups = await post({ action: 'groups', create: '第二卷' })
         t.eq(groups.body.data.created.gid, '01', '面板能建组')
         const bound = await post({ action: 'groups', bind: '01' })
@@ -97,16 +319,27 @@ export const suite = {
         const status2 = await post({ action: 'status' })
         t.eq(status2.body.data.group.gid, '01', '绑组后 status 跟着变')
 
-        const deleted = await post({ action: 'delete', sid: created.body.data.sid, baseRev: 2, reason: '面板删' })
-        t.eq(deleted.body.ok, true, '面板能软删')
-
         // 只读通道不许写
         const getWrite = await handlePanelRequest({ method: 'GET', body: { action: 'write', cwd: ws.cwd, sessionId: ws.sessionId }, config })
         t.eq(getWrite.body.code, 'INVALID_CONTENT', 'GET 通道拒绝写动作（只读）')
         const getStatus = await handlePanelRequest({ method: 'GET', body: { action: 'status', cwd: ws.cwd, sessionId: ws.sessionId }, config })
         t.eq(getStatus.body.ok, true, 'GET 通道可以取 status')
+      } finally {
+        ws.cleanup()
+      }
+    }
 
-        // 工作区不可信/不可用
+    /* ── 会话 → 工作区解析（干净工作区：只有默认组 00）───── */
+    //
+    // 这几条必须在**还没建第二个组**的工作区里跑：假会话 `sess-A` 没有绑定组，
+    // 单组世界里 core 会 autoBind 默认组 00；一旦工作区里已经有 00 和第二卷两个组，
+    // core 就只剩 GROUP_REQUIRED（403），看着像「sessionId 解析不到工作区」，其实是另一个人设。
+    // 所以这里单开一个干净工作区，验的才是「sessionId → sessions 服务 → cwd」这条链。
+    {
+      const ws = await makeWorkspace({ name: 'panel-session' })
+      try {
+        const config = panelConfig(ws)
+
         // 三级解析：sessionId → sessions.get(id).header.cwd（自动跟随，不靠面板刷新）
         const fakeSessions = { async get(id) { return id === 'sess-A' ? { header: { cwd: ws.cwd } } : null } }
         const bySession = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A' }, config, sessions: fakeSessions })
@@ -115,6 +348,8 @@ export const suite = {
         t.eq(bySession.body.data.sessionId, 'sess-A', '回执回显 sessionId')
         const byExplicit = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A', cwd: ws.cwd, cwdExplicit: true }, config, sessions: fakeSessions })
         t.eq(byExplicit.body.data.workspaceSource, 'explicit', '用户显式选择优先于 sessions')
+
+        // 工作区不可信/不可用
         const unknownSession = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: '不存在' }, config, sessions: fakeSessions })
         t.eq(unknownSession.body.code, 'WORKSPACE_UNRESOLVED', '会话查不到且无 cwd → WORKSPACE_UNRESOLVED（不猜）')
 
@@ -131,7 +366,9 @@ export const suite = {
     /* ── 浏览器半包契约 ─────────────────────────────────── */
     {
       const source = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
-      t.eq(/<[A-Za-z]/.test(source.replace(/<!--[\s\S]*?-->/g, '')), false, 'client.js 里没有 JSX（纯 h() 调用）')
+      // 先剥注释再判：client.js 的注释里就写着 `<Card order={n}>` / `<details>` / `<a>`，
+      // 不剥会误报。剥的是注释而不是「反引号内容」——源码里模板字符串很多，删错会把真 JSX 藏起来。
+      t.eq(/<[A-Za-z][A-Za-z0-9.]*[\s/>]/.test(stripComments(source)), false, 'client.js 里没有 JSX（纯 h() 调用）')
 
       let captured = null
       const windowStub = { __ModuleLoader__: { load(entry) { captured = entry } }, localStorage: { getItem: () => null, setItem: () => {} } }
@@ -173,6 +410,21 @@ export const suite = {
       // 面板只经由 api/worldbook，不直连 core
       t.includes(source, "const ROUTE = 'api/worldbook'", '面板走 api/worldbook（文档相对形式）')
       t.eq(/from 'node:/.test(source), false, '客户端不 import node 内置（浏览器半包）')
+    }
+
+    /* ── 渲染烟雾：empty / populated × flow / settings / book / map ──
+     * 用最小 React 桩真把正文组件跑一遍，抓「渲染期 ReferenceError」与「文本里渲染出 undefined」。
+     * 这是把一次性脚本（_tmp/render-smoke.mjs）搬进来的版本：只验"画得出来"，不验像素。 */
+    {
+      const source = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+      t.includes(source, VIEW_NEEDLE, 'view 的 useState 字面量还在（烟雾探针；字面量一改，测试必须跟着更新）')
+      t.includes(source, STATE_NEEDLE, '初始 state 字面量还在（烟雾探针）')
+      for (const scenario of ['empty', 'populated']) {
+        for (const view of ['flow', 'settings', 'book', 'map']) {
+          const problems = renderScenario(source, { scenario, view })
+          t.eq(problems.length, 0, `渲染 ${scenario}/${view} 干净${problems.length ? `：${problems.slice(0, 3).join(' / ')}` : ''}`)
+        }
+      }
     }
   },
 }

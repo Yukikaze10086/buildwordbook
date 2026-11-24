@@ -23,6 +23,10 @@
 //      plan_batches / verify_entities / export_entry / export_ai_library / split_shares。
 //      理由：投料流水线与峰谷调度在 2.1 里不进内核（施工 §10 死码 / 投料走面板 ≠ 工具），
 //      面板只做"看状态、看条目、读、写、导出、开关、绑组"。
+//
+// 2.0 面板兼容层（`panel-legacy.mjs`）：面板 UI 是 2.0 的逐字副本，它 POST 的是 2.0 的
+// 25 个动作名、并期待 2.0 的载荷形状。这一层把 13 个可对齐的动作名翻译到上面这 10 个上，
+// 另外 12 个回 `ACTION_RETIRED`（面板上已灰掉）。**它只翻译形状**，能力仍然全部来自 core。
 import fs from 'node:fs'
 import path from 'node:path'
 import { layoutPaths, ensureWorkspaceLayout, relativeToWorkspace } from '../workspace-layout.mjs'
@@ -40,6 +44,14 @@ import { readFeatures, writeFeatures, FEATURE_ORDER } from '../core/features.mjs
 import { prepareForRead } from '../core/reconcile.mjs'
 import { relPath } from '../core/context.mjs'
 import { ok, fail, warn, toReceipt, wbError, CODES } from '../core/envelope.mjs'
+import {
+  RETIRED_ACTIONS,
+  isRetired,
+  coreActionOf,
+  translateBody,
+  shapeLegacyResult,
+  legacyGetPayload,
+} from './panel-legacy.mjs'
 
 export const PANEL_ACTIONS = Object.freeze([
   'status',
@@ -250,8 +262,20 @@ async function runAction(context, action, body, config) {
 
     case 'features': {
       if (body.patch && typeof body.patch === 'object') {
+        const before = readFeatures(context.paths.features).features
         const next = writeFeatures(context.paths.features, body.patch)
-        return { features: next, featuresFile: relativeToWorkspace(context.paths, context.paths.features) }
+        // 回执照实说「改了什么 / 哪几项没生效」：2.0 面板的 setSetting() 就是靠
+        // `changed` / `rejected` 区分「已保存」与「没生效」的，合并成一句"成功"是骗人。
+        const changed = []
+        const rejected = []
+        for (const [key, value] of Object.entries(body.patch)) {
+          if (!FEATURE_ORDER.includes(key) || typeof value !== 'boolean') {
+            rejected.push(key)
+            continue
+          }
+          if (before[key] !== next[key]) changed.push(key)
+        }
+        return { features: next, changed, rejected, featuresFile: relativeToWorkspace(context.paths, context.paths.features) }
       }
       return { features: readFeatures(context.paths.features).features }
     }
@@ -281,20 +305,65 @@ async function runAction(context, action, body, config) {
 }
 
 /**
- * 路由入口：GET 只读（status/locate/list/read/features/groups），POST 写与导出。
+ * 路由入口：GET 只读（status/locate/list/read/features/groups/validate），POST 写与导出。
  * 返回 { status, body }，由 index.js 包成宿主认识的响应。
+ *
+ * 载荷形状（关键，别改）：
+ *   · `data`   —— 2.1 的原生形状（测试与未来的客户端用）；
+ *   · `result` —— **2.0 面板的形状**（由 `panel-legacy.mjs` 现翻）。面板的 `pickPayload()`
+ *     只认 `data.result`，没有它面板拿到的是 `{...data}`，每个读取点都变成 undefined。
+ *
+ * GET 分两条：
+ *   · **不带 action** → 面板 `loadBook()` 的快照通道（2.0 的 `{ok,route,worldbook,products,…}`）；
+ *   · 带 action        → 只读动作，与 POST 同一条链。
  */
 export async function handlePanelRequest({ method = 'GET', body = {}, request = null, config, sessions = null } = {}) {
-  const action = String(body?.action ?? (method.toUpperCase() === 'GET' ? 'status' : '')).trim()
+  const verb = String(method || 'GET').toUpperCase()
+  const raw = String(body?.action ?? '').trim()
   const warnings = []
   try {
-    if (!action) throw wbError(CODES.INVALID_CONTENT, '面板请求缺少 action。', { data: { actions: PANEL_ACTIONS } })
-    if (!PANEL_ACTIONS.includes(action)) {
-      throw wbError(CODES.INVALID_CONTENT, `未知的面板动作：${action}`, { data: { actions: PANEL_ACTIONS } })
+    // ① 面板 GET 快照：2.0 的 loadBook() 就是 `GET api/worldbook?sessionId=…&cwd=…`（无 action）
+    if (!raw) {
+      if (verb !== 'GET') throw wbError(CODES.INVALID_CONTENT, '面板请求缺少 action。', { data: { actions: PANEL_ACTIONS } })
+      const resolvedGet = await resolveWorkspace({ body, config, sessions })
+      const getContext = tolerantContext({ cwd: resolvedGet.cwd, body, request, config })
+      return {
+        status: 200,
+        body: {
+          ...legacyGetPayload(getContext, config),
+          workspaceSource: resolvedGet.source,
+          sessionId: resolvedGet.sessionId,
+        },
+      }
     }
-    const readonly = method.toUpperCase() === 'GET'
+
+    // ② 2.0 明确不再提供的动作：给一条**说得出理由**的回执，而不是"未知动作"的 400
+    if (isRetired(raw)) {
+      return {
+        status: 200,
+        body: {
+          ok: false,
+          action: raw,
+          code: 'ACTION_RETIRED',
+          message: `2.1 不再提供面板动作「${raw}」。`,
+          hint: RETIRED_ACTIONS[raw],
+          warnings,
+          result: { ok: false, error: RETIRED_ACTIONS[raw], code: 'ACTION_RETIRED' },
+        },
+      }
+    }
+
+    // ③ 2.1 原生动作名 或 2.0 的旧名 → 统一落到 2.1 的动作上
+    const action = coreActionOf(raw)
+    if (!action) {
+      throw wbError(CODES.INVALID_CONTENT, `未知的面板动作：${raw}`, {
+        hint: `可用动作：${PANEL_ACTIONS.join(' / ')}（2.0 的旧动作名也认，见 src/server/panel-legacy.mjs）`,
+        data: { actions: PANEL_ACTIONS },
+      })
+    }
+    const readonly = verb === 'GET'
     if (readonly && !['status', 'locate', 'list', 'read', 'features', 'groups', 'validate'].includes(action)) {
-      throw wbError(CODES.INVALID_CONTENT, `${action} 只能 POST（GET 通道是只读的）。`)
+      throw wbError(CODES.INVALID_CONTENT, `${raw} 只能 POST（GET 通道是只读的）。`)
     }
 
     const resolved = await resolveWorkspace({ body, config, sessions })
@@ -302,24 +371,63 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
     if (resolved.source === 'client-cache') {
       warnings.push(warn('WORKSPACE_FROM_CACHE', '工作区来自面板缓存的 cwd（sessions 服务不可用或会话还没有 cwd）；切会话后需要面板重新取一次。'))
     }
+    let initCreated = []
     if (action === 'status' && !fs.existsSync(path.join(cwd, '大肥鱼工作室')) && body.init !== false) {
       // 默认组该建的目录一次性建好（组子目录仍然惰性）
-      ensureWorkspaceLayout({ cwd })
+      initCreated = ensureWorkspaceLayout({ cwd }).created ?? []
     }
     const context = buildContext({ cwd, body, request, config, mode: 'rw' })
     if (readonly) prepareForRead(context)
-    const data = await runAction(context, action, body, config)
+    const data = await runAction(context, action, translateBody(raw, body), config)
+    // `check_workspace` 在 2.0 里要回「新建了哪几项」；2.1 的建目录发生在上面那次
+    // ensureWorkspaceLayout（幂等），把它的清单带回去，面板才能说清"刚建了什么"。
+    if (initCreated.length) data.created = initCreated.map((file) => relativeToWorkspace(context.paths, file))
+    const result = shapeLegacyResult(raw, data, context)
     return {
       status: 200,
-      body: ok(`panel:${action}`, { ...data, action, readonly, workspaceSource: resolved.source, sessionId: resolved.sessionId }, {
-        warnings: [...warnings, ...context.groupWarnings()],
-      }),
+      body: {
+        ...ok(`panel:${raw}`, { ...data, action: raw, core: action, readonly, workspaceSource: resolved.source, sessionId: resolved.sessionId }, {
+          warnings: [...warnings, ...context.groupWarnings()],
+        }),
+        workspace: cwd,
+        result,
+      },
     }
   } catch (error) {
-    const receipt = toReceipt(`panel:${action || 'unknown'}`, error)
+    const receipt = toReceipt(`panel:${raw || 'unknown'}`, error)
     const code = error?.code
     const status = code === CODES.WORKSPACE_UNRESOLVED ? 400 : code === CODES.GROUP_REQUIRED || code === CODES.GROUP_FORBIDDEN ? 403 : 200
-    return { status, body: { ...receipt, warnings: [...warnings, ...(receipt.warnings ?? [])] } }
+    return {
+      status,
+      body: {
+        ...receipt,
+        warnings: [...warnings, ...(receipt.warnings ?? [])],
+        // 面板只看得懂 result.ok / result.error / result.errors —— 错误也必须翻一份
+        result: {
+          ok: false,
+          error: receipt.message,
+          code: code ?? 'INTERNAL_ERROR',
+          hint: receipt.hint ?? '',
+          errors: [receipt.message],
+        },
+      },
+    }
+  }
+}
+
+/**
+ * GET 快照用的容错上下文：多组工作区里会话没绑组时 `createContext` 会抛 `GROUP_REQUIRED`，
+ * 而"看一眼世界书"不该因为没绑组就整块空白 —— 退回**默认组 00** 的只读视图；
+ * 面板顶部的组选择器会把当前组显示出来，用户自己切换。
+ */
+function tolerantContext({ cwd, body, request, config }) {
+  try {
+    return buildContext({ cwd, body, request, config, mode: 'rw' })
+  } catch (error) {
+    if (error?.code === CODES.GROUP_REQUIRED || error?.code === CODES.GROUP_FORBIDDEN) {
+      return buildContext({ cwd, body: { ...body, group: null, sessionId: null }, request: {}, config, mode: 'rw' })
+    }
+    throw error
   }
 }
 

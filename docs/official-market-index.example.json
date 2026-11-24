@@ -1,0 +1,54 @@
+{
+  "_comment": [
+    "【这是内置插件市场的索引格式（dsh-plugin-market，format 1），不是 dsh-market 用的精选列表。】",
+    "本机装的市场是 dshmarket（dsh-market），它的列表来自 awesome-dsh-plugin 仓库的 data/plugins/*.yml，",
+    "一个插件一个 YAML 文件 —— 那份模板见同目录 awesome-dsh-plugin-entry.yml，**上架走那个**。",
+    "内置 plugin_market 默认没有任何索引源：只有用户自己加了一个索引地址，这个格式才有用。",
+    "⚠️ 本文件**未经官方校验器验证**（parseMarketIndex 在 app.asar 内，沙箱里无法 import）。",
+    "格式规则来自 dsh-plugin-market-index 的 README：插件级 metadata（title/description/category/labels/",
+    "sortKeys）、版本级 source（npm 或 git+commit&path）、engines.dsh、publishTimestamp；",
+    "未知字段会被丢弃，category/labels 必须先在该索引的 metadata 里声明。",
+    "下面保留最小可用形状：一个 npm 版本 + 一个 git 版本，category 在 metadata.categories 里声明。",
+    "发布前请用官方校验器跑一遍：parseMarketIndex(JSON.parse(text), indexUrl)。"
+  ],
+  "format": 1,
+  "title": "Worldbook plugins",
+  "description": "A minimal index for dsh-worldbook.",
+  "metadata": {
+    "categories": [
+      { "id": "tools", "title": "Tools" }
+    ]
+  },
+  "plugins": [
+    {
+      "name": "dsh-worldbook",
+      "metadata": {
+        "title": "Worldbook assistant",
+        "description": "Traceable worldbuilding compendium: plain-text setting entries are the only source of truth, with ten wb_* tools, a revision ledger, groups, a knowledge graph and an evolution timeline.",
+        "author": "dsh-worldbook contributors",
+        "homepage": "https://github.com/Yukikaze10086/dsh-worldbook",
+        "category": "tools",
+        "labels": ["worldbuilding", "writing", "sqlite"],
+        "keywords": ["dsh", "worldbook", "worldbuilding", "knowledge-graph"]
+      },
+      "repository": {
+        "type": "github",
+        "url": "https://github.com/Yukikaze10086/dsh-worldbook"
+      },
+      "versions": [
+        {
+          "version": "2.1.0",
+          "publishTimestamp": "2026-11-24T00:00:00Z",
+          "source": { "type": "npm", "registry": "https://registry.npmjs.org/" },
+          "engines": { "dsh": ">=0.2.0" }
+        },
+        {
+          "version": "2.1.0",
+          "publishTimestamp": "2026-11-24T00:00:00Z",
+          "source": { "type": "git", "url": "https://github.com/Yukikaze10086/dsh-worldbook", "commit": "<40 位 commit>", "path": "/" },
+          "engines": { "dsh": ">=0.2.0" }
+        }
+      ]
+    }
+  ]
+}

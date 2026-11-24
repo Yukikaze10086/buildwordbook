@@ -69,6 +69,9 @@ function normalizeConfig(ctx, raw = {}) {
     if (typeof raw?.[key] === 'string' && raw[key].trim()) config[key] = raw[key].trim()
   }
   config.dataDir = resolveDataDir(ctx, raw ?? {})
+  // 面板要把版本号显示在页签上，而版本只有 package.json 里有 —— 面板通道拿不到
+  // `ctx.plugin.dir`，所以这里把包目录一起带给它（panel-api 的 versionOf() 会现读）。
+  config.packageDir = HERE
   const unknown = Object.keys(raw ?? {}).filter((key) => !['repoDir', 'studioDir', 'title', 'dataDir'].includes(key))
   if (unknown.length > 0) logLine(ctx, 'warn', `[worldbook] 忽略不认识的配置项：${unknown.join(', ')}`)
   return config

@@ -4,6 +4,9 @@
   "description": "DeepSeek Harness plugin: a traceable worldbook workspace where plain-text setting entries are the only source of truth, with ten independent wb_* tools, a revision ledger, groups, a knowledge graph and an evolution timeline.",
   "type": "module",
   "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/Yukikaze10086/dsh-worldbook.git" },
+  "homepage": "https://github.com/Yukikaze10086/dsh-worldbook#readme",
+  "bugs": { "url": "https://github.com/Yukikaze10086/dsh-worldbook/issues" },
   "engines": {
     "node": ">=22.5.0",
     "dsh": ">=0.2.0"
