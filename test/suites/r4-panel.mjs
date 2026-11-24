@@ -239,6 +239,27 @@ const RENDER_POPULATED = {
     },
     fileStatus: { total: 3, fresh: 2, historical: 1, files: 2, urls: 1, currentGroupTotal: 2 },
     settings: { warnings: true, logs: true, autoOpen: true },
+    // 区域2 的状态区：面板状态由 busy 现算，这里给"客观进度 + 里程碑"
+    progress: {
+      ok: true,
+      headline: 'agent 正在写条目',
+      writing: true,
+      confirmed: 3,
+      counts: { entries: 2, revisions: 5 },
+      lastWriteAt: '2026-11-25T02:59:00.000Z',
+      productAt: null,
+      hasInventory: true,
+      milestones: [
+        { key: 'workspace', label: '工作区就绪', state: 'done' },
+        { key: 'inventory', label: '清单已生成（3 项）', state: 'done' },
+        { key: 'confirm', label: '来源已确认（3 项）', state: 'done' },
+        { key: 'write', label: '条目 2 篇', state: 'active' },
+        { key: 'write-now', label: 'agent 正在写条目（5 秒前还在写）', state: 'active' },
+        { key: 'export', label: '导出成品', state: 'pending' },
+      ],
+      reported: [{ at: '2026-11-25T02:58:00.000Z', label: 'agent 正在阅读文件' }],
+      progressPath: '大肥鱼工作室/工作区/工作日志/进度.json',
+    },
     instruction: '# 世界书任务书 · 全量运行\n\n## 来源清单\n- [user-material] 大肥鱼仓库/投递/稿子.txt',
     taskPath: '大肥鱼工作室/任务书.md',
     // 区域1：按组分节的清单（含「引用 N 次 / 被 M 条设定引用 / 新增·历史」）

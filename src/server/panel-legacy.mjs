@@ -63,6 +63,8 @@ export const PIPELINE_ALIASES = Object.freeze({
   import: 'import',
   /** 面板基础设置（警告 / 工作日志 / 自动打开 / 时段窗口）；高级功能走 features.json */
   settings: 'settings',
+  /** 区域2 的执行概览：进度（面板自己的 busy + agent 推断/上报的里程碑） */
+  progress: 'progress',
 })
 
 /** 2.0 动作名 → 2.1 动作名（保留 / 降级 / 合并的 13 条）。 */

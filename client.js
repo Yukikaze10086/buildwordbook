@@ -357,6 +357,17 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
 .wb-modalFoot{display:flex;align-items:center;gap:6px;padding:8px 10px;border-top:.5px solid var(--dsw-alias-border-l3);flex:none}
 .wb-tonePeak{color:var(--dsw-alias-state-error-primary);font-weight:600}
 .wb-toneOffpeak{color:var(--dsw-alias-state-success-primary);font-weight:600}
+/* 主按钮 + 右侧下拉（同一个控件，两半） */
+.wb-split{display:flex;align-items:center;gap:0}
+.wb-split .wb-btn{height:28px}
+.wb-caret{flex:none;width:26px;padding:0;border-left:0;border-top-left-radius:0;border-bottom-left-radius:0}
+.wb-split .wb-btn.primary{border-top-right-radius:0;border-bottom-right-radius:0}
+/* 执行概览的状态行与里程碑 */
+.wb-statusline{display:flex;align-items:center;gap:6px;padding:5px 7px;border-left:3px solid var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-layer-2);border-radius:0 var(--dsw-radius-sm) var(--dsw-radius-sm) 0;font:var(--dsw-font-xxs-12)}
+.wb-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.wb-chip{padding:1px 7px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;color:var(--dsw-alias-label-quaternary);font:var(--dsw-font-xxxs-11)}
+.wb-chip.done{color:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary)}
+.wb-chip.active{color:var(--dsw-alias-bg-base);background:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}
 /* v1.3：绿 = 现在做这一步**没有额外代价**（低谷立即执行 / 保存待执行文件）。
    注意：A 和 B **都不消耗 token** —— 面板只跑脚本，花 token 的是 agent 落笔那一刻。
    颜色描述的是「什么时候交给 agent 更划算」，不是「面板花不花钱」。 */
@@ -1138,6 +1149,8 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         setChecked({})
         setInventoryOpen(false)
         setDocsQuickOpen(false)
+        // 切会话/切工作区：立刻按新工作区回读清单（否则 3 秒内可能拿着上一个工作区的清单）
+        void loadPipeline()
         setWorldbook(null)
         setNotice(null)
         setState({ busy: null, error: null, phase: 'idle', result: null })
@@ -1298,6 +1311,64 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         // 打开面板就先取一次成品文件通道，好让顶部两个「查看」控件知道有没有东西可看
         void loadBook()
       }, [refresh, loadBook])
+
+      /**
+       * 首屏读一次 pipeline：把「清单是否已落盘 / 时段 / 面板设置 / 已确认来源数」一次拿齐。
+       *
+       * 用户要求：**面板对齐到哪个工作区，就自动读那个工作区的清单**，据此决定下拉按钮能不能点 ——
+       * 所以不能只靠"刚才点过生成清单"这个内存状态。
+       */
+      const loadPipeline = React.useCallback(async () => {
+        const data = await callAction('pipeline', { cwd: workspaceRef.current ?? undefined }, sidOf())
+        const p = pickPayload(data)
+        if (p?.ok) {
+          setState((s) => ({
+            ...s,
+            result: mergeResult(s.result, {
+              offpeak: p.offpeak ?? null,
+              settings: p.settings ?? s.result?.settings,
+              inventory: p.inventory ?? null,
+              confirmed: p.confirmed ?? 0,
+              hasManifest: p.hasManifest === true,
+            }),
+          }))
+        }
+      }, [])
+
+      React.useEffect(() => {
+        void loadPipeline()
+      }, [loadPipeline])
+
+      /**
+       * 区域2 的进度心跳（每 3 秒）：只读、很便宜（几个 stat + 两个 COUNT）。
+       * 面板自己的状态由 busy 现算，这里拿的是"客观进度 + agent 推断/上报的节点"。
+       */
+      React.useEffect(() => {
+        let alive = true
+        const pull = async () => {
+          const data = await callAction('progress', { cwd: workspaceRef.current ?? undefined }, sidOf())
+          if (!alive) return
+          const p = pickPayload(data)
+          if (p?.ok) {
+            setState((s) => ({
+              ...s,
+              result: mergeResult(s.result, {
+                progress: p,
+                inventory: p.inventory ?? null,
+                confirmed: p.confirmed ?? s.result?.confirmed ?? 0,
+              }),
+            }))
+          }
+        }
+        void pull()
+        const timer = setInterval(() => {
+          void pull()
+        }, 3000)
+        return () => {
+          alive = false
+          clearInterval(timer)
+        }
+      }, [])
 
       const result = state.result ?? {}
       const phase = state.phase
@@ -2502,23 +2573,26 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       const emptyStep = (label, key) => h('span', { className: 'wb-step', key }, label)
 
       /**
-       * ① 载入（用户 2026-11-25 定版）：
+       * ① 载入（用户 2026-11-25 修正版）：
        *
-       *   `[当前组 ▾]  [检查工作区 → 导入文件]  [智能导入]  [生成清单 ⇄ 提交确认]`
+       *   一行引导：① 检查工作区 → ② 智能导入 → ③ 生成清单 → ④ 提交确认（当前走到哪步高亮）
+       *   一行控件：`[检查工作区 → 智能导入]  [生成清单 ▾]`
        *
-       * · 「检查工作区」建完就**变成「导入文件」**（同一个控件位，状态推进）；
-       * · 「导入文件」唤出**悬浮面板**（填入链接 / 填入文件）；
-       * · 「智能导入」直接打开同一面板的**文件页**（拖进来就自动识别、复制进工作区）；
-       * · 「生成清单 ⇄ 提交确认」是双态控件：清单展开后就地变成「提交确认」。
-       *
-       * 面板本身不依赖 agent：拖文件、填链接、建组、扫清单、算价格，全是它自己干的。
+       * · 检查完工作区后，第一个控件**变成「智能导入」**（点它打开悬浮弹窗）；
+       * · 「生成清单」右边的**下拉按钮**展开/折叠整个清单：
+       *     - 没有待确认的清单 → 置灰（没东西可展开）
+       *     - 展开时主按钮＝「提交确认」，折叠时＝「生成清单」
+       * · 清单**落盘在工作区里**（工作区/工作日志/清单.json），面板对齐到那个工作区就自动读它
+       *   （`pipeline` 动作每 3 秒回一次 status），所以切工作区/重开面板都不需要重新扫一遍才知道能不能展开。
        */
       const groupList = Array.isArray(result.groups) ? result.groups : []
       const currentGid = result.group?.gid ?? null
       // `inventory` 在上面「结果派生」那一段已经声明过（= result.inventory），这里复用
       const invGroups = Array.isArray(inventory?.groups) ? inventory.groups : []
       const invEntries = invGroups.flatMap((group) => group.entries ?? [])
-      const listOpen = Boolean(inventory) && inventoryOpen
+      /** 盘上有"还没确认"的清单，才允许展开（确认过的清单留着做审计，但不再待确认） */
+      const hasPendingInventory = Boolean(inventory) && !inventory?.confirmedAt
+      const listOpen = hasPendingInventory && inventoryOpen
 
       const bindGroup = async (gid) => {
         if (!gid || gid === currentGid) return
@@ -2534,6 +2608,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         void loadBook()
       }
 
+      /** 悬浮导入面板：tab 决定打开「填入文件」还是「填入链接」。 */
       const openImport = (tab = 'file') => {
         setImportTab(tab)
         setImportOpen(true)
@@ -2587,7 +2662,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
           return
         }
         setImportOpen(false)
-        setImportGroups([{ id: 1, name: '新建语料组1', files: [] }])
+        setImportGroups([{ id: 0, name: '', files: [] }])
         setImportLinks([{ url: '', name: '' }])
         setNotice(
           `已导入 ${p.counts?.files ?? 0} 个文件、${p.counts?.links ?? 0} 条链接` +
@@ -2608,8 +2683,8 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         const total = p.inventory?.entries?.length ?? 0
         setNotice(
           total === 0
-            ? p.next ?? '没扫到来源：点「导入文件」把资料放进来，或写进 大肥鱼仓库/链接清单.txt。'
-            : `已生成清单：${total} 项（新增 ${p.inventory?.counts?.fresh ?? 0} / 历史 ${p.inventory?.counts?.historical ?? 0}）。勾选后点同一个按钮「提交确认」。`,
+            ? p.next ?? '没扫到来源：点「智能导入」把资料放进来，或写进 大肥鱼仓库/链接清单.txt。'
+            : `已生成清单：${total} 项（新增 ${p.inventory?.counts?.fresh ?? 0} / 历史 ${p.inventory?.counts?.historical ?? 0}）。勾选后点左侧同一个按钮「提交确认」。`,
         )
       }
 
@@ -2627,7 +2702,8 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
           return
         }
         setInventoryOpen(false)
-        setState((s) => ({ ...s, result: { ...s.result, inventory: null } }))
+        // 清单在盘上被打了 confirmedAt：本地也不再当它是"待确认"
+        setState((s) => ({ ...s, result: { ...s.result, inventory: s.result?.inventory ? { ...s.result.inventory, confirmedAt: new Date().toISOString() } : null } }))
         setNotice(
           `已确认 ${p.confirmed ?? ids.length} 项来源（历史 ${p.counts?.historical ?? 0} / 新增 ${p.counts?.fresh ?? 0}）。` +
             '来源清单已写进 工作区/工作日志/ —— 从此「用户原文」的判层有依据了。',
@@ -2639,43 +2715,56 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         busy === 'scan' ? '扫描中…' : busy === 'confirm' ? '提交中…' : listOpen ? '提交确认' : '生成清单'
       const checkedSelectable = invEntries.filter((e) => e.selectable !== false && checked[e.id] === true).length
 
+      /** 引导行：四步，按当前状态高亮。 */
+      const stepDone = {
+        check: wsReady,
+        import: Boolean(result.fileStatus?.total) || invEntries.length > 0,
+        scan: hasPendingInventory || Boolean(inventory?.confirmedAt),
+        confirm: Number.isFinite(result.confirmed) && result.confirmed > 0,
+      }
+      const guideStep = (key, text) => h('span', { className: `wb-step${stepDone[key] ? ' done' : ''}`, key }, text)
+
       zones.push(
         h(
           Zone,
           { key: 'prep', title: '① 载入' },
           h(
             'div',
-            { className: 'wb-actions wb-three', style: { marginTop: 0 } },
-            // 控件一：当前组
+            { className: 'wb-flow', key: 'guide' },
             h(
-              'select',
-              {
-                className: 'wb-select',
-                value: currentGid ?? '',
-                disabled: busy !== null,
-                title: '每个会话绑定一个组；组 = 任务批次（第二卷 / 外传…）',
-                onChange: (ev) => void bindGroup(ev.target.value),
-              },
-              ...(groupList.length
-                ? groupList.map((g) => h('option', { key: g.gid, value: g.gid }, `${g.gid} · ${g.name}`))
-                : [h('option', { key: 'none', value: '' }, currentGid ? `${currentGid}（未列出）` : '（还没有库）')]),
+              'span',
+              { className: 'wb-flowLine' },
+              guideStep('check', '① 检查工作区'),
+              h('span', { className: 'wb-arrow', key: 'a1' }, '→'),
+              guideStep('import', '② 智能导入'),
+              h('span', { className: 'wb-arrow', key: 'a2' }, '→'),
+              guideStep('scan', '③ 生成清单'),
+              h('span', { className: 'wb-arrow', key: 'a3' }, '→'),
+              guideStep('confirm', '④ 提交确认'),
             ),
-            // 控件二：检查工作区 →（建好后）导入文件
+          ),
+          // 一行控件：左边「检查工作区」→（建好后）「智能导入」，右边「生成清单 ▾」
+          h(
+            'div',
+            { className: 'wb-split', style: { marginTop: '6px' } },
             h(
               'button',
               {
                 className: 'wb-btn',
+                style: { flex: 1 },
                 disabled: busy !== null,
-                title: wsReady ? '打开悬浮导入面板：填链接 / 拖文件（也可以直接把文件拖进来）' : '缺什么建什么，一次建齐工作区目录（幂等，不删任何文件）',
-                onClick: () => (wsReady ? openImport('link') : void checkAndCreate()),
+                title: wsReady
+                  ? '打开智能导入：导入文件 / 导入链接 / 打开仓库'
+                  : '缺什么建什么，一次建齐工作区目录（幂等，不删任何文件）',
+                onClick: () => (wsReady ? openImport(importTab) : void checkAndCreate()),
               },
-              busy === 'check_workspace' ? '检查中…' : wsReady ? '导入文件' : '检查工作区',
+              busy === 'check_workspace' ? '检查中…' : wsReady ? '智能导入' : '检查工作区',
             ),
-            // 控件三：生成清单 ⇄ 提交确认
             h(
               'button',
               {
                 className: 'wb-btn primary',
+                style: { flex: 1.4 },
                 disabled: busy !== null || (listOpen && checkedSelectable === 0),
                 title: listOpen
                   ? '把勾选的来源写成「来源清单」+ 引用台账（判层从此有依据）'
@@ -2684,23 +2773,25 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
               },
               scanButtonLabel,
             ),
-          ),
-          // 「智能导入」单独一行：直接进文件页（拖进来就识别），不占三控件的位置
-          h(
-            'div',
-            { className: 'wb-toolbar', style: { marginTop: '6px' } },
             h(
               'button',
-              { className: 'wb-btn', disabled: busy !== null, title: '把文件拖进虚线区 → 自动识别并按组复制到 大肥鱼仓库/投递/', onClick: () => openImport('file') },
-              '智能导入（拖文件建组）',
-            ),
-            h('button', { className: 'wb-btn', disabled: busy !== null || !wsReady, onClick: () => void openDir(repoDir, '打开大肥鱼仓库') }, '打开本地文件夹'),
-            h(
-              'span',
-              { className: 'wb-hint', style: { margin: 0 } },
-              '语料扁平放 大肥鱼仓库/投递/；分组由导入时的「语料组」决定，记在 工作日志/来源分组.json。',
+              {
+                className: 'wb-btn wb-caret',
+                // 盘上有没有"待确认的清单"决定它能不能点（用户要求：对齐工作区自动判断）
+                disabled: busy !== null || !hasPendingInventory,
+                title: hasPendingInventory ? (inventoryOpen ? '折叠清单' : '展开清单') : '还没有待确认的清单，先点「生成清单」',
+                onClick: () => setInventoryOpen((v) => !v),
+              },
+              inventoryOpen ? '▾' : '▸',
             ),
           ),
+          !wsReady
+            ? h('p', { className: 'wb-hint', key: 'needCheck' }, '先点「检查工作区」：它会把 大肥鱼仓库/ 与 大肥鱼工作室/ 的目录一次性建好（幂等，不删文件）。')
+            : h(
+                'p',
+                { className: 'wb-hint', key: 'why1' },
+                '资料扁平放 大肥鱼仓库/投递/（分组由智能导入里的「语料组」决定）；链接写 大肥鱼仓库/链接清单.txt。',
+              ),
           // 清单：按组分节、可折叠
           listOpen
             ? h(
@@ -2769,19 +2860,20 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         ),
       )
       /**
-       * ② 执行（用户 2026-11-25 定版）：沿用 2.0 的**左右分栏 + 设计语言** ——
-       * 左边摆事实，右边做决定。
+       * ② 执行（用户 2026-11-25 修正版）：沿用 2.0 的左右分栏与设计语言。
        *
-       * 左（信息栏，五格，都是"现在跑这笔活要付多少"）：
-       *   组名 · 时段（高峰红 / 低价绿 + 还有多久变价）· 价格预期 · 待处理体量 · 文件状态
-       * 右（方案卡）：轻量 / 全量 / 增量 + 生成指令。
-       *
-       * 这些数**在「生成清单」时就一次算好**（`scan` 回包里带 `offpeak` / `estimate` / `fileStatus`），
-       * 所以这里没有「校验整组」「打开条目目录」——它们不属于这一格。
+       * **「执行概览」变成状态区**（用户要求）：
+       *   · 当前执行情况（面板自己的：正在生成清单 / 等待提交确认 / 等待选择运行方案 …）
+       *   · agent 的工作流节点（能推断的就推断：正在写条目、成品已导出；agent 也能主动上报）
+       *   · 警告（高峰期贵一倍）—— 从浮窗挪进来
+       *   · 运行方案的解释 —— 也从卡片挪进来
+       *   · 五格事实：组名 / 时段 / 价格预期 / 待处理体量 / 文件状态
+       * 右侧只留**三张方案卡 + 生成指令**（选择在这里做，解释在左边读）。
        */
       const offpeak = result.offpeak ?? null
       const estimate = result.estimate ?? null
       const fileStatus = result.fileStatus ?? null
+      const progress = result.progress ?? null
       const sizeBytes = Number.isFinite(estimate?.counts?.bytes) ? estimate.counts.bytes : null
       const totalTokens = Number.isFinite(estimate?.counts?.totalTokens) ? estimate.counts.totalTokens : null
       const costOff = Number.isFinite(estimate?.cost?.offpeak) ? estimate.cost.offpeak : null
@@ -2789,17 +2881,53 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       const peakMultiplier = Number.isFinite(estimate?.cost?.peakMultiplier) ? estimate.cost.peakMultiplier : null
       const peakTone = offpeak?.isPeak === true
       const toneClass = offpeak ? (peakTone ? 'wb-tonePeak' : 'wb-toneOffpeak') : ''
-      /** 增量在本地没有产物时会降级为全量 —— 卡片上先写清，别让 agent 事后猜。 */
+      const confirmedCount = Number.isFinite(progress?.confirmed)
+        ? progress.confirmed
+        : Number.isFinite(result.confirmed)
+          ? result.confirmed
+          : 0
       const incrementalDegrades = docsCount === 0 || !bookReady
-      const modeCards = [
-        ['light', '轻量运行', '不做来源归纳与溯源分层，直接出稿；**不保证可靠性**，最省 token。'],
-        ['full', '全量运行', '按设计意图走完全部步骤；高级功能开着时一并执行（图谱 / 演变时间线）。'],
-        ['incremental', '增量运行', incrementalDegrades ? '本地还没有产物 → **本次会自动按全量执行**。' : '只更新受影响条目，不重写已有正文。'],
-      ]
       const instruction = typeof result.instruction === 'string' ? result.instruction : ''
       const taskPath = typeof result.taskPath === 'string' ? result.taskPath : null
 
-      /** 生成任务书（三种模式之一）：写 大肥鱼工作室/任务书.md，回一段可复制指令。 */
+      /** 面板自己那半边状态：任意时刻都只有一句，用户不用猜"点了没反应"。 */
+      const panelStatus =
+        busy === 'scan'
+          ? '正在生成清单…'
+          : busy === 'confirm'
+            ? '正在提交确认…'
+            : busy === 'task'
+              ? '正在生成任务书…'
+              : busy === 'import'
+                ? '正在导入…'
+                : listOpen
+                  ? '清单已展开：勾选后点「提交确认」'
+                  : hasInventory
+                    ? '有清单待确认（点 ▸ 展开）'
+                    : confirmedCount > 0 && !instruction
+                      ? '来源已确认，等待选择运行方案'
+                      : instruction
+                        ? '任务书已生成，等你复制给 agent'
+                        : '等待生成清单'
+      const agentStatus = progress?.writing
+        ? 'agent 正在写条目'
+        : progress?.headline && progress.headline !== '等待生成清单' && confirmedCount > 0
+          ? progress.headline
+          : ''
+      const milestones = Array.isArray(progress?.milestones) ? progress.milestones : []
+      const reportedEvents = Array.isArray(progress?.reported) ? progress.reported.slice(-3) : []
+
+      const modeCards = [
+        ['light', '轻量运行'],
+        ['full', '全量运行'],
+        ['incremental', '增量运行'],
+      ]
+      const modeExplain = [
+        ['轻量运行', '不做来源归纳与溯源分层，直接出稿；不保证可靠性，最省 token。'],
+        ['全量运行', '按设计意图走完全部步骤；高级功能开着时一并执行（图谱 / 演变时间线）。'],
+        ['增量运行', incrementalDegrades ? '本地还没有产物 → 本次会自动按全量执行。' : '只更新受影响条目，不重写已有正文。'],
+      ]
+
       const generateInstruction = async (mode) => {
         const data = await run('task', { mode })
         const p = pickPayload(data) ?? {}
@@ -2817,57 +2945,77 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       const infoZone = h(
         Zone,
         { key: 'info', title: '执行概览' },
+        // 状态：面板 + agent + 里程碑
         h(
           'div',
-          { className: 'wb-grid' },
+          { className: 'wb-statusline', key: 'status' },
+          h('span', { className: 'wb-dot' }),
+          h('span', null, panelStatus),
+          agentStatus ? h('span', { className: 'wb-meta' }, ` · ${agentStatus}`) : null,
+        ),
+        milestones.length
+          ? h(
+              'div',
+              { className: 'wb-chips', key: 'ms' },
+              ...milestones.map((m) =>
+                h('span', { className: `wb-chip ${m.state === 'done' ? 'done' : m.state === 'active' ? 'active' : ''}`, key: m.key }, m.label),
+              ),
+            )
+          : null,
+        reportedEvents.length
+          ? h(
+              'div',
+              { className: 'wb-chips', key: 'rp', title: 'agent 主动写进 工作日志/进度.json 的节点' },
+              ...reportedEvents.map((ev, i) => h('span', { className: 'wb-chip active', key: `r${i}` }, ev.label ?? String(ev))),
+            )
+          : null,
+        // 警告（从浮窗搬进来）
+        peakTone
+          ? h(
+              'div',
+              { className: 'wb-warn', key: 'peakWarn', style: { marginTop: '6px' } },
+              `⚠ 现在是高峰期：同样的活要贵 ${peakMultiplier ?? '数'} 倍（低价 ¥${costOff} → 高峰 ¥${costPeak}）。` +
+                `建议等 ${offpeak?.remainLabel ?? '一段'} 后再跑。`,
+            )
+          : null,
+        // 五格事实
+        h(
+          'div',
+          { className: 'wb-grid', style: { marginTop: '6px' } },
           h('div', { className: 'wb-k', key: 'k1' }, '组名'),
           h('div', { className: 'wb-v', key: 'v1' }, currentGid ? `${currentGid} · ${result.group?.name ?? '（默认组）'}` : '（默认组）'),
           h('div', { className: 'wb-k', key: 'k2' }, '时段'),
-          h(
-            'div',
-            { className: `wb-v ${toneClass}`, key: 'v2', title: offpeak ? `北京时间 ${offpeak.nowIso}` : '' },
-            offpeak
-              ? offpeak.headline
-              : '—（点「生成清单」算一次）',
-          ),
+          h('div', { className: `wb-v ${toneClass}`, key: 'v2', title: offpeak ? `北京时间 ${offpeak.nowIso}` : '' }, offpeak ? offpeak.headline : '—（点「生成清单」算一次）'),
           h('div', { className: 'wb-k', key: 'k3' }, '价格预期'),
           h(
             'div',
             { className: 'wb-v', key: 'v3' },
-            costOff !== null
-              ? `低价 ¥${costOff} / 高峰 ¥${costPeak}${peakMultiplier ? `（高峰贵 ${peakMultiplier} 倍）` : ''}`
-              : '—（点「生成清单」自动算）',
+            costOff !== null ? `低价 ¥${costOff} / 高峰 ¥${costPeak}${peakMultiplier ? `（高峰贵 ${peakMultiplier} 倍）` : ''}` : '—（点「生成清单」自动算）',
           ),
           h('div', { className: 'wb-k', key: 'k4' }, '待处理体量'),
-          h(
-            'div',
-            { className: 'wb-v', key: 'v4' },
-            sizeBytes !== null
-              ? `${fmtBytes(sizeBytes)} · ≈ ${fmtNum(totalTokens)} token`
-              : '—（点「生成清单」自动算）',
-          ),
+          h('div', { className: 'wb-v', key: 'v4' }, sizeBytes !== null ? `${fmtBytes(sizeBytes)} · ≈ ${fmtNum(totalTokens)} token` : '—（点「生成清单」自动算）'),
           h('div', { className: 'wb-k', key: 'k5' }, '文件状态'),
           h(
             'div',
             { className: 'wb-v', key: 'v5' },
-            fileStatus
-              ? `历史 ${fileStatus.historical} · 新增 ${fileStatus.fresh}（共 ${fileStatus.total}）`
-              : '—（点「生成清单」自动算）',
+            fileStatus ? `历史 ${fileStatus.historical} · 新增 ${fileStatus.fresh}（共 ${fileStatus.total}）` : '—（点「生成清单」自动算）',
           ),
         ),
-        peakTone
-          ? h(
-              'p',
-              { className: 'wb-warn', key: 'peakWarn', style: { marginTop: '8px', marginBottom: 0 } },
-              `⚠ 现在是高峰期：同样的活要贵 ${peakMultiplier ?? '数'} 倍。建议等 ${offpeak?.remainLabel ?? '一段'} 后再跑。`,
-            )
-          : null,
+        // 方案解释（从卡片搬进来）
+        h(
+          'div',
+          { className: 'wb-field', key: 'modes', style: { marginTop: '8px' } },
+          h('span', { className: 'wb-fieldLabel' }, '运行方案是什么意思'),
+          ...modeExplain.map(([label, text]) =>
+            h('div', { className: 'wb-hint', key: label }, h('strong', null, `${label}：`), text),
+          ),
+        ),
         estimate
           ? h(
               'p',
               { className: 'wb-hint', key: 'estNote' },
               `${estimate.caveat ?? '预计值'} 口径：输入 ×${estimate.factors?.inputFactor ?? '—'}、输出 ×${estimate.factors?.outputFactor ?? '—'}；` +
-                `单价取 deepseek-flash（元/百万 token）输入 ${estimate.cost?.model ?? ''}。`,
+                `单价取 deepseek-flash（元/百万 token）。`,
             )
           : null,
       )
@@ -2875,7 +3023,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       const decideZone = h(
         Zone,
         { key: 'decide', title: '运行方案（三选一）' },
-        ...modeCards.map(([value, label, tone]) =>
+        ...modeCards.map(([value, label]) =>
           h(
             'label',
             { className: `wb-choice${runMode === value ? ' sel' : ''}${value === 'incremental' && incrementalDegrades ? ' peak' : ' safe'}`, key: value },
@@ -2886,7 +3034,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
               disabled: busy !== null,
               onChange: () => setRunMode(value),
             }),
-            h('span', null, h('strong', null, label), h('span', { className: 'wb-choiceTone' }, tone)),
+            h('span', null, h('strong', null, label), h('span', { className: 'wb-choiceTone' }, runMode === value ? '已选择' : '点一下选择')),
           ),
         ),
         h(
@@ -2896,17 +3044,13 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
             'button',
             {
               className: 'wb-btn primary',
-              disabled: busy !== null || (Number.isFinite(result.confirmed) ? result.confirmed : 0) === 0,
+              disabled: busy !== null || confirmedCount === 0,
               title: '按所选方案写一份任务书（大肥鱼工作室/任务书.md）并给出可复制指令',
               onClick: () => void generateInstruction(runMode),
             },
             busy === 'task' ? '生成中…' : '生成指令',
           ),
-          h(
-            'button',
-            { className: 'wb-btn', disabled: busy !== null || instruction === '', onClick: () => void copy(COPY_LAUNCH, instruction) },
-            copyLabel(COPY_LAUNCH, '复制指令'),
-          ),
+          h('button', { className: 'wb-btn', disabled: busy !== null || instruction === '', onClick: () => void copy(COPY_LAUNCH, instruction) }, copyLabel(COPY_LAUNCH, '复制指令')),
         ),
         instruction
           ? h(
@@ -2914,26 +3058,20 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
               { key: 'ins', style: { marginTop: '6px' }, summary: `指令全文 —— 点这里展开/收起${taskPath ? `（已写入 ${taskPath}）` : ''}` },
               h('pre', { className: 'wb-code', style: { marginTop: '6px', whiteSpace: 'pre-wrap' } }, instruction),
             )
-          : h(
-              'p',
-              { className: 'wb-hint', key: 'noins' },
-              '先在上面 ① 里「生成清单 → 提交确认」，这里才有可执行的方案。面板只产出任务书与指令，正文由会话里的 agent 写。',
-            ),
+          : null,
       )
 
       zones.push(h(Zone, { key: 'go', title: '② 执行' }, h('div', { className: 'wb-pair', key: 'pair' }, infoZone, decideZone)))
 
       /**
-       * 悬浮导入面板（H5 式浮层）：顶层两个页签「填入链接」/「填入文件」。
+       * 悬浮导入面板（H5 浮层）。
        *
-       * 用户 2026-11-25 的口述：
-       *   · 填入链接：逐条填 URL，并可以给链接起个名字（替代 URL 显示名）；
-       *   · 填入文件：上半是拖入区（识别用户拖进来的原始语料，自动复制进工作区），
-       *     下半是「创建分组」——点它，它自己**上移置顶**并变成可填名字的输入框，
-       *     下方多出一块新的拖入区；不填名字就按「新建语料组1/2/3…」递次命名；
-       *   · 「打开本地文件夹」也搬到这里。
+       * 顶层三个入口**等宽填满一整行**（用户修正版，顺序固定）：
+       *   `导入文件` · `导入链接` · `打开仓库`
+       * 前两个切换下面的页面，第三个直接打开本地仓库文件夹（原先的「打开本地文件夹」搬到这里）。
        */
       const fileInputRef = React.useState(() => ({ current: null }))[0]
+      const importTargetIdRef = React.useState(() => ({ current: null }))[0]
       const importModal = !importOpen
         ? null
         : h(
@@ -2956,24 +3094,25 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
                 h('span', { style: { flex: 1 } }),
                 h('button', { className: 'wb-btn', onClick: () => setImportOpen(false) }, '关闭 ✕'),
               ),
+              // 三个入口等宽（用户指定顺序：导入文件 / 导入链接 / 打开仓库）
               h(
                 'div',
-                { className: 'wb-tabs' },
+                { className: 'wb-actions wb-three', style: { padding: '8px 10px 0' } },
                 h(
                   'button',
-                  { className: `wb-tab${importTab === 'link' ? ' on' : ''}`, onClick: () => setImportTab('link') },
-                  '填入链接',
+                  { className: `wb-btn${importTab === 'file' ? ' primary' : ''}`, onClick: () => setImportTab('file') },
+                  '导入文件',
                 ),
                 h(
                   'button',
-                  { className: `wb-tab${importTab === 'file' ? ' on' : ''}`, onClick: () => setImportTab('file') },
-                  '填入文件',
+                  { className: `wb-btn${importTab === 'link' ? ' primary' : ''}`, onClick: () => setImportTab('link') },
+                  '导入链接',
                 ),
+                h('button', { className: 'wb-btn', disabled: busy !== null || !wsReady, onClick: () => void openDir(repoDir, '打开大肥鱼仓库') }, '打开仓库'),
               ),
               h(
                 'div',
                 { className: 'wb-modalBody' },
-                // 隐藏的 file input：所有拖入区共用（点哪个区就把 target 指过去）
                 h('input', {
                   type: 'file',
                   multiple: true,
@@ -3025,7 +3164,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
                         h(
                           'span',
                           { className: 'wb-hint', style: { margin: 0 } },
-                          '链接会追加进 大肥鱼仓库/链接清单.txt（重复的自动跳过），你起的名字记在工作日志/链接名称.json，清单里就用这个名字显示。',
+                          '链接追加进 大肥鱼仓库/链接清单.txt（重复自动跳过），名字记在工作日志/链接名称.json，清单里就用这个名字显示。',
                         ),
                       ),
                     ]
@@ -3107,7 +3246,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
                                     ),
                                   ),
                                 )
-                              : h('span', null, '把文件拖到这里（或点一下选择）—— 已识别的文件会先列在这里，点「导入」才真正复制进工作区'),
+                              : h('span', null, '把文件拖到这里（或点一下选择）—— 先列在这里，点「导入」才真正复制进工作区'),
                           ),
                         ),
                       ),
@@ -3116,11 +3255,6 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
               h(
                 'div',
                 { className: 'wb-modalFoot' },
-                h(
-                  'button',
-                  { className: 'wb-btn', disabled: busy !== null || !wsReady, onClick: () => void openDir(repoDir, '打开大肥鱼仓库') },
-                  '打开本地文件夹',
-                ),
                 h(
                   'span',
                   { className: 'wb-meta' },

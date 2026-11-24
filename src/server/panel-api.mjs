@@ -53,7 +53,7 @@ import {
   shapeLegacyResult,
   legacyGetPayload,
 } from './panel-legacy.mjs'
-import { scanSources, confirmSelection, buildTask, pipelineStatus, importSources } from '../panel/pipeline.mjs'
+import { scanSources, confirmSelection, buildTask, pipelineStatus, importSources, progressOf } from '../panel/pipeline.mjs'
 import { loadPanelSettings, savePanelSettings } from '../panel/settings.mjs'
 
 export const PANEL_ACTIONS = Object.freeze([
@@ -379,7 +379,9 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
                   ? body?.patch && typeof body.patch === 'object'
                     ? { ok: true, ...savePanelSettings(pipeContext.paths, body.patch) }
                     : { ok: true, ...loadPanelSettings(pipeContext.paths) }
-                  : pipelineStatus(pipeContext)
+                  : pipelineAction === 'progress'
+                    ? progressOf(pipeContext)
+                    : pipelineStatus(pipeContext)
       return {
         status: 200,
         body: {

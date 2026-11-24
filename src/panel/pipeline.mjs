@@ -50,6 +50,7 @@ export function pipelinePaths(paths) {
     groupMap: path.join(paths.logs, GROUP_MAP_FILE),
     checklist: path.join(paths.logs, CHECKLIST_MD_FILE),
     linkNames: path.join(paths.logs, LINK_NAMES_FILE),
+    progress: path.join(paths.logs, '进度.json'),
     task: paths.task,
   }
 }
@@ -419,6 +420,8 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
 
   const manifest = { version: 1, generatedAt: new Date().toISOString(), cwd: context.cwd, sources }
   writeJson(paths.manifest, manifest)
+  // 确认过的清单不再"待确认"：面板据此把下拉按钮置灰（清单本身留在盘上做审计）
+  writeJson(paths.inventory, { ...inventory, confirmedAt: manifest.generatedAt })
 
   // 台账：classifySelection 要的是"带勾选的 inventory"，这里造一份最小的
   const classified = classifySelection({ entries: chosen.map((e) => ({ ...e, checked: true })) }, loadHistory(paths.history))
@@ -626,7 +629,8 @@ export function pipelineStatus(context) {
     fresh,
     historical,
     ledger: (history.entries ?? []).length,
-    hasInventory: Boolean(inventory),
+    hasInventory: Boolean(inventory) && !inventory?.confirmedAt,
+    inventory: inventory ?? null,
     hasManifest: confirmed > 0,
     inventoryAt: inventory?.generatedAt ?? null,
     manifestAt: manifest?.generatedAt ?? null,
@@ -788,6 +792,115 @@ export function importSources(context, input = {}) {
       imported.length + importedLinks.length === 0
         ? '没有导入任何东西：把文件拖进虚线区，或在「填入链接」里粘贴链接。'
         : '导入完成。点「生成清单」把这些语料列成可勾选的清单。',
+  }
+}
+
+/* --------------------------- 进度（区域2 的状态区） --------------------------- */
+
+/** agent 可以主动上报进度：把事件写进 `工作日志/进度.json`（面板只读，不依赖它）。 */
+export const PROGRESS_FILE = '进度.json'
+
+function countRevisions(db, gid) {
+  if (!db) return { total: 0, lastAt: null }
+  try {
+    const row = db.prepare('SELECT COUNT(*) AS n, MAX(at) AS at FROM revisions WHERE group_id=?').get(gid)
+    return { total: row?.n ?? 0, lastAt: row?.at ?? null }
+  } catch {
+    return { total: 0, lastAt: null }
+  }
+}
+
+function mtimeOf(file) {
+  try {
+    return fs.statSync(file).mtimeMs
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 区域2 的「执行概览」要的那份状态。
+ *
+ * 两路来源：
+ *   ① **推断**（零配合，永远有）：清单有没有、来源确认了没、台账里最近一次写入、
+ *      成品 mtime —— 足以说清"现在卡在哪一步、agent 是不是正在写"；
+ *   ② **上报**（可选）：agent 把 `{at,label,detail}` 事件写进 `工作日志/进度.json`，
+ *      面板原样显示。没有这份文件也不影响推断。
+ *
+ * 注意：这里**不猜时间之外的东西**。超过 90 秒没有写入就不再显示"正在写条目"，
+ * 免得用户盯着一个早就停了的进度条。
+ */
+export function progressOf(context) {
+  const paths = pipelinePaths(context.paths)
+  const inventory = readJson(paths.inventory)
+  const manifest = readJson(paths.manifest)
+  const entries = countEntries(context.db, context.groupId)
+  const revs = countRevisions(context.db, context.groupId)
+  const now = Date.now()
+
+  const productAt = Math.max(
+    mtimeOf(path.join(context.dirs.results, '世界书.html')) ?? 0,
+    mtimeOf(path.join(context.dirs.results, '世界书.json')) ?? 0,
+    mtimeOf(path.join(context.dirs.results, '世界书思维导图.html')) ?? 0,
+  ) || null
+  const lastWriteAt = revs.lastAt ? Date.parse(revs.lastAt) : null
+  const FRESH_MS = 90_000
+  const writing = Number.isFinite(lastWriteAt) && now - lastWriteAt < FRESH_MS
+
+  const reported = Array.isArray(readJson(paths.progress)?.events) ? readJson(paths.progress).events.slice(-8) : []
+  const confirmed = Array.isArray(manifest?.sources) ? manifest.sources.length : 0
+
+  /** 里程碑：state 只三种 —— done / active / pending */
+  const milestones = []
+  milestones.push({ key: 'workspace', label: '工作区就绪', state: 'done' })
+  milestones.push({
+    key: 'inventory',
+    label: inventory ? `清单已生成（${inventory.entries?.length ?? 0} 项）` : '生成清单',
+    state: inventory ? 'done' : 'pending',
+  })
+  milestones.push({
+    key: 'confirm',
+    label: confirmed > 0 ? `来源已确认（${confirmed} 项）` : '提交确认',
+    state: confirmed > 0 ? 'done' : inventory ? 'pending' : 'pending',
+  })
+  milestones.push({
+    key: 'write',
+    label: entries > 0 ? `条目 ${entries} 篇` : 'agent 写条目',
+    state: writing ? 'active' : entries > 0 ? 'done' : confirmed > 0 ? 'pending' : 'pending',
+  })
+  if (writing) {
+    const seconds = Math.max(1, Math.round((now - lastWriteAt) / 1000))
+    milestones.push({ key: 'write-now', label: `agent 正在写条目（${seconds} 秒前还在写）`, state: 'active' })
+  }
+  milestones.push({
+    key: 'export',
+    label: productAt ? `成品已导出` : '导出成品',
+    state: productAt && (!lastWriteAt || productAt >= lastWriteAt) ? 'done' : 'pending',
+  })
+
+  /** 一句状态：面板自己的 busy 由客户端补在最前面 */
+  let headline = '等待生成清单'
+  if (writing) headline = 'agent 正在写条目'
+  else if (entries > 0 && productAt && productAt >= (lastWriteAt ?? 0)) headline = '成品已导出，可继续增量或收工'
+  else if (entries > 0) headline = '已有条目，等待继续'
+  else if (confirmed > 0) headline = '来源已确认，等待 agent 开始写'
+  else if (inventory) headline = '清单已生成，等待提交确认'
+  else if (!inventory) headline = '等待生成清单'
+
+  return {
+    ok: true,
+    headline,
+    milestones,
+    counts: { entries, revisions: revs.total },
+    lastWriteAt: lastWriteAt ? new Date(lastWriteAt).toISOString() : null,
+    productAt: productAt ? new Date(productAt).toISOString() : null,
+    writing,
+    confirmed,
+    hasInventory: Boolean(inventory) && !inventory?.confirmedAt,
+    inventory: inventory ?? null,
+    /** agent 主动上报的事件（没有就是空数组；面板不该因为它缺而报错） */
+    reported,
+    progressPath: relativeToWorkspace(context.paths, paths.progress),
   }
 }
 
