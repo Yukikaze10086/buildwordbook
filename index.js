@@ -210,7 +210,9 @@ async function toolWrite(context, args) {
     action,
     target: args.target ?? {},
     markdown: args.markdown ?? args.text,
-    mode: args.mode ?? 'replace',
+    // action:'section' 的**默认模式就是 section**（否则照 SKILL 示例写的调用会走整篇替换，
+    // 然后因为没给 markdown 被拒收 —— 这是 §2 主题 E 记过的坑）。
+    mode: args.mode ?? (action === 'section' ? 'section' : 'replace'),
     anchor: args.anchor ?? null,
     baseRev: args.baseRev ?? null,
     reason: args.reason,

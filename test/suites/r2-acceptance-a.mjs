@@ -349,6 +349,84 @@ export const suite = {
       }
     }
 
+    /* ── 字段级替换（mode:'section'）+ 行区间 1-based 口径 ── */
+    {
+      const ws = await makeWorkspace({ name: 'section-mode' })
+      try {
+        const created = await create(ws, {
+          category: 'species',
+          name: '天使',
+          text: docText({
+            title: '天使',
+            detail: '旧详情。',
+            children: [{ title: '翅膀', detail: '旧翅膀详情。', sources: ['大肥鱼仓库/投递/子稿.txt'] }],
+          }),
+        })
+        const row = dao.getEntryBySid(ws.context.db, created.sid)
+        const abs = path.join(ws.paths.docs, row.file)
+
+        // ① 单行字段：只换「详情」，不能把旧字段留在下面（lastNonBlank 曾回 0-based）
+        await commitEntry(ws.context, {
+          action: 'section',
+          mode: 'section',
+          anchor: '详情',
+          target: { sid: created.sid },
+          baseRev: row.current_rev,
+          markdown: '新详情。',
+          reason: '只改详情这一行',
+        })
+        let text = fs.readFileSync(abs, 'utf8')
+        t.eq((text.match(/^详情：/gm) ?? []).length, 2, 'W-字段级 顶层与子条目各一个「详情：」，没有多出来的第三个')
+        t.includes(text, '新详情。', '字段级：新值写进去了')
+        t.eq(text.includes('旧详情。'), false, '字段级：旧值被替换掉（不是插在前面）')
+        t.includes(text, '简介：一句话简介。', '字段级：没动别的字段')
+
+        // ② 多行字段（用户原文）：整块换掉，不残留旧定位符/引用行
+        const row2 = dao.getEntryBySid(ws.context.db, created.sid)
+        await commitEntry(ws.context, {
+          action: 'section',
+          mode: 'section',
+          anchor: '用户原文',
+          target: { sid: created.sid },
+          baseRev: row2.current_rev,
+          markdown: ['大肥鱼仓库/投递/新稿.txt', '> 新的引用。'].join('\n'),
+          reason: '换来源',
+        })
+        text = fs.readFileSync(abs, 'utf8')
+        t.eq(text.includes('稿子.txt'), false, '字段级：多行字段的旧内容整块消失')
+        t.includes(text, '新稿.txt', '字段级：多行字段写进了新内容')
+        t.includes(text, '> 新的引用。', '字段级：引用行也写进去了')
+
+        // ③ 子条目的字段：anchor 用「子条目名/字段」
+        const row3 = dao.getEntryBySid(ws.context.db, created.sid)
+        await commitEntry(ws.context, {
+          action: 'section',
+          mode: 'section',
+          anchor: '翅膀/详情',
+          target: { sid: created.sid },
+          baseRev: row3.current_rev,
+          markdown: '新翅膀详情。',
+          reason: '只改子条目的详情',
+        })
+        text = fs.readFileSync(abs, 'utf8')
+        t.includes(text, '新翅膀详情。', '字段级：子条目的字段改到了')
+        t.eq(text.includes('旧翅膀详情。'), false, '字段级：子条目旧值被替换')
+
+        // ④ 行区间口径：end_line 是 1-based 的最后一行，slice 出来的必须包含末行
+        const row4 = dao.getEntryBySid(ws.context.db, created.sid)
+        const allLines = text.split('\n')
+        const slice = allLines.slice(row4.start_line - 1, row4.end_line).join('\n')
+        t.includes(slice, '> 新的引用。', '行区间：按 start_line/end_line 切片包含块的最后一行')
+        t.eq(row4.end_line > row4.start_line, true, '行区间：end_line 严格大于 start_line')
+
+        // ⑤ wb_read 也不能丢最后一行
+        const read = readEntry(ws.context, { sid: created.sid, detail: 'full' })
+        t.includes(read.markdown, '> 新的引用。', 'wb_read：不再漏掉块的最后一行')
+      } finally {
+        ws.cleanup()
+      }
+    }
+
     /* ── 验收 42：④⑤ 之间的写者 + 并发读者 ─────────────── */
     {
       const ws = await makeWorkspace({ name: 'race' })

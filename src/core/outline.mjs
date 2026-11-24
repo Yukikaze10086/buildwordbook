@@ -13,11 +13,19 @@ const normalizeField = (raw) => {
   return stripped === '来源' ? '用户原文' : stripped
 }
 
+/**
+ * 区间内**最后一个非空行**的行号。
+ *
+ * 返回 **1-based** 行号（与 `startLine` 同一套口径）：早先这里返回的是 0-based 下标，
+ * 而 `endLine` 全仓都被当成 1-based 用 —— 结果是每个块的 `endLine` 都少一行：
+ * `wb_read` 会丢掉条目的最后一行、`mode:'section'` 会把字段插在旧字段前面而不是替换它。
+ * `from` / `to` 仍是 0-based 下标（调用点就是这么算的）。
+ */
 function lastNonBlank(lines, from, to) {
   for (let i = to; i >= from; i -= 1) {
-    if (String(lines[i] ?? '').trim() !== '') return i
+    if (String(lines[i] ?? '').trim() !== '') return i + 1
   }
-  return from
+  return from + 1
 }
 
 export function outlineOf(text) {

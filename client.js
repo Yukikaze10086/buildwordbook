@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.18'
+    const CLIENT_BUILD = '2026-11-25.19'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -2771,6 +2771,22 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
       // `inventory` 在上面「结果派生」那一段已经声明过（= result.inventory），这里复用
       const invGroups = Array.isArray(inventory?.groups) ? inventory.groups : []
       const invEntries = invGroups.flatMap((group) => group.entries ?? [])
+      /**
+       * W-09：勾选变更 → 立刻落到 `工作日志/清单勾选.json`（面板动作 `check`）。
+       *
+       * 服务端键必须与 `checkedKeyOf()` 一致：文件用**相对路径**（换绝对路径就随工作区漂移了），
+       * 链接用 URL。只传勾上的那些键（服务端按"存在的为 true"重建快照）。
+       */
+      const syncChecked = (next) => {
+        setChecked(next)
+        const keys = []
+        for (const entry of invEntries) {
+          if (next[entry.id] !== true) continue
+          if (entry.kind === 'url' && entry.url) keys.push(`url:${entry.url}`)
+          else if (entry.kind === 'file' && (entry.relPath || entry.path)) keys.push(`file:${entry.relPath ?? entry.path}`)
+        }
+        void callAction('check', { cwd: workspaceRef.current ?? undefined, checked: keys }, sidOf())
+      }
       /** 盘上有"还没确认"的清单，才允许展开（确认过的清单留着做审计，但不再待确认） */
       const hasPendingInventory = Boolean(inventory) && !inventory?.confirmedAt
       const listOpen = hasPendingInventory && inventoryOpen
@@ -3037,7 +3053,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
                                 type: 'checkbox',
                                 checked: checked[entry.id] === true,
                                 disabled: entry.selectable === false || busy !== null,
-                                onChange: (ev) => setChecked((c) => ({ ...c, [entry.id]: ev.target.checked })),
+                                onChange: (ev) => syncChecked({ ...checked, [entry.id]: ev.target.checked }),
                               }),
                               h('span', { className: `wb-tag${entry.status === 'new' ? ' new' : ''}` }, entry.status === 'new' ? '新增' : '历史'),
                               h('span', { className: 'wb-tag' }, entry.kind === 'file' ? '文件' : entry.kind === 'url' ? '链接' : '无效'),

@@ -207,6 +207,13 @@ export const suite = {
         fs.writeFileSync(path.join(ws.paths.logs, '清单勾选.json'), '{ 坏掉的 json', 'utf8')
         const broken = scanSources(panelContext(ws))
         t.eq(broken.inventory.entries.filter((entry) => entry.kind === 'file').every((entry) => entry.checked === false), true, 'W-09 勾选文件损坏时静默回默认值')
+
+        // 客户端接线（静态守门）：勾一下就落盘，键的格式必须与服务端 checkedKeyOf 一致
+        const client = fs.readFileSync(new URL('../../client.js', import.meta.url), 'utf8')
+        t.includes(client, 'const syncChecked = (next) =>', 'W-09 客户端有 syncChecked 接线')
+        t.includes(client, "callAction('check'", 'W-09 勾选会 POST check')
+        t.includes(client, 'file:${entry.relPath ?? entry.path}', 'W-09 文件键用相对路径（与服务端一致）')
+        t.includes(client, 'url:${entry.url}', 'W-09 链接键用 URL（与服务端一致）')
       } finally {
         closeAllStores()
         ws.cleanup()
