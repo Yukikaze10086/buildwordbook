@@ -74,7 +74,9 @@ export function evolutionTimeline(context, { sid = null, name = null, category =
   }
 
   const exact = events.filter((event) => event.confidence === 'exact' && event.at)
-  if (exact.length === 0) {
+  const inferred = events.filter((event) => event.confidence !== 'exact' && event.at)
+  // W-15：只有「精确时间戳与 mtime 推断都没有」才拒绝 —— 有 inferred 就出时间线并标明置信
+  if (exact.length === 0 && inferred.length === 0) {
     throw wbError(CODES.NO_TIMESTAMP_SOURCE, '没有任何可用的精确时间戳，拒绝生成假时间线。', {
       hint: '三条出路：① 在「用户原文」行里加 @ts=2026-01-02（JS 会当成精确时间）；② 让这个条目再被写一次（台账会记 at）；③ 只导出「无时间戳的变化清单」（all:false + 不要求时间排序的做法见文档）。',
       data: {

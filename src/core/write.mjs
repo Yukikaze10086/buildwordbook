@@ -451,8 +451,26 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
         at: nowIso(),
       })
 
-      for (const event of collectTimestampedEvents(nextText, [outline.head, ...outline.children])) {
+      // W-15：@ts 事件按 (entry_key, at, ref) 去重 —— 同一段正文写两遍只留一行
+      const tsEvents = collectTimestampedEvents(nextText, [outline.head, ...outline.children])
+      for (const event of tsEvents) {
+        dao.deleteSourceEvents(db, { entryKey: topRow.entry_key, at: event.at, ref: event.ref })
         dao.insertSourceEvent(db, { entry_key: topRow.entry_key, group_id: groupId, at: event.at, kind: event.kind, ref: event.ref, quote: null, confidence: 'exact', created_at: nowIso() })
+      }
+      // W-15：正文里一个 @ts 都没有时，用文件 mtime 记一条 inferred 事件
+      // （每个条目最多一条，随 mtime 更新 —— 时间线因此有了"第二种时间来源"）。
+      if (tsEvents.length === 0) {
+        dao.deleteSourceEvents(db, { entryKey: topRow.entry_key, confidence: 'inferred' })
+        dao.insertSourceEvent(db, {
+          entry_key: topRow.entry_key,
+          group_id: groupId,
+          at: new Date(Math.round(stat.mtimeMs)).toISOString(),
+          kind: 'file',
+          ref: fileRel ?? null,
+          quote: null,
+          confidence: 'inferred',
+          created_at: nowIso(),
+        })
       }
 
       return { sid: topRow.sid, rev: Number(revision.rev ?? finalRev) }

@@ -59,6 +59,7 @@ export const WRITE = {
       properties: { label: { type: 'string' }, rationale: { type: 'string' }, status: { type: 'string', enum: ['draft', 'adopted', 'rejected'] } },
       additionalProperties: false,
     },
+    variantId: { type: 'string', description: 'action=variant：推进已有变体的状态（配 variant.status）' },
   },
   required: ['action', 'reason'],
 }

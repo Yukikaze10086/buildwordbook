@@ -393,6 +393,37 @@ export function insertSourceEvent(db, e) {
   return db.prepare('SELECT * FROM source_events WHERE id=last_insert_rowid()').get()
 }
 
+/**
+ * 删掉同键的来源事件（W-15 去重）。
+ * 同一条目把同一段正文写两遍时，`@ts` 事件必须仍是一行。
+ */
+export function deleteSourceEvents(db, { entryKey = null, at = null, ref = null, kind = null, confidence = null } = {}) {
+  const clauses = []
+  const params = []
+  if (entryKey !== null) {
+    clauses.push('entry_key=?')
+    params.push(entryKey)
+  }
+  if (at !== null) {
+    clauses.push('at=?')
+    params.push(at)
+  }
+  if (ref !== null) {
+    clauses.push('ref IS ?')
+    params.push(ref)
+  }
+  if (kind !== null) {
+    clauses.push('kind=?')
+    params.push(kind)
+  }
+  if (confidence !== null) {
+    clauses.push('confidence=?')
+    params.push(confidence)
+  }
+  if (clauses.length === 0) return 0
+  return db.prepare(`DELETE FROM source_events WHERE ${clauses.join(' AND ')}`).run(...params).changes
+}
+
 export function listSourceEvents(db, { entryKey = null, groupId = null, limit = 500 } = {}) {
   const clauses = []
   const params = []

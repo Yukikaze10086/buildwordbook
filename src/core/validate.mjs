@@ -2,13 +2,55 @@
 //
 // 分工：库能把"结构对不对、有没有来源、有没有同名"判死；**语义判断归 agent**。
 // 所以这里输出两块：`deterministic`（可自动判定的结论）与 `workOrder`（给人/agent 的待办）。
-import { scanShortdocs, renderScanReport, parseFileName, MAX_CHILDREN, MAX_SUB_DEPTH } from '../shortdoc.mjs'
+import fs from 'node:fs'
+import path from 'node:path'
+import { scanShortdocs, renderScanReport, validateShortdoc, MAX_CHILDREN, MAX_SUB_DEPTH } from '../shortdoc.mjs'
 import { resolveOrThrow } from './resolve.mjs'
 import { displayId } from './identity.mjs'
-import { prepareForRead } from './reconcile.mjs'
+import { prepareForRead, scanDrift } from './reconcile.mjs'
 import { wbError, CODES } from './envelope.mjs'
 import { relPath } from './context.mjs'
 import { roleResolverFor } from './sources.mjs'
+
+/**
+ * 「库与 txt 是不是同一份」的证据（W-11）——
+ * 2.0 的 `verify_store` 有 L0/L1/L2 + `changes`/`scanErrors`，2.1 把它压缩成这一块，
+ * 至少让"有没有漂移、差在哪几篇"能一次问清楚，而不是只回一条 INDEX_STALE。
+ */
+function consistencyOf(context) {
+  let scanned
+  try {
+    scanned = scanDrift(context)
+  } catch (error) {
+    return { supported: false, drift: 0, changed: [], missing: [], errors: [String(error?.message ?? error)], leftovers: [] }
+  }
+  const changed = (scanned.drift ?? []).map((item) => item.file)
+  const missing = scanned.missing ?? []
+  // 未回收的旧库/旁路库（迁移没走完、或 --keep 留下的）：证明「你看到的不是全部」
+  const leftovers = []
+  try {
+    const dir = path.dirname(context.paths.store)
+    const base = path.basename(context.paths.store)
+    if (fs.existsSync(dir)) {
+      for (const fileName of fs.readdirSync(dir)) {
+        if (fileName === base) continue
+        if (fileName.startsWith(`${base}.bak-`)) leftovers.push(fileName)
+        else if (fileName === '设定条目.v4.db' || fileName.endsWith('.v4.db')) leftovers.push(fileName)
+      }
+    }
+  } catch {
+    /* 尽力而为 */
+  }
+  return {
+    supported: scanned.supported !== false,
+    drift: changed.length + missing.length,
+    changed,
+    missing,
+    errors: [],
+    details: (scanned.drift ?? []).map((item) => `${item.file}（${item.reason ?? 'changed'}）`),
+    leftovers,
+  }
+}
 
 export function validateWorldbook(context, { scope = 'chapter', sid = null, name = null, category = null, subPath = null, text = null, strictness = 'normal' } = {}) {
   if (!['entry', 'chapter'].includes(scope)) {
@@ -18,7 +60,25 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
     throw wbError(CODES.INVALID_CONTENT, `strictness 只能是 normal / strict，收到：${strictness}`)
   }
   const strict = strictness === 'strict'
-  prepareForRead(context)
+
+  // W-11：先记「漂移/盘上缺篇/旧库残留」的证据，再对账 —— 修完就看不到了
+  const consistency = consistencyOf(context)
+  const receiptWarnings = []
+  const prepared = prepareForRead(context)
+  for (const warning of prepared?.warnings ?? []) receiptWarnings.push(warning)
+  if (consistency.drift > 0) {
+    receiptWarnings.push({
+      code: CODES.PARTIAL_SCOPE,
+      message: `一致性未核对完：漂移 ${consistency.drift} 处（改动 ${consistency.changed.length} / 盘上缺 ${consistency.missing.length}），这次报的是「对账前」的范围。`,
+      detail: consistency.details,
+    })
+  }
+  if ((consistency.leftovers ?? []).length > 0) {
+    receiptWarnings.push({
+      code: CODES.PARTIAL_SCOPE,
+      message: `工作区里还有未回收的旧库：${consistency.leftovers.join('、')} —— 看到的不一定是全部。`,
+    })
+  }
 
   if (scope === 'entry') {
     const row = resolveOrThrow(context, { sid, name, category, subPath })
@@ -36,14 +96,28 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
       conflicts.push({ code: 'SCAN_WARNING', entry: row.name, message: line })
       if (strict) workOrder.push({ entry: row.name, action: 'review-warning', detail: line })
     }
+    // W-12：候选正文真的被校验（结构、首行、四段、子条目层级），不再静默忽略
+    let candidate = null
     if (text !== null && text !== undefined) {
-      const parsedName = parseFileName(`${row.file.split('/').pop()}`)
-      if (!parsedName.ok) conflicts.push({ code: 'FILE_NAME', entry: row.name, message: parsedName.errors.join('；') })
+      const fileName = `${row.file.split('/').pop()}`
+      const result = validateShortdoc({ text: String(text), resolver: roleResolverFor(context), fileName })
+      candidate = { ok: result.ok, errors: result.errors ?? [], warnings: result.warnings ?? [] }
+      for (const line of candidate.errors) {
+        conflicts.push({ code: 'CANDIDATE_TEXT', entry: row.name, message: line })
+        workOrder.push({ entry: row.name, action: 'fix-structure', detail: line })
+      }
+      for (const line of candidate.warnings) {
+        conflicts.push({ code: 'CANDIDATE_WARNING', entry: row.name, message: line })
+        if (strict) workOrder.push({ entry: row.name, action: 'review-warning', detail: line })
+      }
     }
     return {
       scope,
       ref: { sid: row.sid, displayId: displayId(row), name: row.name, file: relPath(context, context.dirs.docs + '/' + row.file.split('/').pop()) },
-      deterministic: { ok: errors.length === 0, errors: errors.length, warnings: warnings.length },
+      deterministic: { ok: errors.length === 0 && (candidate?.ok ?? true), errors: errors.length, warnings: warnings.length },
+      consistency,
+      candidate,
+      warnings: receiptWarnings,
       conflicts,
       workOrder,
       report: renderScanReport({ counts: scan.counts, errors, warnings }),
@@ -108,6 +182,8 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
   return {
     scope,
     deterministic,
+    consistency,
+    warnings: receiptWarnings,
     conflicts,
     workOrder,
     report: renderScanReport(scan),

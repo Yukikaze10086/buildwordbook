@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 
 import { contextForExec } from './src/core/context.mjs'
 import { readEntry } from './src/core/read.mjs'
-import { searchEntries, escalationFor } from './src/core/search.mjs'
+import { searchEntries, escalationFor, resetEscalation } from './src/core/search.mjs'
 import { commitEntry, moveEntry } from './src/core/write.mjs'
 import { deleteEntry } from './src/core/remove.mjs'
 import { appendText } from './src/core/append.mjs'
@@ -107,7 +107,9 @@ function defineTool({ tool, description, parameters, feature = null, handler, re
         const context = contextForExec(exec, currentConfig(), { mode: 'rw' })
         if (feature) assertFeature(context.paths.features, feature)
         const data = await handler(context, args ?? {}, exec)
-        return ok(action, data, { warnings: context.groupWarnings() })
+        // core 在自己载荷里附带的结构化告警（如 wb_validate 的 PARTIAL_SCOPE）提到回执级
+        const extra = Array.isArray(data?.warnings) ? data.warnings.filter((w) => w && typeof w === 'object' && w.code) : []
+        return ok(action, data, { warnings: [...context.groupWarnings(), ...extra] })
       } catch (error) {
         return toReceipt(action, error)
       }
@@ -137,8 +139,11 @@ async function toolRead(context, args) {
 
 async function toolSearch(context, args, exec) {
   const result = searchEntries(context, args)
-  if (result.mode === 'content' && result.total === 0) {
-    const sessionId = exec?.agent?.session?.header?.id ?? 'anon'
+  const sessionId = exec?.agent?.session?.header?.id ?? 'anon'
+  if ((result.total ?? 0) > 0) {
+    // W-13：命中即清零 —— 否则一次成功之后，30 分钟窗口里还会说「主表也没有」
+    resetEscalation(sessionId)
+  } else if (result.mode === 'content') {
     result.escalation = escalationFor({ sessionId, query: `${args.category ?? ''}|${args.q ?? ''}` })
   }
   return result
@@ -157,6 +162,19 @@ async function toolWrite(context, args) {
     })
   }
   if (action === 'variant') {
+    // W-14：带 variantId 时是「推进已有变体的状态」（draft → adopted / rejected）
+    if (args.variantId) {
+      const status = String(args.variant?.status ?? args.status ?? '').trim()
+      const legal = ['draft', 'adopted', 'rejected']
+      if (!legal.includes(status)) {
+        throw wbError(CODES.INVALID_CONTENT, `变体状态只能是 ${legal.join(' / ')}，收到：${status || '(空)'}`, {
+          hint: 'draft=候选，adopted=已采纳进正文，rejected=已否决。',
+        })
+      }
+      const updated = dao.setVariantStatus(context.db, String(args.variantId), status)
+      if (!updated) throw wbError(CODES.NOT_FOUND, `找不到变体 ${args.variantId}。`, { hint: '先 wb_evolution 列出这条条目的变体。' })
+      return { variantId: updated.id, entry: updated.entry_key ?? null, status: updated.status, updated: true }
+    }
     const target = args.target ?? {}
     const row = target.sid ? dao.getEntryBySid(context.db, target.sid) : null
     if (!row) throw wbError(CODES.NOT_FOUND, 'variant 需要已存在的 target.sid。', { hint: '先 wb_read/wb_search 拿 sid。' })
