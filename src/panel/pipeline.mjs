@@ -39,6 +39,9 @@ export const INVENTORY_FILE = '清单.json'
 export const MANIFEST_FILE = '来源清单.json'
 export const GROUP_MAP_FILE = '来源分组.json'
 export const CHECKLIST_MD_FILE = '来源核对表.md'
+/** 合法的投料角色（与 src/source-roles.mjs 同一张表；这里是"能不能写进来源清单"的白名单）。 */
+export const VALID_ROLES = Object.freeze(["user-material","assistant-restate","assistant-output","assistant-reasoning","conversation","exclude"])
+const VALID_ROLE_SET = new Set(VALID_ROLES)
 /** 链接的自定义名称（url → 用户起的名）。链接清单里只有 URL，名字放这里。 */
 export const LINK_NAMES_FILE = '链接名称.json'
 
@@ -410,7 +413,8 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
 
   const sources = chosen.map((entry) => ({
     path: entry.relPath ?? entry.path ?? entry.url,
-    role: roles[entry.id] ?? entry.role ?? 'unknown',
+    // 疑似角色（unknown / share / web-page）不是合法 role —— 兜底成 user-material，判层才有结论
+    role: VALID_ROLE_SET.has(roles[entry.id]) ? roles[entry.id] : VALID_ROLE_SET.has(entry.role) ? entry.role : 'user-material',
     confirmed: true,
     group: entry.gid ?? context.groupId,
     kind: entry.kind,

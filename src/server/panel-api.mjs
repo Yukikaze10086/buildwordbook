@@ -322,7 +322,20 @@ async function runAction(context, action, body, config) {
  *   · **不带 action** → 面板 `loadBook()` 的快照通道（2.0 的 `{ok,route,worldbook,products,…}`）；
  *   · 带 action        → 只读动作，与 POST 同一条链。
  */
+/** 从 request 的 URL 上取 query（真实客户端的 GET 就是 `?sessionId=…&cwd=…&group=…`）。 */
+function queryOf(request) {
+  const url = request?.url ?? request?.request?.url
+  if (typeof url !== 'string') return {}
+  try {
+    return Object.fromEntries(new URL(url, 'http://localhost').searchParams.entries())
+  } catch {
+    return {}
+  }
+}
+
 export async function handlePanelRequest({ method = 'GET', body = {}, request = null, config, sessions = null } = {}) {
+  // query 当兜底、body 优先：GET 没有 body，POST 走 body
+  body = { ...queryOf(request), ...(body && typeof body === 'object' ? body : {}) }
   const verb = String(method || 'GET').toUpperCase()
   const raw = String(body?.action ?? '').trim()
   const warnings = []

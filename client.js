@@ -1061,6 +1061,9 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       const [prodTab, setProdTab] = React.useState('book')
       /** 运行方案里选的目标组（任务书按它出，并把会话绑过去） */
       const [runGroup, setRunGroup] = React.useState(null)
+      /** 世界书页的四个格 + 当前"看哪个组"（只看，不改当前组） */
+      const [wbTab, setWbTab] = React.useState('book')
+      const [wbGid, setWbGid] = React.useState(null)
       const [prompt, setPrompt] = React.useState('')
       const [promptTouched, setPromptTouched] = React.useState(false)
       /* bookPath / setBookPath 随「校验并渲染」输入框一起移除（v1.6.4）——
@@ -1342,6 +1345,45 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
       React.useEffect(() => {
         void loadPipeline()
       }, [loadPipeline])
+
+      /**
+       * 世界书页按「看哪个组」取数：
+       *   · 世界书 / 思维导图 / 知识图谱 → GET 快照（带 group 参数，服务端按那个组的成品目录算）
+       *   · 设定条目 → list_shortdocs（带 group，服务端按该组 设定条目/<组>/ 扫）
+       */
+      React.useEffect(() => {
+        if (view !== 'book') return
+        let alive = true
+        const gid = wbGid ?? (result.group?.gid ?? null)
+        ;(async () => {
+          try {
+            const sid = sidOf()
+            const parts = [`sessionId=${encodeURIComponent(sid ?? '')}`]
+            if (workspaceRef.current) parts.push(`cwd=${encodeURIComponent(workspaceRef.current)}`)
+            if (gid) parts.push(`group=${encodeURIComponent(gid)}`)
+            const res = await fetch(`${ROUTE}?${parts.join('&')}`, { headers: { accept: 'application/json' } })
+            const data = await res.json()
+            if (!alive) return
+            setWorldbook(data?.worldbook ?? null)
+            setProducts(data?.products ?? null)
+            setHostVersion(typeof data?.version === 'string' ? data.version : null)
+          } catch {
+            if (alive) {
+              setWorldbook(null)
+              setProducts(null)
+            }
+          }
+          const docsData = await callAction('list_shortdocs', { group: gid ?? undefined, cwd: workspaceRef.current ?? undefined }, sidOf())
+          if (!alive) return
+          const r = docsData?.result ?? {}
+          setDocsTree(r.tree ? { ...r.tree, docsDir: r.docsDir ?? null, exists: r.exists !== false } : { total: 0, categories: [], docsDir: null, exists: true })
+          setDocFile(null)
+        })()
+        return () => {
+          alive = false
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [view, wbTab, wbGid])
 
       /**
        * 区域2 的进度心跳（每 3 秒）：只读、很便宜（几个 stat + 两个 COUNT）。
@@ -1728,7 +1770,16 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         h('span', { className: 'wb-title' }, h('span', { className: 'wb-dot' }), displayName(hostVersion)),
         h('span', { style: { flex: 1 } }),
         h('button', { className: 'wb-btn', disabled: busy !== null, title: '重查工作区状态与成品', onClick: () => void refresh() }, '刷新'),
-        // 「世界书 / 思维导图」两个视图入口已并入 ③ 产出区的四格（用户 2026-11-25 第 5 条）
+        h(
+          'button',
+          {
+            className: `wb-btn${view === 'book' ? ' primary' : ''}`,
+            disabled: busy !== null,
+            title: view === 'book' ? '再点一次返回流程' : '浏览产物：世界书 / 设定条目 / 思维导图 / 知识图谱',
+            onClick: () => toggleView('book'),
+          },
+          '世界书',
+        ),
         h(
           'button',
           {
@@ -1900,308 +1951,268 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
        * 面板仍然只读：没有输入框、没有保存。要改就跟 agent 说，
        * 那一侧走带 `reason` 的写动作，改动才会进台账。
        */
-      if (view === 'book' && fileMode) {
-        const d = docFile
-        const textLines = d?.text ? d.text.split(/\r?\n/) : []
-
-        /**
-         * 目录树（「打开目录」才显示）。
-         *
-         * 数据来自 `list_shortdocs` 服务端算好的 `tree` —— 面板只负责画，
-         * 不自己分组排序（那份逻辑在 `test/shortdocs-tree.mjs` 里被钉着，只能有一份）。
-         *
-         * 版式上刻意做成**一块独立的面板**（边框 + 表头 + 分类横线 + 条目左竖线）：
-         * 之前它复用通用列表样式，和正文的弱化文本几乎同质，用户分不清哪是目录、哪是正文，
-         * 27 条条目也互相粘在一起认不出来。
-         */
-
-        const fileHeader = d
-          ? h(
-              'div',
-              { key: 'fh', className: 'wb-field', style: { marginBottom: '6px' } },
-              h('div', { className: 'wb-meta' }, d.relPath ?? d.fileName ?? ''),
-              h(
-                'div',
-                { className: 'wb-toolbar', style: { marginTop: '4px' } },
-                h(
-                  'button',
-                  { className: 'wb-btn', disabled: busy !== null, onClick: () => void openFile(d.file, '打开条目文档') },
-                  '用编辑器打开',
-                ),
-                h(
-                  'button',
-                  { className: 'wb-btn', disabled: busy !== null, onClick: () => void copy(`docfile:${d.fileName}`, d.file ?? '') },
-                  copyLabel(`docfile:${d.fileName}`, '复制路径'),
-                ),
-              ),
-              h(
-                'div',
-                { className: 'wb-hint' },
-                `${d.categoryName ?? ''}${d.sectionPath?.length ? `｜${d.sectionPath.join('｜')}` : ''}` +
-                  ` · ${d.lines ?? 0} 行 · ${d.chars ?? 0} 字` +
-                  (d.mtime ? ` · 改于 ${String(d.mtime).slice(0, 19)}` : ''),
-              ),
-            )
-          : null
-
-        /**
-         * 正文：**按块排版**，不再是一整篇带行号的 `pre`。
-         *
-         * 为什么改：整篇 `pre` 加上 `52vh` 上限，读一篇长的（比如天使 196 行）
-         * 要在一小块区域里滚半天，而且"第几行"混在正文里更花眼。
-         * 现在按「条目名 / 子条目 / 字段」分块，行区间收成右上角徽标 —
-         * 要改哪块，直接说徽标上那个「第几行到第几行」。
-         *
-         * 底下仍保留一个折叠的「原文（带行号）」：需要逐字核对时用它。
-         */
-        const blocks = d ? splitDocBlocks(d.text ?? '') : []
-
-        const body = d
-          ? h(
-              'div',
-              { key: 'body', className: 'wb-fileBody' },
-              ...blocks.map((b, i) => renderDocBlock(b, `b${i}`)),
-              h(
-                Fold,
-                { key: 'raw', style: { marginTop: '12px' }, summary: '原文（带行号）—— 需要逐字核对时展开' },
-                h(
-                  'pre',
-                  { className: 'wb-canon', style: { marginTop: '6px', whiteSpace: 'pre-wrap' } },
-                  textLines.map((line, i) => `${String(i + 1).padStart(4, ' ')} │ ${line}`).join('\n'),
-                ),
-              ),
-            )
-          : h(
-              'div',
-              { className: 'wb-empty', key: 'empty' },
-              docsBusy ? '读取中…' : (docsErr ?? '还没有选中文件。点「打开目录」，在目录里选一个条目。'),
-            )
-
-        return h(
-          'div',
-          { className: 'wb-root', ref: rootRef },
-          h('style', null, CSS),
-          header,
-          /** 顶部卡片：第一行「返回世界书 / 刷新世界书」，第二行常驻的目录下拉。 */
-          h('div', { className: 'wb-topCard' }, viewBar, docSelect),
-          /**
-           * `wb-fill` = 这个视图**自己滚**，正文区 `flex:1` 吃掉剩余高度。
-           * 不加它的话 `.wb-body` 会整体滚动，正文永远只有 `maxHeight` 那么高
-           * —— 那正是"只占三分之二"的原因。
-           */
-          h('div', { className: 'wb-body wb-fill' }, h('div', { className: 'wb-fileView' }, fileHeader, body)),
-        )
-      }
-
-
+      /* ------------------- 世界书页（四个格，每格自带「选哪个组」 ------------------- */
+      /**
+       * 用户 2026-11-25 第 5 条（重做）：顶部只剩「刷新 / 世界书 / 设置」。
+       * 「世界书」页里有四个格，**每格自带一个选择器**：
+       *   世界书   → 选择世界书（按组，选哪个组就看那个组的成品）
+       *   设定条目 → 选择世界书（映射到该组的 设定条目/<组>/）+ 目录（旧的目录下拉）
+       *   思维导图 → 选择思维导图（按组）
+       *   知识图谱 → 选择知识图谱（按组）
+       * 选择器只影响"看哪一份"，不改当前组、不影响写入落点。
+       */
       if (view === 'book') {
-        const sections = worldbook?.sections ?? []
-        const entryCount = sections.reduce((n, s) => n + (s.entries?.length ?? 0), 0)
-        const wbFiles = products?.worldbook ?? null
-        return h(
-          'div',
-          { className: 'wb-root', ref: rootRef },
-          h('style', null, CSS),
-          header,
-          /**
-           * 顶部卡片在**两个页面都一样**：第一行「查看/返回 · 刷新」，第二行常驻的
-           * 「打开目录」下拉（用户要求：没点过设定集也要在）。
-           */
-          h('div', { className: 'wb-topCard' }, viewBar, docSelect),
+        /** 高级功能开关（决定导图/图谱格能不能点） */
+        const mindmapOn = result.features?.mindmap === true
+        const graphOn = result.features?.graph === true
+        const gp = Array.isArray(result.groupProducts) ? result.groupProducts : []
+        const viewGid = wbGid ?? (result.group?.gid ?? null) ?? gp[0]?.gid ?? '00'
+        const viewGroup = gp.find((g) => g.gid === viewGid) ?? null
+        const groupSelect = (value, onChange, suffix = '') =>
           h(
-            'div',
-            { className: 'wb-body' },
-            // 用户要求删掉这一排：「打开世界书.html」「打开预览」以及成品路径。
-            // 成品在 ③ 产出的「世界书 → 导出文件」里已经能打开，这里重复一份只是噪音。
-            !worldbook
-              ? h('div', { className: 'wb-empty' }, '还没有可查看的世界书。', h('br'), '走完流程、agent 撰写正文、脚本校验渲染后，这里会出现内容。')
-              : h(
-                  'div',
-                  null,
-                  h('div', { className: 'wb-meta' }, `${worldbook.title ?? ''} · 设定域 ${sections.length} · 条目 ${entryCount}`),
-                  sections.map((s, si) =>
-                    h(
-                      'section',
-                      { key: si },
-                      h('h3', { className: 'wb-secName' }, s.name ?? `第 ${si + 1} 节`),
-                      (s.entries ?? []).map((e, ei) => {
-                        // 两套条目模型并存：四段式（名称/简介/详情/来源·引用·AI补充）与四层式（canonical + 引用索引）
-                        const fourPart =
-                          e.detail !== undefined || e.summary !== undefined || Array.isArray(e.sources)
-                        return h(
-                          'article',
-                          { className: 'wb-entry', key: ei },
-                          /**
-                           * 整本视图里的条目名**可点** → 切到「只看单文件」并打开对应的 txt。
-                           *
-                           * 匹配方式：成品里的条目名（`e.title`）与磁盘条目文档的 `entryName` 同名 ——
-                           * 因为两者本来就是同一个东西（`# 条目名` 那份条目文档派生出来的）。
-                           * 找不到就明说没找到，**不要**静默无反应（v1.6.5 那个坑）。
-                           */
-                          h(
-                            'h4',
-                            { className: 'wb-zoneHead' },
-                            h(
-                              'button',
-                              {
-                                className: 'wb-secItem',
-                                style: { padding: 0, width: 'auto' },
-                                disabled: busy !== null,
-                                title: '切到「只看单文件」并打开这篇条目文档',
-                                onClick: () => {
-                                  const title = e.title ?? e.key ?? ''
-                                  const pool = (docsTree?.categories ?? []).flatMap((c) =>
-                                    c.sections.flatMap((s) => s.entries),
-                                  )
-                                  const hit = pool.find((it) => it.entryName === title)
-                                  if (!hit) {
-                                    setNotice(`设定条目目录里没有「${title}」。先点「打开目录」读出目录，或让 agent 写好这篇。`)
-                                    return
-                                  }
-                                  setFileMode(true)
-                                  void openDoc(hit.fileName)
-                                },
-                              },
-                              e.title ?? e.key,
-                            ),
-                          ),
-                          h('div', { className: 'wb-meta' }, e.key ?? ''),
-                          fourPart
-                            ? [
-                                e.summary
-                                  ? h(
-                                      'div',
-                                      { className: 'wb-canon', key: 'sum' },
-                                      h('span', { className: 'wb-label' }, '简介'),
-                                      e.summary,
-                                    )
-                                  : null,
-                                h(
-                                  'div',
-                                  { className: 'wb-canon', key: 'detail' },
-                                  h('span', { className: 'wb-label' }, '详情'),
-                                  e.detail ?? '',
-                                ),
-                                h(
-                                  'div',
-                                  { className: 'wb-meta', key: 'src' },
-                                  `来源 ${(e.sources ?? [])
-                                    .map((s2) => s2.title ?? s2.path ?? s2.url ?? '未命名')
-                                    .join('、') || '（缺失）'}`,
-                                ),
-                                (e.quotes ?? []).length
-                                  ? h('div', { className: 'wb-meta', key: 'q' }, `引用 ${e.quotes.length} 条`)
-                                  : null,
-                                (e.aiSupplement ?? []).length
-                                  ? h('div', { className: 'wb-meta', key: 'ai' }, `AI 补充 ${e.aiSupplement.length} 条`)
-                                  : null,
-                              ]
-                            : [
-                                h(
-                                  'div',
-                                  { className: 'wb-canon', key: 'canon' },
-                                  h('span', { className: 'wb-label' }, '基准 · 来自你的设定'),
-                                  e.canonical ?? '',
-                                ),
-                                h(
-                                  'div',
-                                  { className: 'wb-meta', key: 'refs' },
-                                  `出处 ${(e.canonicalRefs ?? []).join('、') || '（缺失）'}`,
-                                ),
-                              ],
-                        )
-                      }),
-                    ),
-                  ),
-                ),
-          ),
-        )
-      }
+            'select',
+            {
+              className: 'wb-select',
+              style: { flex: 1 },
+              value,
+              disabled: busy !== null,
+              title: '选哪个组（只看，不改当前组）',
+              onChange: (ev) => onChange(ev.target.value),
+            },
+            ...(gp.length
+              ? gp.map((g) => h('option', { key: g.gid, value: g.gid }, `${g.gid} · ${g.name}${suffix ? `（${suffix}）` : ''}`))
+              : [h('option', { key: 'none', value: value }, `${value}（还没有组）`)]),
+          )
+        const tabBtn = (key, label, on = true) =>
+          h(
+            'button',
+            {
+              className: `wb-btn${wbTab === key ? ' primary' : ''}`,
+              key,
+              disabled: !on,
+              title: on ? `看${label}` : `「${label}」是高级功能，已在设置里关闭`,
+              onClick: () => setWbTab(key),
+            },
+            label,
+          )
 
-      /* ------------------------- 思维导图视图 ------------------------- */
-      if (view === 'map') {
-        const mm = products?.mindmap ?? null
-        const tree = mm?.tree ?? null
-        const cats = Array.isArray(tree?.categories) ? tree.categories : []
-        return h(
+        const bookPane = h(
           'div',
-          { className: 'wb-root', ref: rootRef },
-          h('style', null, CSS),
-          header,
+          null,
           h(
             'div',
-            { className: 'wb-body' },
-            // 用户要求删掉这一排：「打开导图.html」「打开 .md」以及成品路径。
-            // 成品在 ③ 产出的「思维导图 → 导出文件」里已经能打开，这里重复一份只是噪音。
-            !tree
-              ? h(
+            { className: 'wb-toolbar', key: 'bar' },
+            groupSelect(viewGid, (gid) => setWbGid(gid), '世界书'),
+            h('button', { className: 'wb-btn', disabled: busy !== null || !bookReady, onClick: () => void openFile(bookHtmlPath, '打开世界书') }, '打开 HTML'),
+          ),
+          !worldbook
+            ? h(
+                'div',
+                { className: 'wb-empty', key: 'empty' },
+                '这个组还没有可查看的世界书。',
+                h('br'),
+                '在 ③ 产出 里「重新生成」，或在 ② 执行里让 agent 写完后导出。',
+              )
+            : h(
+                'div',
+                { key: 'body' },
+                h(
                   'div',
-                  { className: 'wb-empty' },
-                  '还没有可查看的思维导图。',
-                  h('br'),
-                  '在 ③ 产出点「生成」即可 —— 读条目文档抬头生成，零 token。',
-                )
-              : h(
-                  'div',
-                  null,
+                  { className: 'wb-meta' },
+                  `${worldbook.title ?? ''} · 设定域 ${(worldbook.sections ?? []).length} · 条目 ${(worldbook.sections ?? []).reduce((n, s) => n + (s.entries?.length ?? 0), 0)}`,
+                ),
+                ...(worldbook.sections ?? []).map((section, si) =>
                   h(
-                    'div',
-                    { className: 'wb-meta' },
-                    `${tree.title ?? '世界书思维导图'} · 大类 ${tree.counts?.categories ?? cats.length} · 子分类 ${
-                      tree.counts?.sections ?? '—'
-                    } · 条目 ${tree.counts?.entries ?? '—'}${tree.counts?.children ? ` · 子条目 ${tree.counts.children}` : ''}`,
-                  ),
-                  h(
-                    'div',
-                    { className: 'wb-tree' },
-                    cats.map((cat, ci) =>
+                    'section',
+                    { key: si },
+                    h('h3', { className: 'wb-secName' }, section.name ?? `第 ${si + 1} 节`),
+                    ...(section.entries ?? []).map((entry, ei) =>
                       h(
-                        'div',
-                        { key: ci },
-                        h('div', { className: 'wb-treeCat' }, `${cat.name ?? cat.id ?? ''}（${cat.sections?.length ?? 0} 个子分类）`),
-                        (cat.sections ?? []).map((sec, siIndex) =>
-                          h(
-                            'div',
-                            { className: 'wb-treeSec', key: siIndex },
-                            h('div', { className: 'wb-name' }, sec.name ?? ''),
-                            (sec.entries ?? []).map((e, ei) =>
-                              h(
-                                'div',
-                                { key: ei },
-                                h('div', { className: 'wb-treeEntry' }, `· ${e.title ?? e.key ?? ''}`),
-                                (e.children ?? []).map((c, ck) =>
-                                  h('div', { className: 'wb-treeChild', key: ck }, `└ ${c.title ?? ''}`),
-                                ),
-                              ),
-                            ),
-                          ),
+                        'article',
+                        { className: 'wb-entry', key: ei },
+                        h('h4', { className: 'wb-zoneHead' }, entry.title ?? entry.key ?? ''),
+                        h('div', { className: 'wb-meta' }, entry.key ?? ''),
+                        entry.summary ? h('div', { className: 'wb-canon' }, h('span', { className: 'wb-label' }, '简介'), entry.summary) : null,
+                        h('div', { className: 'wb-canon' }, h('span', { className: 'wb-label' }, '详情'), entry.detail ?? ''),
+                        h(
+                          'div',
+                          { className: 'wb-meta' },
+                          `来源 ${(entry.sources ?? []).map((s) => s.title ?? s.path ?? s.url ?? '未命名').join('、') || '（缺失）'}` +
+                            ((entry.quotes ?? []).length ? ` · 引用 ${entry.quotes.length} 条` : '') +
+                            ((entry.aiSupplement ?? []).length ? ` · AI 补充 ${entry.aiSupplement.length} 条` : ''),
                         ),
                       ),
                     ),
                   ),
                 ),
+              ),
+        )
+
+        const docsPane = h(
+          'div',
+          null,
+          h(
+            'div',
+            { className: 'wb-toolbar', key: 'bar1' },
+            groupSelect(viewGid, (gid) => setWbGid(gid), '设定条目'),
+            h('button', { className: 'wb-btn', disabled: busy !== null || !docsDir, onClick: () => void openDir(docsDir, '打开设定条目目录') }, '打开文件夹'),
+          ),
+          // 「目录」= 旧页面里那个横跨整行的条目下拉
+          h('div', { className: 'wb-bar2 wb-bar2Fill', key: 'bar2' },
+            h(
+              'select',
+              {
+                className: 'wb-dirSelect',
+                value: docFile?.fileName ?? '',
+                disabled: busy !== null || docsBusy,
+                title: docsTree?.docsDir ? `设定条目目录：${docsTree.docsDir}` : '设定条目目录',
+                onChange: (ev) => {
+                  const fn = ev.target.value
+                  if (!fn) return
+                  void openDoc(fn)
+                },
+              },
+              h('option', { value: '' }, '目录'),
+              ...(docsTree?.categories ?? []).map((cat) =>
+                h(
+                  'optgroup',
+                  { key: `c-${cat.categoryId ?? cat.categoryName}`, label: `${cat.categoryName}（${cat.count}）` },
+                  cat.sections.flatMap((sec) =>
+                    sec.entries.map((it) =>
+                      h('option', { key: it.fileName, value: it.fileName }, `${sec.sectionName ? `${sec.sectionName}｜` : ''}${it.entryName}`),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'wb-toolbar', key: 'bar3', style: { marginTop: '6px' } },
+            h('button', { className: 'wb-btn', disabled: busy !== null || docsBusy, onClick: () => void loadDocs(), title: '重读该组的条目目录' }, '刷新目录'),
+            h('span', { className: 'wb-meta' }, `${(docsTree?.categories ?? []).reduce((n, c) => n + (c.sections ?? []).reduce((m, s) => m + (s.entries?.length ?? 0), 0), 0)} 篇`),
+            h('span', { style: { flex: 1 } }),
+            docFile?.file
+              ? h('button', { className: 'wb-btn', disabled: busy !== null, onClick: () => void openFile(docFile.file, '打开条目文档') }, '用编辑器打开')
+              : null,
+          ),
+          !docFile
+            ? h(
+                'div',
+                { className: 'wb-empty', key: 'empty' },
+                docsBusy ? '读取中…' : (docsErr ?? '还没有选中文件。用上面的「目录」选一篇。'),
+              )
+            : h(
+                'div',
+                { className: 'wb-fileView', key: 'body' },
+                h(
+                  'div',
+                  { className: 'wb-field', style: { marginBottom: '6px' } },
+                  h('div', { className: 'wb-meta' }, docFile.relPath ?? docFile.fileName ?? ''),
+                  h(
+                    'div',
+                    { className: 'wb-hint' },
+                    `${docFile.categoryName ?? ''}${docFile.sectionPath?.length ? `｜${docFile.sectionPath.join('｜')}` : ''}` +
+                      ` · ${docFile.lines ?? 0} 行 · ${docFile.chars ?? 0} 字`,
+                  ),
+                ),
+                ...splitDocBlocks(docFile.text ?? '').map((b, i) => renderDocBlock(b, `b${i}`)),
+              ),
+        )
+
+        const mapPane = h(
+          'div',
+          null,
+          h(
+            'div',
+            { className: 'wb-toolbar', key: 'bar' },
+            groupSelect(viewGid, (gid) => setWbGid(gid), '思维导图'),
+            h('button', { className: 'wb-btn', disabled: busy !== null || !(products?.mindmap?.tree), onClick: () => void openFile(mindmapPath, '打开思维导图') }, '打开 HTML'),
+          ),
+          !products?.mindmap?.tree
+            ? h(
+                'div',
+                { className: 'wb-empty', key: 'empty' },
+                '这个组还没有思维导图。',
+                h('br'),
+                mindmapOn ? '在 ③ 产出 里「重新生成」。' : '「思维导图」是高级功能，先在 ⚙ 设置 → 高级功能打开。',
+              )
+            : h(
+                'div',
+                { className: 'wb-tree', key: 'body' },
+                h(
+                  'div',
+                  { className: 'wb-meta' },
+                  `${products.mindmap.tree.title ?? '世界书思维导图'} · 大类 ${products.mindmap.tree.counts?.categories ?? '—'} · 条目 ${products.mindmap.tree.counts?.entries ?? '—'}`,
+                ),
+                ...(products.mindmap.tree.categories ?? []).map((cat, ci) =>
+                  h(
+                    'div',
+                    { key: ci },
+                    h('div', { className: 'wb-treeCat' }, `${cat.name ?? cat.id ?? ''}（${cat.sections?.length ?? 0} 个子分类）`),
+                    ...(cat.sections ?? []).map((sec, si) =>
+                      h(
+                        'div',
+                        { className: 'wb-treeSec', key: si },
+                        h('div', { className: 'wb-name' }, sec.name ?? ''),
+                        ...(sec.entries ?? []).map((entry, ei) => h('div', { className: 'wb-treeEntry', key: ei }, entry.title ?? entry.key ?? '')),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+        )
+
+        const graphPane = h(
+          'div',
+          null,
+          h(
+            'div',
+            { className: 'wb-toolbar', key: 'bar' },
+            groupSelect(viewGid, (gid) => setWbGid(gid), '知识图谱'),
+            h(
+              'button',
+              { className: 'wb-btn', disabled: busy !== null || viewGroup?.graph !== true, onClick: () => void openFile(`${String(viewGroup?.resultsDir ?? '').split('\\').join('/')}/知识图谱.html`, '打开知识图谱') },
+              '打开 HTML',
+            ),
+          ),
+          viewGroup?.graph === true
+            ? h('div', { className: 'wb-ok', key: 'ok' }, `已生成：${relPath(viewGroup.resultsDir, workspaceRef.current)}/知识图谱.html`)
+            : h(
+                'div',
+                { className: 'wb-empty', key: 'empty' },
+                '这个组还没有知识图谱。',
+                h('br'),
+                graphOn ? '在 ③ 产出 → 知识图谱 里「重新生成」。' : '「知识图谱」是高级功能，先在 ⚙ 设置 → 高级功能打开。',
+              ),
+          h(
+            'p',
+            { className: 'wb-hint', key: 'note' },
+            '图谱是自包含 HTML（脚本派生，零 token），面板内不重绘 —— 点「打开 HTML」按关联程序打开。',
+          ),
+        )
+
+        return h(
+          'div',
+          { className: 'wb-root', ref: rootRef },
+          h('style', null, CSS),
+          header,
+          h(
+            'div',
+            { className: 'wb-tabs', key: 'tabs' },
+            tabBtn('book', '世界书'),
+            tabBtn('docs', '设定条目'),
+            tabBtn('map', '思维导图', mindmapOn || products?.mindmap?.tree != null),
+            tabBtn('graph', '知识图谱', graphOn || viewGroup?.graph === true),
+          ),
+          h(
+            'div',
+            { className: 'wb-body' },
+            notice ? h('div', { className: 'wb-warn', key: 'notice' }, notice) : null,
+            wbTab === 'book' ? bookPane : wbTab === 'docs' ? docsPane : wbTab === 'map' ? mapPane : graphPane,
           ),
         )
       }
-
-      /* ------------------------- 设置视图 ------------------------- */
-      /**
-       * 设置视图（v1.6.9 **整段重建**）。
-       *
-       * 为什么重建而不是继续打补丁：之前连续几次「插入 + 补括号」把结构改坏过
-       * （后面的卡片整张不渲染，甚至把流程视图删掉）。按台账 §三-⑤ ——
-       * 改坏了就回退重做、一次只改一处 —— 这里直接换掉整块。
-       *
-       * 五张卡（用户给定的顺序，也就是下面 settingsCards 的书写顺序）：
-       *   ① 高级设置        —— 四个**可折叠**开关，各自带着它名下的控件
-       *   ② 世界书生成提示词
-       *   ③ 路径与维护
-       *   ④ 版本迁移
-       *   ⑤ 工作日志        —— 校验报告 + 本轮增量 + 阶段记录（三合一）
-       *
-       * ⚠️ 卡片顺序 = 数组顺序（`sortCards` 会核对一次并 console.warn）。
-       * 不要再引入 CSS `order`：那条路验不到，见 `sortCards` 的说明。
-       */
       if (view === 'settings') {
         /**
          * ⚙ 设置（2.1 版）：四组，顺序固定 —— **提示词 → 普通设置 → 高级设置 → 其他**（用户本轮要求）。
@@ -2828,7 +2839,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
                                     {
                                       className: 'wb-select',
                                       title: '这条来源的角色 —— 决定它算用户侧还是 AI 侧（「用户原文」只能用用户侧）',
-                                      value: roles[entry.id] ?? entry.role ?? 'unknown',
+                                      value: roles[entry.id] ?? (ROLE_OPTIONS.some(([v]) => v === entry.role) ? entry.role : 'user-material'),
                                       onChange: (ev) => setRoles((r) => ({ ...r, [entry.id]: ev.target.value })),
                                     },
                                     ROLE_OPTIONS.map(([value, label]) => h('option', { key: value, value }, label)),
@@ -2961,7 +2972,23 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
           'div',
           { className: 'wb-grid' },
           h('div', { className: 'wb-k', key: 'k1' }, '组名'),
-          h('div', { className: 'wb-v', key: 'v1' }, currentGid ? `${currentGid} · ${result.group?.name ?? '（默认组）'}` : '（默认组）'),
+          h(
+            'div',
+            { className: 'wb-v', key: 'v1' },
+            // 一个控件两用：显示当前组 + 选择这次任务的目标组（用户要求复用）
+            h(
+              'select',
+              {
+                className: 'wb-select',
+                style: { width: '100%' },
+                value: runGroup ?? currentGid ?? '',
+                disabled: busy !== null,
+                title: '显示当前组；选别的组 = 这次任务书按那个组出（生成时会把会话绑过去）',
+                onChange: (ev) => setRunGroup(ev.target.value),
+              },
+              ...runGroupOptions.map((g) => h('option', { key: g.gid, value: g.gid }, `${g.gid} · ${g.name}`)),
+            ),
+          ),
           h('div', { className: 'wb-k', key: 'k2' }, '时段'),
           h(
             'div',
@@ -3042,23 +3069,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
             h('span', null, h('strong', null, label), h('span', { className: 'wb-choiceTone' }, desc)),
           ),
         ),
-        // 目标组：以组执行时任务书按这个组出，并把会话绑过去（产物才会落进该组目录）
-        h(
-          'div',
-          { className: 'wb-toolbar', style: { marginTop: '8px' } },
-          h('span', { className: 'wb-k' }, '目标组'),
-          h(
-            'select',
-            {
-              className: 'wb-select',
-              value: runGroup ?? currentGid ?? '',
-              disabled: busy !== null,
-              title: '任务书按这个组出；生成时会把当前会话绑到该组，条目写进 设定条目/<组目录>/',
-              onChange: (ev) => setRunGroup(ev.target.value),
-            },
-            ...runGroupOptions.map((g) => h('option', { key: g.gid, value: g.gid }, `${g.gid} · ${g.name}`)),
-          ),
-        ),
+        // 目标组已经并进「执行概览 → 组名」那一格（一个控件两用）
         h(
           'div',
           { className: 'wb-toolbar', style: { marginTop: '6px' } },
@@ -3292,31 +3303,12 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
             ),
           )
 
-      // ── ③ 产出（用户 2026-11-25 第 5 条：四个格，思维导图并进来；未开的高级功能置灰） ──
+      // ── ③ 产出（用户 2026-11-25 第 6 条：恢复原有形态 —— 三行入口） ──
       //
-      // 四个格：**世界书 / 设定条目 / 思维导图 / 知识图谱**。
-      // · 世界书、设定条目 始终可用；
-      // · 思维导图 要 features.mindmap、知识图谱 要 features.graph，没开就置灰并说明去哪开；
-      // · 有组文件时，右侧多一个「产出组」下拉 —— 直接在这些组的成品之间切换，
-      //   不用回 ① 去改当前组（只读，切换不影响写入落点）。
-      const groupProducts = Array.isArray(result.groupProducts) ? result.groupProducts : []
-      const mindmapOn = result.features?.mindmap === true
-      const graphOn = result.features?.graph === true
-      const prodTabs = [
-        ['book', '世界书', true],
-        ['docs', '设定条目', true],
-        ['map', '思维导图', mindmapOn],
-        ['graph', '知识图谱', graphOn],
-      ]
-      const prodGid = result._prodGid ?? currentGid
-      const prod =
-        groupProducts.find((g) => g.gid === prodGid) ??
-        groupProducts.find((g) => g.gid === currentGid) ??
-        groupProducts[0] ??
-        null
-      const prodFile = (name) => (prod?.resultsDir ? `${String(prod.resultsDir).split('\\').join('/')}/${name}` : null)
-      const canRegenerate = !prod || prod.gid === currentGid
-
+      // 「浏览」搬去顶部「世界书」页了（四个格 + 各自的组选择器），所以这一格只做**生产动作**：
+      //   世界书 / 思维导图 / 条目文档（与 AI文库 合并，只给快速打开窗口）。
+      // 高级功能没开时，对应行的「重新生成」置灰并写明去哪开。
+      const mindmapOn2 = result.features?.mindmap === true
       const produce = (action, extra = {}) => async () => {
         const data = await run(action, extra)
         const p = pickPayload(data) ?? {}
@@ -3328,13 +3320,17 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         void refresh()
         return true
       }
-
       const regenerateBook = async () => {
         if (!(await produce('merge_docs')())) return false
         return produce('export_docs')()
       }
+      const outBtn = (label, opts = {}) =>
+        h(
+          'button',
+          { className: `wb-btn${opts.primary ? ' primary' : ''}`, key: label, disabled: busy !== null || opts.disabled === true, title: opts.reason ?? undefined, onClick: opts.onClick },
+          label,
+        )
 
-      /** 条目文档的快速打开窗口（列 设定条目/ 下的 txt，点一条用编辑器打开） */
       const quickDocs = (() => {
         if (!docsQuickOpen) return null
         const rows = []
@@ -3358,143 +3354,79 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
         return h('div', { className: 'wb-list', key: 'qwin', style: { marginTop: '6px' } }, ...rows)
       })()
 
-      const prodBody = (() => {
-        if (prodTab === 'docs') {
-          return [
-            h(
-              'div',
-              { className: 'wb-toolbar', key: 'bar' },
-              h(
-                'button',
-                {
-                  className: 'wb-btn primary',
-                  disabled: busy !== null || !docsDir,
-                  title: '列出 设定条目/ 下的 txt，点一条用编辑器打开（它不是"导出"，写完就已经在盘上了）',
-                  onClick: () => {
-                    setDocsQuickOpen((v) => !v)
-                    if (!docsTree) void loadDocs()
-                  },
-                },
-                docsQuickOpen ? '收起窗口' : '快速打开',
-              ),
-              h('button', { className: 'wb-btn', key: 'dir', disabled: busy !== null || !docsDir, onClick: () => void openDir(docsDir, '打开设定条目目录') }, '打开目录'),
-            ),
-            h(
-              'div',
-              { className: 'wb-hint', key: 'desc' },
-              `agent 写完条目，txt 就已经在 ${relPath(docsDir, workspaceRef.current)}/ 里了（当前组 ${currentGid ?? '—'}）；这里是取用窗口，不是导出。`,
-            ),
-            quickDocs,
-          ]
-        }
-        const spec =
-          prodTab === 'book'
-            ? { name: '世界书', file: '世界书.html', exists: prod?.book === true, onMake: regenerateBook, onOpen: () => void openFile(prodFile('世界书.html'), '打开世界书') }
-            : prodTab === 'map'
-              ? { name: '思维导图', file: '世界书思维导图.html', exists: prod?.mindmap === true, onMake: () => produce('mindmap')(), onOpen: () => void openFile(prodFile('世界书思维导图.html'), '打开思维导图') }
-              : { name: '知识图谱', file: '知识图谱.html', exists: prod?.graph === true, onMake: () => produce('export', { kind: 'graph' })(), onOpen: () => void openFile(prodFile('知识图谱.html'), '打开知识图谱') }
-        const off = (prodTab === 'map' && !mindmapOn) || (prodTab === 'graph' && !graphOn)
-        return [
+      zones.push(
+        h(
+          Zone,
+          { key: 'out', title: '③ 产出' },
+          // 世界书
           h(
             'div',
-            { className: 'wb-out', key: 'row' },
-            h(
-              'div',
-              { className: 'wb-outTitle', key: 'title' },
-              `${spec.name}：`,
-              h('span', { className: spec.exists ? 'st ok' : 'st' }, spec.exists ? '已生成' : '无'),
-            ),
-            h(
-              'button',
-              { className: 'wb-btn primary', key: 'get', disabled: busy !== null || !spec.exists, title: spec.exists ? '按关联程序打开' : '尚未生成', onClick: spec.onOpen },
-              '打开',
-            ),
-            h('div', { className: 'wb-outDesc', key: 'desc' }, prod ? `产出组 ${prod.gid} · ${prod.name}` : '还没有成品目录'),
-            prodTab === 'book' || prodTab === 'map'
-              ? h(
-                  'button',
-                  {
-                    className: 'wb-btn',
-                    key: 'view',
-                    disabled: busy !== null || (prodTab === 'map' && !mindmapOn),
-                    title: '不打开文件，直接在面板里读',
-                    onClick: () => toggleView(prodTab === 'book' ? 'book' : 'map'),
-                  },
-                  '在面板里看',
-                )
-              : null,
+            { className: 'wb-out', key: 'book' },
+            h('div', { className: 'wb-outTitle', key: 't' }, '世界书：', h('span', { className: bookReady ? 'st ok' : 'st' }, bookReady ? '已生成' : '无')),
+            h('button', { className: 'wb-btn primary', key: 'open', disabled: busy !== null || !bookReady, title: !bookReady ? '尚未生成' : '按关联程序打开', onClick: () => void openFile(bookHtmlPath, '打开世界书') }, '打开'),
+            h('div', { className: 'wb-outDesc', key: 'd' }, '最终交付物，单文件 HTML，可离线打开、直接分享。'),
             h(
               'button',
               {
                 className: 'wb-btn',
                 key: 'make',
-                disabled: busy !== null || off || docsCount === 0 || !canRegenerate,
-                title: off
-                  ? '这项是高级功能，先去 ⚙ 设置 → 高级功能打开'
-                  : !canRegenerate
-                    ? `当前组不是 ${prod?.gid}：先回 ① 切到该组再生成`
-                    : docsCount === 0
-                      ? '条目文档为 0 篇'
-                      : `重新生成${spec.name}`,
-                onClick: () => void spec.onMake(),
+                disabled: busy !== null || docsCount === 0,
+                title: docsCount === 0 ? '条目文档为 0 篇' : '融合 + 导出（零 token，脚本派生）',
+                onClick: async () => {
+                  if (await regenerateBook()) openFolderSoon(outDir, '世界书 HTML')
+                },
               },
               '重新生成',
             ),
-            off
-              ? h(
-                  'div',
-                  { className: 'wb-hint', key: 'why' },
-                  `这是高级功能，当前关闭。去 ⚙ 设置 → 高级功能 打开「${spec.name}」，agent 才调得到、这里才生得出来。`,
-                )
-              : null,
+            bookHtmlPath ? h('div', { className: 'wb-outPath', key: 'p', title: bookHtmlPath }, relPath(bookHtmlPath, workspaceRef.current)) : null,
           ),
-        ]
-      })()
-
-      zones.push(
-        h(
-          Zone,
-          { key: 'out', title: '③ 产出' },
-          // 四个格（未启用高级功能的置灰）
+          // 思维导图
           h(
             'div',
-            { className: 'wb-toolbar', key: 'tabs' },
-            ...prodTabs.map(([key, label, on]) =>
-              h(
-                'button',
-                {
-                  className: `wb-btn${prodTab === key ? ' primary' : ''}`,
-                  key,
-                  disabled: !on,
-                  title: on ? `看${label}` : `「${label}」是高级功能，已在设置里关闭`,
-                  onClick: () => setProdTab(key),
+            { className: 'wb-out', key: 'map' },
+            h('div', { className: 'wb-outTitle', key: 't' }, '思维导图：', h('span', { className: outputs.mindmap ? 'st ok' : 'st' }, outputs.mindmap ? '已生成' : '无')),
+            h('button', { className: 'wb-btn primary', key: 'open', disabled: busy !== null || !outputs.mindmap, onClick: () => void openFile(mindmapPath, '打开思维导图') }, '打开'),
+            h('div', { className: 'wb-outDesc', key: 'd' }, '竖版自包含 HTML，另有 .md 与 .json。'),
+            h(
+              'button',
+              {
+                className: 'wb-btn',
+                key: 'make',
+                disabled: busy !== null || docsCount === 0 || !mindmapOn2,
+                title: !mindmapOn2 ? '「思维导图」是高级功能，先去 ⚙ 设置 → 高级功能打开' : docsCount === 0 ? '条目文档为 0 篇' : '重新生成思维导图',
+                onClick: async () => {
+                  if (await produce('mindmap')()) openFolderSoon(outDir, '思维导图')
                 },
-                label,
-              ),
+              },
+              '重新生成',
             ),
-            h('span', { style: { flex: 1 } }),
-            // 有组文件才出现「产出组」切换（只读，不改写入落点）
-            groupProducts.length > 1
-              ? h(
-                  'select',
-                  {
-                    className: 'wb-select',
-                    value: prod?.gid ?? '',
-                    disabled: busy !== null,
-                    title: '在不同组的成品之间切换（只影响"打开哪个"）',
-                    onChange: (ev) => setState((s) => ({ ...s, result: { ...s.result, _prodGid: ev.target.value } })),
-                  },
-                  ...groupProducts.map((g) =>
-                    h(
-                      'option',
-                      { key: g.gid, value: g.gid },
-                      `${g.gid} · ${g.name}${g.book || g.mindmap || g.graph ? '' : '（无成品）'}`,
-                    ),
-                  ),
-                )
-              : null,
+            !mindmapOn2 ? h('div', { className: 'wb-hint', key: 'off' }, '高级功能「思维导图」当前关闭。') : null,
+            mindmapPath ? h('div', { className: 'wb-outPath', key: 'p', title: mindmapPath }, relPath(mindmapPath, workspaceRef.current)) : null,
           ),
-          ...prodBody,
+          // 条目文档 + AI文库（合并成一行，只提供取用窗口）
+          h(
+            'div',
+            { className: 'wb-out', key: 'docs' },
+            h('div', { className: 'wb-outTitle', key: 't' }, '条目文档 / AI文库：', h('span', { className: docsCount ? 'st ok' : 'st' }, docsCount ? `${docsCount} 篇` : '无')),
+            h(
+              'button',
+              {
+                className: 'wb-btn primary',
+                key: 'open',
+                disabled: busy !== null || !docsDir,
+                title: '列出 设定条目/ 下的 txt，点一条用编辑器打开（写完就已经在盘上了，不是导出）',
+                onClick: () => {
+                  setDocsQuickOpen((v) => !v)
+                  if (!docsTree) void loadDocs()
+                },
+              },
+              docsQuickOpen ? '收起窗口' : '快速打开',
+            ),
+            h('div', { className: 'wb-outDesc', key: 'd' }, 'agent 写完条目，txt 就已经在 工作区/设定条目/ 里了；这里是取用窗口。'),
+            h('button', { className: 'wb-btn', key: 'dir', disabled: busy !== null || !docsDir, onClick: () => void openDir(docsDir, '打开设定条目目录') }, '打开目录'),
+            h('div', { className: 'wb-hint', key: 'ai' }, 'AI文库：2.1 不生成（2.0 的导航包属死码）。要交给外部 AI，直接把 设定条目/ 或 成品/世界书.json 给它。'),
+            quickDocs,
+          ),
         ),
       )
       return h(
