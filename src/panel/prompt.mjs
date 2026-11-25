@@ -54,13 +54,15 @@ export function composePrompt({ prompt = '', promptTags = [] } = {}) {
 /** 任务书里那段「本次口径」：七个语义开关 → 一句句能照做的事。 */
 export function settingsContract(settings = {}) {
   const lines = []
+  // 引用总闸关掉 → 两条引用要求一起失效（子项各自的开关保留，重新打开即恢复）
+  const citing = settings.citeEnabled !== false
   lines.push(
-    settings.useUserSource === false
+    !citing || settings.useUserSource === false
       ? '本工作区**不要求**溯源：可以不写「用户原文：」。'
       : '本工作区**要求**溯源：每条设定的「用户原文：」里至少一个定位符（相对路径，可带 `#起-止`）。',
   )
   lines.push(
-    settings.useAiSupplement === false
+    !citing || settings.useAiSupplement === false
       ? '**不要**写「AI 补充：」；拿不准的内容不要进正文。'
       : 'AI 引入的内容一律写进「AI 补充：」，按 `整理 / 扩写 / 推理` 标明口径。',
   )
@@ -73,5 +75,7 @@ export function settingsContract(settings = {}) {
   if (settings.graph === true) lines.push('收尾跑 `wb_graph{action:"link"}` 补关系，再 `wb_graph{action:"export"}` 出图谱。')
   if (settings.evolution === true) lines.push('有明确时间戳的条目，跑 `wb_evolution{sid}` 出演变时间线。')
   if (settings.strictValidate === true) lines.push('收尾跑 `wb_validate{scope:"chapter", strictness:"strict"}`，按 `workOrder` 修到 0 错。')
+  if (settings.unrestricted === true)
+    lines.push('**放开限制**：允许你以任何自己认为方便的形式操作 wb_* 工具与工作区文件（含直接读写 txt / 改台账），不必拘泥于默认流程；出错自负。')
   return lines
 }

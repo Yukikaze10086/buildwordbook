@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.30'
+    const CLIENT_BUILD = '2026-11-25.31'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -94,6 +94,8 @@ window.__ModuleLoader__.load({
     const COPY_LAUNCH = 'launch'
     const COPY_WORKORDER = 'workorder'
     const COPY_PROMPT = 'prompt'
+/** 2026-11-26：产出区的「设定校验」卡复制的那段指令 */
+const COPY_VERIFY = 'verify'
 
     /**
      * 来源角色（与 Host 侧 src/manifest.mjs 的 SOURCE_ROLES 一一对应）。
@@ -166,7 +168,7 @@ window.__ModuleLoader__.load({
 .wb-btn:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
 .wb-btn:disabled{cursor:default;color:var(--dsw-alias-label-quaternary)}
 /* 键盘可达：焦点必须看得见（控件类——输入/下拉——的焦点环在 CSS 末尾的控件规范里，不在这里重复） */
-.wb-btn:focus-visible,.wb-switch:focus-within{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.wb-btn:focus-visible{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
 .wb-btn.primary{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}
 .wb-btn.primary:disabled{border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-quaternary)}
 .wb-btn.big{height:32px;flex:1;font:var(--dsw-font-xs-13)}
@@ -246,7 +248,7 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-pathRel{color:var(--dsw-alias-label-quaternary);font:var(--dsw-font-xxxs-11);word-break:break-all;text-align:right;max-width:150px}.wb-inlineNum{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxxs-11)}
 /* 设置项一行 = 普通开关（2026-11-26 第二次修正）：
    这些项没有"可展开的内容"，一句说明而已，所以不再是折叠控件。
-   样式就用 .wb-switch（勾选框 + 标题 + 说明），与其它开关完全一致。 */
+   样式统一用 .wb-led（指示灯 + 轨道滑块 + 标题/说明）。 */
 .wb-numInput{width:90px} /* 尺寸与字号由 CSS 末尾的控件规范统一 */
 @media (max-width:560px){.wb-actions.wb-four{grid-template-columns:repeat(2,1fr)}}
 /* 勾选清单**并入**「扫描并生成清单」控件：用左侧竖线表示它挂在上面那排控件下，
@@ -263,11 +265,61 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-treeChild{margin:1px 0 1px 26px;color:var(--dsw-alias-label-secondary)}
 /* ── 设置视图：卡片式排版，控件一行一类，留白一致（用户要求「便于操作、简洁美观」）── */
 .wb-cards{display:flex;flex-direction:column;gap:10px}
-/* 设置页的卡片 = 折叠面板（2026-11-26 重写）：外观仍是卡片，但头/体/箭头都走 .wb-dd 那套规范 */
-.wb-dd.card{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background-color:var(--dsw-alias-bg-layer-1)}
-.wb-dd.card>.wb-ddHead{padding:8px 12px;font:var(--dsw-font-xs-13);font-weight:600;border-radius:var(--dsw-radius-sm)}
-.wb-dd.card>.wb-ddBody{padding:8px 12px 10px;border-top:.5px solid var(--dsw-alias-border-l3);max-height:none;overflow:visible}
-.wb-cardHint{margin:8px 0 0;color:var(--dsw-alias-label-quaternary);font:var(--dsw-font-xxxs-11);line-height:1.65}
+/* 设置卡片：**填充底色** + 高可读正文（2026-11-26 用户要求） */
+.wb-dd.card{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);
+  background-color:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
+.wb-dd.card>.wb-ddHead{padding:9px 12px;font:var(--dsw-font-xs-13);font-weight:600}
+.wb-dd.card>.wb-ddBody{padding:10px 12px 12px;border-top:.5px solid var(--dsw-alias-border-l3);max-height:none;overflow:visible}
+.wb-cardHint{margin:10px 0 0;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxxs-11);line-height:1.7}
+
+/* ── 指示灯开关（勾选项，开/关必须一眼看得出）─────────────────────────
+   · 左侧「指示灯」：关=空心灰环，开=实心亮灯 + 微光
+   · 中间「轨道 + 滑块」：关=灰轨滑块在左，开=主色轨滑块在右
+   · 右侧标题 + 一句说明；危险项（放开限制）开启时灯与轨道变红
+   ───────────────────────────────────────────────────────────────── */
+.wb-led{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:var(--dsw-radius-sm);
+  border:.5px solid var(--dsw-alias-border-l3);background-color:var(--dsw-alias-bg-layer-1);
+  color:var(--dsw-alias-label-secondary);cursor:pointer;transition:border-color .12s,background-color .12s}
+.wb-led+.wb-led{margin-top:6px}
+.wb-led:hover{border-color:var(--dsw-alias-state-business-primary)}
+.wb-led:focus-within{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+/* 真勾选框藏起来（保留键盘与读屏），视觉用下面两个自绘件 */
+.wb-led>input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.wb-ledLamp{flex:none;width:10px;height:10px;border-radius:50%;background:transparent;
+  border:1px solid var(--dsw-alias-label-quaternary);box-shadow:none;transition:all .14s ease}
+.wb-led.on .wb-ledLamp{background:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary);
+  color:var(--dsw-alias-state-success-primary);box-shadow:0 0 6px currentColor}
+.wb-ledTrack{flex:none;position:relative;width:30px;height:16px;border-radius:999px;
+  background-color:var(--dsw-alias-bg-layer-3);border:.5px solid var(--dsw-alias-border-l2);transition:all .14s ease}
+.wb-ledKnob{position:absolute;top:1px;left:1px;width:12px;height:12px;border-radius:50%;
+  background-color:var(--dsw-alias-label-quaternary);transition:all .14s ease}
+.wb-led.on .wb-ledTrack{background-color:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}
+.wb-led.on .wb-ledKnob{left:15px;background-color:#fff}
+.wb-led.on .wb-ledTitle{color:var(--dsw-alias-label-primary);font-weight:600}
+.wb-ledMain{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wb-ledTitle{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}
+.wb-ledDesc{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);line-height:1.65}
+/* 危险项：开=红（与普通开区分） */
+.wb-led.danger.on{border-color:var(--dsw-alias-state-error-primary)}
+.wb-led.danger.on .wb-ledLamp{background:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary);
+  color:var(--dsw-alias-state-error-primary)}
+.wb-led.danger.on .wb-ledTrack{background-color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}
+.wb-led.on .wb-ledDesc{color:var(--dsw-alias-label-secondary)}
+.wb-led.disabled{opacity:.5;cursor:not-allowed}
+/* 引用组：父开关 + 下拉展开的两个子项 */
+.wb-ledGroup>.wb-ddHead{gap:10px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l3);
+  background-color:var(--dsw-alias-bg-layer-1)}
+.wb-ledGroup[open]>.wb-ddHead{border-bottom-left-radius:0;border-bottom-right-radius:0}
+.wb-ledGroup>.wb-ddBody{padding:6px 0 0 12px;border-top:0}
+/* 提示词注入片段：点一下进/出（开=实心） */
+.wb-injectRow{display:flex;flex-wrap:wrap;gap:6px}
+.wb-inject{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;
+  border:.5px solid var(--dsw-alias-border-l2);background-color:var(--dsw-alias-bg-layer-1);
+  color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxxs-11);cursor:pointer;transition:all .12s}
+.wb-inject:hover{border-color:var(--dsw-alias-state-business-primary)}
+.wb-inject.on{border-color:var(--dsw-alias-state-business-primary);background-color:var(--dsw-alias-state-business-primary);
+  color:#fff;font-weight:600}
+.wb-inject.on::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
 .wb-field{display:flex;flex-direction:column;gap:5px}
 .wb-field+.wb-field{margin-top:10px}
 .wb-fieldLabel{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxxs-11)}
@@ -275,13 +327,7 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-toolbar{display:flex;flex-wrap:wrap;gap:6px}
 .wb-toolbar>.wb-btn{flex:1 1 88px;min-width:0}
 /* 开关式选项行：整行可点，标题 + 一句说明 */
-.wb-switch{display:flex;align-items:center;gap:9px;padding:7px 9px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);cursor:pointer}
-.wb-switch:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.wb-switch+.wb-switch{margin-top:6px}
-.wb-switch>input{margin:0;flex:none}
-.wb-switchMain{display:flex;flex-direction:column;gap:1px;min-width:0}
-.wb-switchTitle{font:var(--dsw-font-xxs-12)}
-.wb-switchDesc{color:var(--dsw-alias-label-quaternary);font:var(--dsw-font-xxxs-11)}
+/* 旧的行开关样式已退役：勾选项统一用 .wb-led（指示灯 + 轨道滑块） */
 /* 键值表：设置里的路径与口径 */
 .wb-kv{display:grid;grid-template-columns:auto 1fr;gap:3px 8px;align-items:baseline}
 .wb-choice{display:flex;gap:6px;align-items:flex-start;margin:4px 0;padding:5px 6px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);cursor:pointer}
@@ -398,7 +444,7 @@ summary::marker{ color:#6f9bff }
 input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
 /* 只读文字压暗一档：与彩色控件拉开明度差 */
 .wb-k,.wb-hint,.wb-meta,.wb-outDesc,.wb-pathRel{ opacity:.82 }
-.wb-v,.wb-pathName,.wb-name,.wb-switchTitle{ font-weight:600 }
+.wb-v,.wb-pathName,.wb-name{ font-weight:600 }
 /* 浅色主题：同色相、更深墨色 */
 @media (prefers-color-scheme: light){
   .wb-btn{ --wb-ink:#1d4ed8; --wb-line:#1d4ed8; --wb-fill:rgba(29,78,216,.10) }
@@ -1023,6 +1069,76 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
      * `.wb-cards` 是 `display:flex; flex-direction:column`，所以 `order` 生效。
      */
     /**
+     * 指示灯开关（2026-11-26 用户指定设计）。
+     *
+     * 一行 = 指示灯 + 轨道滑块 + 标题/说明；点击整行切换。
+     * 开/关的差异是三重的：灯亮/灯灭、滑块右/左、轨道主色/灰 —— 不是只换个文字颜色。
+     * 真正的 `<input type=checkbox>` 仍然在（藏起来），键盘 Tab + 空格照样能切。
+     */
+    function LedSwitch(props) {
+      const { label, desc, checked, onChange, danger = false, disabled = false } = props
+      return h(
+        'label',
+        {
+          className: `wb-led${checked ? ' on' : ''}${danger ? ' danger' : ''}${disabled ? ' disabled' : ''}`,
+          key: label,
+          title: desc,
+        },
+        h('input', {
+          type: 'checkbox',
+          checked,
+          disabled,
+          onChange: (ev) => {
+            if (disabled) return
+            onChange(ev.target.checked)
+          },
+        }),
+        h('span', { className: 'wb-ledLamp' }),
+        h('span', { className: 'wb-ledTrack' }, h('span', { className: 'wb-ledKnob' })),
+        h(
+          'span',
+          { className: 'wb-ledMain' },
+          h('span', { className: 'wb-ledTitle' }, label),
+          desc ? h('span', { className: 'wb-ledDesc' }, desc) : null,
+        ),
+      )
+    }
+
+    /**
+     * 「开启引用」这种**有子项**的开关（2026-11-26 用户要求：可下拉展开双设置）。
+     *
+     * 与下拉/折叠块同一套 `.wb-dd` 外形；触发头左边是父开关（点它只切父项，不展开），
+     * 右边是自绘箭头（点它展开/收起两个子项）。父项关掉时子项置灰不可点。
+     */
+    function LedGroup(props) {
+      const { label, desc, checked, onChange, children } = props
+      return h(
+        'details',
+        { className: 'wb-dd wb-details wb-ledGroup', key: label },
+        h(
+          'summary',
+          {
+            className: 'wb-ddHead',
+            // 点触发头空白处=展开/收起；点开关本身不展开（开关自己有自己的点击）
+            onClick: (ev) => {
+              if (ev.target && ev.target.closest && ev.target.closest('.wb-led')) ev.preventDefault()
+            },
+          },
+          h(
+            'label',
+            { className: `wb-led${checked ? ' on' : ''}`, style: { flex: 1, margin: 0 }, title: desc },
+            h('input', { type: 'checkbox', checked, onChange: (ev) => onChange(ev.target.checked) }),
+            h('span', { className: 'wb-ledLamp' }),
+            h('span', { className: 'wb-ledTrack' }, h('span', { className: 'wb-ledKnob' })),
+            h('span', { className: 'wb-ledMain' }, h('span', { className: 'wb-ledTitle' }, label), desc ? h('span', { className: 'wb-ledDesc' }, desc) : null),
+          ),
+          h('span', { className: 'wb-ddChev' }),
+        ),
+        h('div', { className: 'wb-ddBody' }, children),
+      )
+    }
+
+    /**
      * 设置页卡片 = **可折叠面板**（2026-11-26 重写）。
      *
      * 以前是 `<section class="wb-card">`：永远展开，和面板里其它"点开看更多"是两种形态。
@@ -1030,7 +1146,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
      * 体是 `.wb-ddBody`。**默认展开**（保持原来的版面），点标题仍可收起。
      */
     function Card(props) {
-      const [open, setOpen] = React.useState(true)
+      const [open, setOpen] = React.useState(props.defaultOpen !== false)
       return h(
         'details',
         {
@@ -1058,28 +1174,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       )
     }
 
-    /**
-     * 一行开关：整行可点，标题 + 一句说明。
-     *
-     * ⚠️ v1.6.10 **没有**「可折叠」形态了。v1.6.9 试过 `props.fold`：
-     * 把整项包进 `<details>` 后，勾选框被藏到折叠体里 —— 收起来时用户只看到
-     * 一行标题、**勾不到**。用户要的是「在外边可以勾选他」，所以那个形态被删掉，
-     * 改成高级设置里专用的 `foldRow`（勾选框在 summary 里、详细设置在 body 里）。
-     * 这里保持"一行纯开关"这一种最简单、也最不会出错的形态。
-     */
-    function Switch(props) {
-      return h(
-        'label',
-        { className: 'wb-switch', title: props.title },
-        h('input', { type: 'checkbox', checked: props.checked, onChange: (ev) => props.onChange(ev.target.checked) }),
-        h(
-          'span',
-          { className: 'wb-switchMain' },
-          h('span', { className: 'wb-switchTitle' }, props.label),
-          props.desc ? h('span', { className: 'wb-switchDesc' }, props.desc) : null,
-        ),
-      )
-    }
+    /* 旧的行开关组件已删除（2026-11-26）：勾选项统一由 LedSwitch 承担，见下方组件区 */
 
     function Choice(props) {
       return h(
@@ -1376,6 +1471,16 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const [copied, setCopied] = React.useState(null)
       /** 打开目录失败等一次性提示 */
       const [notice, setNotice] = React.useState(null)
+      /**
+       * 危险设置项的二次确认（2026-11-26：用户要求「放开限制」勾选时弹窗警告）。
+       * `{ title, body, onOk }`；关闭即清空。面板里唯一一个通用确认弹窗。
+       */
+      const [ask, setAsk] = React.useState(null)
+      /**
+       * 高峰期复制执行指令时的提示弹窗（2026-11-26 用户要求「可以直接 X 掉」）。
+       * `{ headline, detail }`；不阻断操作，复制已经发生。
+       */
+      const [peakAsk, setPeakAsk] = React.useState(null)
       /**
        * 重建索引的进度/结果（v1.3）。
        * 迁移是**一条链**（建库 → 导入 → 验证），所以要有地方报告「现在走到第几步」——
@@ -2541,19 +2646,14 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       }
       if (view === 'settings') {
         /**
-         * ⚙ 设置（2.1 版）：四组，顺序固定 —— **提示词 → 普通设置 → 高级设置 → 其他**（用户本轮要求）。
+         * ⚙ 设置（2026-11-26 定版）：**五张卡** —— 提示词 / 基础设置 / 高级设置 / 面板设置 / 普通设置。
          *
-         * 2.0 的五张卡片按"它回答哪个问题"重排，而不是按旧代码顺序：
-         *   · 提示词   —— 只要"跟 agent 怎么说"这件事；2.1 不往工作区存提示词（见 RETIRED.prompt）
-         *   · 普通设置 —— 路径与维护、索引与台账、结果（校验并渲染）
-         *   · 高级设置 —— 10 个功能开关（真能开关，写 features.json）+ 阶段记录
-         *   · 其他     —— 答疑入口与使用说明（先留位）
-         *
-         * 折叠一律复用 2.0 现成的 `Fold` / `foldRow`，**不新增视觉样式**（CSS 一个字节没动）。
-         */
-        /**
-         * 设置页的小节标题（卡片内部再分组用）。
-         * 2026-11-26：与展开头里的组标签同一套排版（.wb-ddGroupLabel），不再各写一份。
+         * 用户这一轮把整页重排了，并且指定了控件语言：
+         *   · 卡片填充底色 + 高可读正文；
+         *   · 所有勾选项用**指示灯 + 轨道滑块**（开=灯亮/滑块右/主色，关=灯灭/滑块左/灰），
+         *     危险项（放开限制）开启时灯与轨道变红，且必须二次确认；
+         *   · 只有「开启引用」这种**真有子项**的才用折叠展开（可下拉展开双设置）；
+         *   · 面板设置独立成卡：「高峰期警告 / 工作日志 / 版本迁移（一键升级）」。
          */
         const sectionHead = (key, text) => h('div', { className: 'wb-ddGroupLabel', key, style: { marginTop: '10px', marginBottom: '2px' } }, text)
 
@@ -2580,26 +2680,52 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           setNotice(`已保存：${(p.changed ?? []).join('、') || '无变化'}`)
         }
 
+        /** 存一个布尔开关（默认按"开关打开=字段为 true"处理） */
+        const setBool = (key, value) => void savePanelSetting({ [key]: value })
+
         /**
-         * 一行开关（设置页的基础/高级/面板行为全是它）。
+         * 面板设置 →「版本迁移」。
          *
-         * 2026-11-26 第二次修正（用户反馈）：
-         *   · 这些项**没有额外内容可展开** —— 一句说明而已，做成折叠控件等于让用户多点一次；
-         *   · 而且折叠行嵌在可折叠卡片里时，`toggle` 事件会往上冒泡，收子项把父卡片也收了。
-         * 现在它就是一行普通开关：勾选框 + 标题 + 一句说明，不再有 `.wb-dd` / 箭头 / 展开体。
+         * 面板**不自己重写迁移流程**：调用的是 `scripts/migrate-2.1.0.mjs` 导出的同一个
+         * `migrate()`（旁路库 → 影子校验 → 切换 → 失败回滚都在里面）。这里只负责把日志带回来。
          */
-        const switchRow = ({ label, desc, checked, onToggle }) =>
-          h(
-            'label',
-            { className: 'wb-switch', key: label, title: desc },
-            h('input', { type: 'checkbox', checked, onChange: (ev) => onToggle(ev.target.checked) }),
-            h(
-              'span',
-              { className: 'wb-switchMain' },
-              h('span', { className: 'wb-switchTitle' }, label),
-              desc ? h('span', { className: 'wb-switchDesc' }, desc) : null,
-            ),
+        const runMigrate = async (dryRun = false) => {
+          const data = await send('migrate', { dryRun })
+          const p = pickPayload(data) ?? data ?? {}
+          const lines = Array.isArray(p.lines) ? p.lines : []
+          setMigrateNote({ ok: p.ok === true, code: p.code ?? null, lines, dryRun, at: new Date().toISOString() })
+          if (data?.ok === false && lines.length === 0) {
+            setNotice(`迁移没跑起来：${p.message ?? p.error ?? data?.message ?? '未知原因'}`)
+            return
+          }
+          setNotice(
+            p.ok === true
+              ? `迁移完成${dryRun ? '（演练，未写文件）' : ''}：${lines.length} 行日志`
+              : `迁移未完成（退出码 ${p.code ?? '?'}）：展开「迁移日志」看原因`,
           )
+        }
+
+        /**
+         * 一个指示灯开关行。
+         * `reverse` 用于默认值为 true 的项（关掉才是 false，例如 warnings/logs）。
+         * `confirm` 给出时，**打开**要先过二次确认（危险项）。
+         */
+        const boolRow = ({ field, label, desc, reverse = false, danger = false, confirm = null }) =>
+          h(LedSwitch, {
+            key: field,
+            label,
+            desc,
+            danger,
+            checked: reverse ? panelSettings[field] !== false : panelSettings[field] === true,
+            onChange: (next) => {
+              if (confirm && next) {
+                setAsk({ title: confirm.title, body: confirm.body, onOk: () => setBool(field, true) })
+                return
+              }
+              setBool(field, reverse ? next : next)
+            },
+          })
+
       /* ══ 一、提示词（世界书提示词：注入任务书；空=默认提示词+契约） ══ */
       const promptLib = result.promptLibrary ?? { defaultPrompt: '', tags: [] }
       const promptTags = Array.isArray(panelSettings.promptTags) ? panelSettings.promptTags : []
@@ -2614,13 +2740,14 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           title: '提示词',
           hint: '这段文字会**注入到生成的任务书里**，帮 agent 明白你要什么样的世界书。留空 = 用默认提示词 + 契约。',
         },
+        // ① 输入框：默认就显示**正在使用**的提示词（不是空框 + placeholder）
         h(
           'div',
           { className: 'wb-field' },
           h('span', { className: 'wb-fieldLabel' }, '世界书提示词'),
           h('textarea', {
             className: 'wb-input',
-            style: { minHeight: '96px' },
+            style: { minHeight: '110px' },
             // 用户要求：把默认提示词**回填**到输入框（不是只放 placeholder），
             // 但存储里仍然是空 —— 空 = 用默认，直接改这段就是"以它为基础改"。
             placeholder: '不填 = 用默认提示词 + 契约',
@@ -2630,50 +2757,20 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: ev.target.value } } }))
             },
           }),
-          h(
-            'div',
-            { className: 'wb-toolbar', style: { marginTop: '6px' } },
-            h(
-              'button',
-              {
-                className: 'wb-btn primary',
-                disabled: busy !== null,
-                title: '把提示词与四个快速选项一起存进本工作区（工作区/工作日志/settings.json）',
-                onClick: () =>
-                  void savePanelSetting({ prompt: panelSettings.prompt ?? '', promptTags: panelSettings.promptTags ?? [] }),
-              },
-              '保存提示词',
-            ),
-            h(
-              'button',
-              {
-                className: 'wb-btn',
-                disabled: busy !== null,
-                title: '把提示词清空 = 回到内置默认（快速选项保留）',
-                onClick: () => setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: '' } } })),
-              },
-              '恢复默认',
-            ),
-            h(
-              'button',
-              { className: 'wb-btn wb-copyBtn', disabled: busy !== null, onClick: () => void copy(COPY_PROMPT, composedPrompt) },
-              copyLabel(COPY_PROMPT, '复制实际注入'),
-            ),
-          ),
         ),
-        // 四个快速选项：点一下切换，存的是 tags；实际注入 = 用户文本 + 选中句子
+        // ② 四个注入片段：点一下进/出提示词（原「快速选项」，改成胶囊按钮，开=实心）
         h(
           'div',
           { className: 'wb-field' },
-          h('span', { className: 'wb-fieldLabel' }, '快速选项（可多选，点一下切换）'),
+          h('span', { className: 'wb-fieldLabel' }, `注入片段（点一下加进提示词，可多选）`),
           h(
             'div',
-            { className: 'wb-toolbar' },
+            { className: 'wb-injectRow' },
             ...(promptLib.tags ?? []).map((tag) =>
               h(
                 'button',
                 {
-                  className: `wb-btn${promptTags.includes(tag.key) ? ' primary' : ''}`,
+                  className: `wb-inject${promptTags.includes(tag.key) ? ' on' : ''}`,
                   key: tag.key,
                   title: tag.text,
                   disabled: busy !== null,
@@ -2686,23 +2783,62 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               ),
             ),
           ),
-          h('p', { className: 'wb-hint', style: { margin: '4px 0 0' } }, `选中后会自动并进提示词（不重复追加）。都不选也没有文本 → 用默认提示词。`),
+        ),
+        // ③ 三个动作：保存 / 恢复（回填默认）/ 清空（空框）
+        h(
+          'div',
+          { className: 'wb-toolbar', style: { marginTop: '8px' } },
+          h(
+            'button',
+            {
+              className: 'wb-btn primary',
+              disabled: busy !== null,
+              title: '把提示词与注入片段一起存进本工作区（工作区/工作日志/settings.json）',
+              onClick: () => void savePanelSetting({ prompt: panelSettings.prompt ?? '', promptTags: panelSettings.promptTags ?? [] }),
+            },
+            '保存提示词',
+          ),
+          h(
+            'button',
+            {
+              className: 'wb-btn',
+              disabled: busy !== null,
+              title: '把输入框恢复成内置默认提示词（连同契约），仍可再改',
+              onClick: () => {
+                setPromptTouched(true)
+                setState((s) => ({
+                  ...s,
+                  result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: promptLib.defaultPrompt ?? '' } },
+                }))
+              },
+            },
+            '恢复提示词',
+          ),
+          h(
+            'button',
+            {
+              className: 'wb-btn',
+              disabled: busy !== null,
+              title: '清空输入框（空 = 用默认提示词 + 契约；注入片段的选择保留）',
+              onClick: () => {
+                setPromptTouched(true)
+                setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: '' } } }))
+              },
+            },
+            '清空提示词',
+          ),
         ),
         h(
           'p',
-          { className: 'wb-hint', key: 'src', style: { margin: '2px 0 0' } },
+          { className: 'wb-hint', key: 'src', style: { margin: '6px 0 0' } },
           `当前注入：${String(panelSettings.prompt ?? '').trim() ? '你的文本' : '默认提示词'}` +
-            `${promptTags.length ? ` + ${promptTags.length} 个快速选项（${promptTags.map((k) => promptLib.tags.find((t) => t.key === k)?.label ?? k).join('、')}）` : '（未选快速选项）'}`,
+            `${promptTags.length ? ` + ${promptTags.length} 个注入片段（${promptTags.map((k) => promptLib.tags.find((t) => t.key === k)?.label ?? k).join('、')}）` : '（未选注入片段）'}`,
         ),
         // 预览：实际会写进任务书的那段（勾选/输入都会立刻反映到这里）
         h(
           Fold,
-          { key: 'preview', summary: '预览：任务书里会写成什么 —— 点这里展开/收起' },
-          h(
-            'pre',
-            { className: 'wb-code', style: { marginTop: '6px', whiteSpace: 'pre-wrap' } },
-            composedPrompt || '（空）',
-          ),
+          { key: 'preview', summary: '预览：任务书里会写成什么' },
+          h('pre', { className: 'wb-code', style: { marginTop: '6px', whiteSpace: 'pre-wrap' } }, composedPrompt || '（空）'),
         ),
       )
         /* ══ 二、普通设置：路径与维护 / 索引与台账 / 结果（校验并渲染） ══ */
@@ -2723,6 +2859,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           {
             key: 'normal',
             title: '普通设置',
+            defaultOpen: false,
             hint: '路径一律由 Host 现算（客户端不自己拼）；「复制路径」复制的是**绝对路径**，悬停看完整值。',
           },
           sectionHead('h-paths', '路径与维护'),
@@ -2804,61 +2941,182 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
          * 不暴露 wb_* 能力名：用户选的是"要不要引用原文/要不要 AI 补充/先拆还是直接写/要不要导图"，
          * 其中「思维导图」同时会开 features.mindmap（否则 agent 那边工具是关的）。
          */
-        const semanticRow = (key, label, desc) =>
-          switchRow({
-            label,
-            desc,
-            checked: panelSettings[key] === true,
-            onToggle: (v) => void savePanelSetting({ [key]: v }),
-          })
-        // 官方答疑对话（原「面板行为」卡里的链接，随卡并入基础设置）
+        // 官方答疑对话（面板设置卡里的入口）
         const QA_CHAT_URL = 'https://chat.deepseek.com/share/z1zvy4t5sswwuy27nm'
+
         /**
-         * 基础设置（用户 2026-11-26 合并要求）= 这本文书**怎么长**的四件事 + **面板行为**三项。
-         *
-         * 合并的理由：两拨开关本来就写在**同一个文件**里（工作区/工作日志/settings.json），
-         * 分成两张卡只是让人多点一次；而且「面板行为」不是另一类设置，只是"面板自己怎么提醒"。
-         * 卡内用一个小节标签分开两组，勾选行为不变。
+         * 基础设置（2026-11-26 用户定版）：
+         *   1 开启引用 —— **可下拉展开双设置**，两个子项可单独开关
+         *   2 思维导图
+         *   3 链接拆解（关=只本地保存）
+         *   4 拆解生成（关=工作流 A 直接成文；开=工作流 B 先拆碎再聚合）
          */
+        const citeOn = panelSettings.citeEnabled !== false
         const basicCard = h(
           Card,
           {
             key: 'basic',
             title: '基础设置',
-            hint: '上面四项决定这本文书怎么长；下面三项只管面板自己怎么提醒、怎么写日志（不影响 agent）。都写在 工作区/工作日志/settings.json，按工作区各存一份。',
+            hint: '这四项决定这本文书怎么长。开关写在 工作区/工作日志/settings.json，按工作区各存一份；其中导图/图谱这类同时会同步 features.json（agent 那边也才调得到）。',
           },
-          semanticRow('useUserSource', '引用用户原文', '条目里写「用户原文：」定位符（能指回来源）。关掉 = 不要求溯源，写得快但不追责。'),
-          semanticRow('useAiSupplement', '引用 AI 拓展', '允许写「AI 补充：」并标 整理 / 扩写 / 推理。关掉 = AI 引入的内容不进正文。'),
-          semanticRow('twoPhase', '先拆解再生成', '开：先把来源拆成一条一份的草稿，再逐条融合成条目文档（稳，但慢）。关：直接成文。'),
-          semanticRow('mindmap', '生成思维导图', '收尾用脚本派生导图（零 token）。这一项会同时把 wb_mindmap 打开。'),
+          h(
+            LedGroup,
+            {
+              key: 'cite',
+              label: '开启引用',
+              desc: '为设定文档标注来源。打开后可以分别控制「引用原文」与「引用拓展」。',
+              checked: citeOn,
+              onChange: (v) => setBool('citeEnabled', v),
+            },
+            h(LedSwitch, {
+              key: 'useUserSource',
+              label: '引用原文',
+              desc: '是否在设定文档里注明来源是用户的原文（即语料定位符：相对路径，可带行区间）。',
+              checked: panelSettings.useUserSource !== false,
+              disabled: !citeOn,
+              onChange: (v) => setBool('useUserSource', v),
+            }),
+            h(LedSwitch, {
+              key: 'useAiSupplement',
+              label: '引用拓展',
+              desc: '除用户外所有来源的设定补充：AI 推断、朋友给的建议、公开资料等，一律标进「AI 补充：」。',
+              checked: panelSettings.useAiSupplement !== false,
+              disabled: !citeOn,
+              onChange: (v) => setBool('useAiSupplement', v),
+            }),
+          ),
+          h(LedSwitch, {
+            key: 'mindmap',
+            label: '思维导图',
+            desc: '开启后提取关系网，派生一份便于理解的树状思维导图（零 token，脚本生成）。',
+            checked: panelSettings.mindmap === true,
+            onChange: (v) => setBool('mindmap', v),
+          }),
+          h(LedSwitch, {
+            key: 'splitLinks',
+            label: '链接拆解',
+            desc: '打开：识别到 AI 对话分享链接时，自动拆成「用户端 / AI 端」两份存档；关闭：只做本地保存，不拆。',
+            checked: panelSettings.splitLinks !== false,
+            onChange: (v) => setBool('splitLinks', v),
+          }),
+          h(LedSwitch, {
+            key: 'twoPhase',
+            label: '拆解生成',
+            desc: '关闭 = 工作流 A：agent 读完原始语料直接输出实体设定文档，省 token，但不易规避幻觉。开启 = 工作流 B：先把语料拆成细碎临时文件并分类，再聚合生成单一实体设定文档；流程更重、开销更大，但能最大程度规避幻觉。',
+            checked: panelSettings.twoPhase === true,
+            onChange: (v) => setBool('twoPhase', v),
+          }),
+        )
 
-          // ── 面板行为（原「面板行为」卡，2026-11-26 并入本卡）──
-          sectionHead('h-behavior', '面板行为'),
-          switchRow({
-            label: '启用警告',
-            desc: '高峰期提醒、校验告警、升级提示。关掉之后判据照算，只是不弹。',
-            checked: panelSettings.warnings !== false,
-            onToggle: (v) => void savePanelSetting({ warnings: v }),
+        /**
+         * 高级设置（2026-11-26 用户定版）：知识图谱 / 设定演变 / 设定校验 / 放开限制（危险，二次确认）。
+         */
+        const advancedCard = h(
+          Card,
+          {
+            key: 'advanced',
+            title: '高级设置',
+            hint: '四项进阶能力，**默认关闭**。打开后任务书会多出对应步骤，agent 那边也才调得到。',
+          },
+          h(LedSwitch, {
+            key: 'graph',
+            label: '知识图谱',
+            desc: '允许 agent 在完成全部流程后，额外生成一份独立的知识图谱数据库；并在处理语料时就开始考虑关系怎么建。',
+            checked: panelSettings.graph === true,
+            onChange: (v) => setBool('graph', v),
           }),
-          switchRow({
-            label: '生成工作日志',
-            desc: '写 工作区/工作日志/ 下的 引用历史.md / 来源核对表.md / 任务书.md。',
-            checked: panelSettings.logs !== false,
-            onToggle: (v) => void savePanelSetting({ logs: v }),
+          h(LedSwitch, {
+            key: 'evolution',
+            label: '设定演变',
+            desc: '从台账 / 来源事件 / 变体取时间戳，排出「萌发 → 扩充 → 定型」的演变时间线。',
+            checked: panelSettings.evolution === true,
+            onChange: (v) => setBool('evolution', v),
           }),
-          switchRow({
-            label: '生成后自动打开文件夹',
-            desc: '导出世界书 / 导图写完后自动弹出所在文件夹。',
-            checked: panelSettings.autoOpen !== false,
-            onToggle: (v) => void savePanelSetting({ autoOpen: v }),
+          h(LedSwitch, {
+            key: 'strictValidate',
+            label: '设定校验',
+            desc: '开启后，首页产出区会多出一张卡：让你可以命令 agent 校验世界书与设定文档、和原始语料之间是否存在冲突。',
+            checked: panelSettings.strictValidate === true,
+            onChange: (v) => setBool('strictValidate', v),
           }),
+          boolRow({
+            field: 'unrestricted',
+            label: '放开限制',
+            desc: '允许 agent 以任意它认为方便的形式操作插件工具与本地文件、越过代理执行任务。对高性能模型更高效，但存在风险。',
+            danger: true,
+            confirm: {
+              title: '确定要「放开限制」吗？',
+              body:
+                '开启后，agent 可以不顾默认流程，直接读写工作区文件、改台账、绕过工具校验来完成任务。\n\n' +
+                '· 好处：高性能模型能更高效地完成复杂整理；\n' +
+                '· 风险：可能写出不合规范、无法追溯、甚至互相冲突的设定，且不受面板校验保护。\n\n' +
+                '建议只在明确知道自己在做什么、并且已经备份工作区时开启。',
+            },
+          }),
+        )
+
+        /**
+         * 面板设置（2026-11-26 用户定版）：高峰期警告 / 工作日志 / 版本迁移。
+         * 这三项只管面板自己，不影响 agent 写书。
+         */
+        const migrateLines = Array.isArray(migrateNote?.lines) ? migrateNote.lines : []
+        const panelCard = h(
+          Card,
+          {
+            key: 'panel',
+            title: '面板设置',
+            hint: '这三项只影响面板自己怎么提醒、怎么记日志、怎么升级，不影响 agent 干活。',
+          },
+          boolRow({ field: 'warnings', label: '高峰期警告', desc: '在高峰期复制执行指令时，弹窗提示可能的开销与建议等待时间（可随手关掉，不阻断操作）。', reverse: true }),
+          boolRow({ field: 'logs', label: '工作日志', desc: '生成工作日志文件，便于追踪报错与工具操作（工作区/工作日志/）。', reverse: true }),
+          h(
+            'div',
+            { className: 'wb-field', style: { marginTop: '10px' } },
+            h('span', { className: 'wb-fieldLabel' }, '版本迁移'),
+            h(
+              'div',
+              { className: 'wb-toolbar' },
+              h(
+                'button',
+                {
+                  className: 'wb-btn primary',
+                  disabled: busy !== null,
+                  title: '把这个工作区的目录与旧库文件一键升级到 2.1.0 布局（旁路库 + 影子校验 + 切换，失败自动回滚）',
+                  onClick: () =>
+                    setAsk({
+                      title: '一键迁移到 2.1.0？',
+                      body:
+                        '面板会在这个工作区上执行正式迁移：\n' +
+                        '· 旧库 → 旁路库（不动原文件）→ 影子校验 → 通过后才切换；\n' +
+                        '· 任何一步不对会自动回滚，原库仍在原处。\n\n' +
+                        '迁移会改动工作区里的库文件，建议先备份。开始吗？',
+                      onOk: () => void runMigrate(),
+                    }),
+                },
+                busy === 'migrate' ? '迁移中…' : '一键迁移到 2.1.0',
+              ),
+              h(
+                'button',
+                { className: 'wb-btn', disabled: busy !== null, title: '只演练，不写任何文件', onClick: () => void runMigrate(true) },
+                '演练（dry-run）',
+              ),
+            ),
+            h('p', { className: 'wb-hint', style: { margin: '6px 0 0' } }, '旧工作区（2.0 及更早）用它升级；已经是 2.1 布局的工作区跑它只会报"无需迁移"。'),
+            migrateLines.length
+              ? h(
+                  Fold,
+                  { key: 'migrateLog', style: { marginTop: '6px' }, summary: `迁移日志（${migrateLines.length} 行）` },
+                  h('pre', { className: 'wb-code', style: { marginTop: '6px', whiteSpace: 'pre-wrap' } }, migrateLines.join('\n')),
+                )
+              : null,
+          ),
           h(
             'div',
             { className: 'wb-field', style: { marginTop: '10px' } },
             h(
               'a',
               {
-                className: 'wb-btn primary wb-qaLink',
+                className: 'wb-btn wb-qaLink',
                 href: QA_CHAT_URL,
                 target: '_blank',
                 rel: 'noopener noreferrer',
@@ -2869,26 +3127,46 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           ),
         )
 
-        /**
-         * 高级设置：三个"额外产物/额外把关"，默认关。
-         * 同样不暴露能力名，但会同步 features（graph / evolution / validate）。
-         */
-        const advancedCard = h(
-          Card,
-          {
-            key: 'advanced',
-            title: '高级设置',
-            hint: '三个进阶能力，**默认关闭**。打开后任务书会多出对应步骤，agent 那边也才调得到。',
-          },
-          semanticRow('graph', '生成知识图谱', '给条目建 16 类上位关系并导出 知识图谱.html（自包含，零 token）。'),
-          semanticRow('evolution', '设定演变史', '从台账 / 来源事件 / 变体取时间戳，排「萌发 → 扩充 → 定型」。'),
-          semanticRow('strictValidate', '精确性校验', '收尾跑严格校验，按工单修到 0 错（会多花时间）。'),
-        )
-
-        // 顺序（2026-11-26 合并后）：提示词 → 基础设置（含面板行为）→ 高级设置 → 普通设置
-        const settingsCards = [promptCard, basicCard, advancedCard, normalCard]
+        // 顺序（2026-11-26 用户定版）：提示词 → 基础设置 → 高级设置 → 面板设置 → 普通设置
+        const settingsCards = [promptCard, basicCard, advancedCard, panelCard, normalCard]
         const cards = h('div', { className: 'wb-cards' }, settingsCards)
 
+        /** 危险项二次确认（用户要求：勾选「放开限制」时弹窗警告） */
+        const askModal = !ask
+          ? null
+          : h(
+              'div',
+              {
+                className: 'wb-overlay',
+                key: 'ask',
+                onClick: (ev) => {
+                  if (ev.target === ev.currentTarget) setAsk(null)
+                },
+              },
+              h(
+                'div',
+                { className: 'wb-modal', onClick: (ev) => ev.stopPropagation() },
+                h('div', { className: 'wb-modalHead' }, h('span', { className: 'wb-modalTitle' }, ask.title)),
+                h('p', { className: 'wb-p', style: { whiteSpace: 'pre-wrap' } }, ask.body),
+                h(
+                  'div',
+                  { className: 'wb-modalFoot' },
+                  h('button', { className: 'wb-btn', onClick: () => setAsk(null) }, '取消'),
+                  h(
+                    'button',
+                    {
+                      className: 'wb-btn primary',
+                      onClick: () => {
+                        const ok = ask.onOk
+                        setAsk(null)
+                        if (ok) ok()
+                      },
+                    },
+                    '确定',
+                  ),
+                ),
+              ),
+            )
 
         return h(
           'div',
@@ -2901,6 +3179,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             notice ? h('div', { className: 'wb-warn', key: 'notice' }, notice) : null,
             cards,
           ),
+          askModal,
         )
       }
 
@@ -3600,7 +3879,31 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             },
             busy === 'task' ? '生成中…' : '生成指令',
           ),
-          h('button', { className: 'wb-btn', disabled: busy !== null || instruction === '', onClick: () => void copy(COPY_LAUNCH, instruction) }, copyLabel(COPY_LAUNCH, '复制指令')),
+          h(
+            'button',
+            {
+              className: 'wb-btn',
+              disabled: busy !== null || instruction === '',
+              onClick: () => {
+                void copy(COPY_LAUNCH, instruction)
+                /**
+                 * 高峰期警告（2026-11-26 用户要求）：**复制**执行指令时弹一次，
+                 * 说清"现在执行更贵、建议等多久"，并且可以直接 X 掉 —— 不阻断。
+                 * 关掉「面板设置 → 高峰期警告」就不再弹。
+                 */
+                const warningsOn = result.settings?.warnings !== false
+                if (warningsOn && peakTone) {
+                  setPeakAsk({
+                    headline: `现在是高峰期（还剩 ${liveRemainLabel} 变成半价）`,
+                    detail:
+                      '指令已复制，你可以继续。只是这一轮由 agent 落笔，按峰值计费会比低价时段贵。\n\n' +
+                      '如果不是急着要，建议等倒计时结束再让 agent 执行；面板本身不消耗 token。',
+                  })
+                }
+              },
+            },
+            copyLabel(COPY_LAUNCH, '复制指令'),
+          ),
         ),
         instruction
           ? h(
@@ -3999,8 +4302,72 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             h('div', { className: 'wb-hint', key: 'ai' }, 'AI文库：2.1 不生成（2.0 的导航包属死码）。要交给外部 AI，直接把 设定条目/ 或 成品/世界书.json 给它。'),
             quickDocs,
           ),
+          /**
+           * 设定校验卡（2026-11-26 用户要求）：高级设置里的「设定校验」打开时，
+           * 产出区多一张卡，让用户可以命令 agent 校验世界书/设定文档与原始语料是否冲突。
+           * 面板不跑 agent，所以给的是**一段可复制的指令**，而不是一个假的"开始校验"按钮。
+           */
+          result.settings?.strictValidate === true
+            ? h(
+                'div',
+                { className: 'wb-out', key: 'verify' },
+                h('div', { className: 'wb-outTitle', key: 't' }, '设定校验：', h('span', { className: 'st ok' }, '已开启')),
+                h(
+                  'button',
+                  {
+                    className: 'wb-btn primary',
+                    key: 'copy',
+                    disabled: busy !== null,
+                    title: '复制一段校验指令，粘到会话里让 agent 执行（面板不跑 agent）',
+                    onClick: () =>
+                      void copy(
+                        COPY_VERIFY,
+                        '请校验这本文书：wb_validate{scope:"chapter", strictness:"strict"}，' +
+                          '并把设定文档与「用户原文」所指的原始语料逐条比对，列出冲突（时间线、数值、身份、地点），' +
+                          '按回执里的 workOrder 修到 0 错再结束。',
+                      ),
+                  },
+                  copyLabel(COPY_VERIFY, '复制校验指令'),
+                ),
+                h('div', { className: 'wb-outDesc', key: 'd' }, '让 agent 检查世界书与设定文档、和原始语料之间是否冲突（时间线 / 数值 / 身份 / 地点）。'),
+                h('button', { className: 'wb-btn', key: 'dir', disabled: busy !== null || !outDir, onClick: () => void openDir(outDir, '打开成品目录') }, '打开成品目录'),
+              )
+            : null,
         ),
       )
+      /** 高峰期复制指令后的提示弹窗（可以直接 X 掉） */
+      const peakModal = !peakAsk
+        ? null
+        : h(
+            'div',
+            {
+              className: 'wb-overlay',
+              key: 'peakAsk',
+              onClick: (ev) => {
+                if (ev.target === ev.currentTarget) setPeakAsk(null)
+              },
+            },
+            h(
+              'div',
+              { className: 'wb-modal', onClick: (ev) => ev.stopPropagation() },
+              h(
+                'div',
+                { className: 'wb-modalHead' },
+                h('span', { className: 'wb-modalTitle' }, '高峰期提醒'),
+                h('span', { style: { flex: 1 } }),
+                h('button', { className: 'wb-btn', title: '关闭', onClick: () => setPeakAsk(null) }, '✕'),
+              ),
+              h('p', { className: 'wb-v', style: { fontWeight: 600 } }, peakAsk.headline),
+              h('p', { className: 'wb-p', style: { whiteSpace: 'pre-wrap' } }, peakAsk.detail),
+              h(
+                'div',
+                { className: 'wb-modalFoot' },
+                h('span', { className: 'wb-meta' }, '可在「设置 → 面板设置 → 高峰期警告」关掉这个提醒。'),
+                h('button', { className: 'wb-btn primary', onClick: () => setPeakAsk(null) }, '知道了'),
+              ),
+            ),
+          )
+
       return h(
         'div',
         { className: 'wb-root', ref: rootRef },
@@ -4008,6 +4375,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         header,
         h('div', { className: 'wb-body' }, notice ? h('div', { className: 'wb-warn', key: 'notice' }, notice) : null, zones),
         importModal,
+        peakModal,
       )
     }
 

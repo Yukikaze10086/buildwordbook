@@ -168,7 +168,8 @@ export const suite = {
         t.ok(['workspace_ready', 'inventory_ready', 'confirmed', 'task_ready'].includes(ls.phase), '旧 status 的 result.phase 是真实阶段')
         t.eq(ls.docs.count, 1, 'result.docs.count = 条目数')
         t.eq(ls.group.gid, '00', 'result.group 回当前组')
-        t.eq(Array.isArray(ls.featureOrder) && ls.featureOrder.length, 10, 'result.featureOrder 是 10 个开关的顺序')
+        // 2026-11-26：「放开限制」新增为第 11 个能力开关
+        t.eq(Array.isArray(ls.featureOrder) && ls.featureOrder.length, 11, 'result.featureOrder 是 11 个开关的顺序')
         t.eq(ls.outputs.book, false, '还没导出时 result.outputs.book=false（看盘，不编）')
 
         /* ⑧ set_settings → features：2.0 的键名有的认、有的如实 rejected */

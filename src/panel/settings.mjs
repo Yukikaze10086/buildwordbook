@@ -39,11 +39,15 @@ export const DEFAULT_PANEL_SETTINGS = Object.freeze({
 
   /* ── 基础设置（用户 2026-11-25：这四项决定"这本文书怎么长"） ── */
   /** 引用用户原文：条目里要不要写「用户原文：」定位符 */
+  /** 引用总闸：关掉后「引用原文 / 引用拓展」两个子项整体失效（子项各自的选择保留） */
+  citeEnabled: true,
   useUserSource: true,
   /** 引用 AI 拓展：要不要写「AI 补充：」 */
   useAiSupplement: true,
   /** 先拆解再生成：两段式（先草稿再融合）还是直接成文 */
   twoPhase: false,
+  /** 链接拆解：true=识别到 AI 分享链接就自动拆成用户端/AI端；false=只本地保存 */
+  splitLinks: true,
   /** 生成思维导图（同时开 features.mindmap，否则 agent 调不到） */
   mindmap: false,
 
@@ -54,6 +58,8 @@ export const DEFAULT_PANEL_SETTINGS = Object.freeze({
   evolution: false,
   /** 精确性校验（同时开 features.validate） */
   strictValidate: false,
+  /** 放开限制：允许 agent 以任意形式操作工具与本地文件（风险项，勾选时面板会弹警告） */
+  unrestricted: false,
 })
 
 const KNOWN = Object.freeze(Object.keys(DEFAULT_PANEL_SETTINGS))
@@ -69,13 +75,16 @@ const VALIDATORS = {
   holidays: isStrArray,
   prompt: (v) => typeof v === 'string' && v.length <= 8000,
   promptTags: isStrArray,
+  citeEnabled: isBool,
   useUserSource: isBool,
   useAiSupplement: isBool,
   twoPhase: isBool,
+  splitLinks: (v) => typeof v === 'boolean' || v === 'force',
   mindmap: isBool,
   graph: isBool,
   evolution: isBool,
   strictValidate: isBool,
+  unrestricted: isBool,
 }
 
 /** 这四项语义开关同时也是"能力开关"：任务书写了，工具那边也得开着。 */
@@ -84,6 +93,7 @@ export const FEATURE_COUPLING = Object.freeze({
   graph: 'graph',
   evolution: 'evolution',
   strictValidate: 'validate',
+  unrestricted: 'unrestricted',
 })
 
 export function settingsPath(paths) {

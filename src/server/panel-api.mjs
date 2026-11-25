@@ -71,6 +71,8 @@ export const PANEL_ACTIONS = Object.freeze([
   'locate',
   /** W-08：修订时间线（只读）—— 面板「设定条目」格里看某条改了哪几版 */
   'revisions',
+  /** 2026-11-26：面板设置里的「版本迁移」一键升级（跑 scripts/migrate-2.1.0.mjs） */
+  'migrate',
 ])
 
 const READONLY = new Set(['status', 'list', 'read', 'locate', 'features:get', 'validate', 'groups:list', 'revisions'])
@@ -555,6 +557,26 @@ async function runAction(context, action, body, config) {
 
     case 'validate':
       return validateWorldbook(context, { scope: body.scope ?? 'chapter', sid: body.sid ?? null, name: body.name ?? null, strictness: body.strictness ?? 'normal' })
+
+    /**
+     * 面板设置 → 「版本迁移」一键升级（2026-11-26）。
+     *
+     * 直接调用 `scripts/migrate-2.1.0.mjs` 导出的 `migrate()`（它只在被当成 CLI 直接运行时
+     * 才 `process.exit`，import 进来是纯函数）。面板只负责把日志原样带回去 ——
+     * 迁移的每一步（旁路库、影子校验、切换、回滚）都在那个脚本里，不在这里重写一遍。
+     */
+    case 'migrate': {
+      const { migrate } = await import('../../scripts/migrate-2.1.0.mjs')
+      const lines = []
+      let code = 2
+      try {
+        code = migrate(['--workspace', cwd, ...(body.dryRun ? ['--dry-run'] : [])], { log: (line) => lines.push(String(line)) })
+      } catch (error) {
+        lines.push(`✗ 迁移中断：${error?.message ?? error}`)
+        code = 1
+      }
+      return { ok: code === 0, code, lines, dryRun: Boolean(body.dryRun) }
+    }
 
     case 'features': {
       if (body.patch && typeof body.patch === 'object') {

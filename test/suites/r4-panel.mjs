@@ -12,6 +12,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).href)
 
 const { handlePanelRequest, PANEL_ACTIONS, decodeSessionDirName } = await load('src/server/panel-api.mjs')
+// 任务书口径：设置页的开关改了，这段文字必须跟着变（否则就是"只换了 UI"）
+const { settingsContract } = await load('src/panel/prompt.mjs')
 
 function panelConfig(ws) {
   return {
@@ -269,6 +271,19 @@ const RENDER_POPULATED = {
       { gid: '01', name: '第二卷', dir: '第二卷' },
     ],
     counts: { entries: 2, children: 1, revisions: 3, deleted: 0, relations: 4 },
+    /** 面板设置（真机上是 settings.json）：校验卡要靠 strictValidate 才出现 */
+    settings: { citeEnabled: true, useUserSource: true, useAiSupplement: true, twoPhase: false, mindmap: true, splitLinks: true, graph: false, evolution: false, strictValidate: true, unrestricted: false, warnings: true, logs: true },
+    offpeak: { isPeak: true, changeAt: null, source: 'local' },
+    /** 提示词库：四个注入片段（真机上来自 core/prompt 的 PROMPT_TAGS） */
+    promptLibrary: {
+      defaultPrompt: '默认提示词正文',
+      tags: [
+        { key: 'injectA', label: '注入A', text: '片段 A 的正文' },
+        { key: 'injectB', label: '注入B', text: '片段 B 的正文' },
+        { key: 'injectC', label: '注入C', text: '片段 C 的正文' },
+        { key: 'injectD', label: '注入D', text: '片段 D 的正文' },
+      ],
+    },
     docs: { count: 2, errors: 0 },
     outputs: { book: true, preview: false, mindmap: true },
     repo: 'D:/ws/大肥鱼仓库',
@@ -430,8 +445,9 @@ export const suite = {
         const post = (body) => handlePanelRequest({ method: 'POST', body: { ...body, cwd: ws.cwd, sessionId: ws.sessionId }, config })
 
         t.eq((await post({ action: 'nope' })).body.code, 'INVALID_CONTENT', '未知动作 → INVALID_CONTENT')
-        t.eq(PANEL_ACTIONS.length, 11, '动作表 11 条（W-08 新增只读的 revisions）')
+        t.eq(PANEL_ACTIONS.length, 12, '动作表 12 条（revisions + 版本迁移 migrate）')
     t.includes(PANEL_ACTIONS, 'revisions', '修订时间线是面板动作之一')
+    t.includes(PANEL_ACTIONS, 'migrate', '「版本迁移」是面板动作之一')
 
         const status = await post({ action: 'status' })
         t.eq(status.status, 200, 'status 走通')
@@ -482,6 +498,34 @@ export const suite = {
         t.eq(features.body.data.features.graph, true, '面板能开 graph 开关（2.0 时代只有工具能做）')
         const back = await post({ action: 'features', patch: { graph: false } })
         t.eq(back.body.data.features.graph, false, '也能关')
+
+        /* ── 2026-11-26 新开关：引用总闸 / 链接拆解 / 放开限制 ──
+         * 这三个是设置页新长的，必须有真后端：能被 settings 接受、能落到 features、
+         * 关掉引用总闸时任务书口径必须跟着改（不是只换个 UI）。 */
+        const citeOff = await post({ action: 'settings', patch: { citeEnabled: false } })
+        t.eq(citeOff.body.data.settings.citeEnabled, false, '「开启引用」总闸可关')
+        t.includes(citeOff.body.data.changed, 'citeEnabled', '改动如实回执')
+
+        const splitOff = await post({ action: 'settings', patch: { splitLinks: false } })
+        t.eq(splitOff.body.data.settings.splitLinks, false, '「链接拆解」可关（关=只本地保存）')
+
+        const unrestricted = await post({ action: 'settings', patch: { unrestricted: true } })
+        t.eq(unrestricted.body.data.settings.unrestricted, true, '「放开限制」可开')
+        t.eq(unrestricted.body.data.features?.unrestricted, true, '放开限制会同步到 features（agent 那边读得到）')
+
+        const contractOff = settingsContract({ citeEnabled: false, useUserSource: true, useAiSupplement: true })
+        t.ok(contractOff.some((line) => line.includes('不要求')), '引用总闸关掉 → 任务书说不要求溯源')
+        const contractOn = settingsContract({ citeEnabled: true, useUserSource: true, useAiSupplement: true })
+        t.ok(contractOn.some((line) => line.includes('要求') && line.includes('定位符')), '总闸打开 → 恢复溯源要求')
+        const contractFree = settingsContract({ unrestricted: true })
+        t.ok(contractFree.some((line) => line.includes('放开限制')), '放开限制会写进任务书口径')
+
+        /* 版本迁移：新工作区没有 设定条目 文本 → 必须明确报「前置不满足」，且不写坏东西 */
+        const migrateDry = await post({ action: 'migrate', dryRun: true })
+        t.eq(migrateDry.body.ok, true, '迁移动作有回执（不抛）')
+        t.ok(Array.isArray(migrateDry.body.data.lines), '迁移回执带日志行')
+        t.ok(migrateDry.body.data.lines.length > 0, '演练至少有一行日志')
+        t.eq(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '工作区', '设定条目', '设定条目.db')), false, '演练不写库文件')
 
         // 软删必须赶在切组之前：条目建在组 00，`groups bind 01` 之后拿组 00 的 sid 去删就是越组
         // （core 回 NOT_FOUND，看着像「面板删不了」）。删除前那次 update 已把 rev 推到 2。
@@ -771,74 +815,133 @@ export const suite = {
       t.ok(seenSummaries.length >= detailsCount, '每个 details 都有 summary 触发头')
     }
 
-    /* ── 设置页：按新规则重写后的形状（2026-11-26） ──────────────────
-     * 用户看到"控件变形"：卡片是 section、行内开关自带边框嵌在触发头里、文本域高度被压。
-     * 这段把重写后的形状钉住：卡片 = .wb-dd.card（头/体齐全）、设置行 = 开关 + 箭头两件套、
-     * 文本控件只走 .wb-input 且不写死高度。
+    /* ── 设置页：2026-11-26 用户定版（指示灯开关 / 卡片填色 / 引用组 / 提示词三行） ──
+     * 这段把新设计钉住：五张卡、卡片有底色、勾选项统一是 .wb-led（灯+轨道）、
+     * 只有「开启引用」是可展开组、提示词卡是"输入框 → 注入片段 → 三个动作"、
+     * 面板设置含版本迁移、危险项必须走二次确认。
      */
     {
       const source = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+      const cssStart = source.indexOf('const CSS')
+      const cssEnd = source.indexOf('\n`', cssStart)
+      const css = cssStart >= 0 && cssEnd > cssStart ? source.slice(cssStart, cssEnd) : ''
       const { problems, details = [], summaries = [], inputs = [], textareas = [] } = renderScenario(source, { scenario: 'populated', view: 'settings' })
       t.eq(problems.length, 0, `设置页渲染干净${problems.length ? `：${problems.slice(0, 3).join(' / ')}` : ''}`)
 
       const cls = (node) => String(node?.props?.className ?? '')
-      const cards = details.filter((node) => /(^|\s)card(\s|$)/.test(cls(node)))
-      t.eq(cards.length, 4, `四张卡片都是 .wb-dd.card（提示词 / 基础设置 / 高级设置 / 普通设置；实际 ${cards.length}）`)
-      /* 面板行为已并入基础设置（2026-11-26）：卡片里要能找到一个「面板行为」小节标签 */
-      const cardText = (card) =>
-        JSON.stringify(card.children ?? [], (key, value) => (key === 'type' ? undefined : value))
-      const basic = cards.find((card) => cardText(card).includes('基础设置'))
-      t.ok(Boolean(basic), '找到「基础设置」卡片')
-      t.includes(cardText(basic), '面板行为', '基础设置卡内有「面板行为」小节（已合并）')
-      t.includes(cardText(basic), '问答答疑', '问答答疑链接随「面板行为」并入基础设置')
-      t.eq(details.filter((node) => /(^|\s)card(\s|$)/.test(cls(node)) && cardText(node).includes('"面板行为"') && !cardText(node).includes('基础设置')).length, 0, '不再有独立的「面板行为」卡片')
-      for (const card of cards) {
-        const kids = (card.children ?? []).filter(Boolean)
-        const head = kids.find((kid) => kid.type === 'summary')
-        const body = kids.find((kid) => kid.type === 'div' && /wb-ddBody/.test(cls(kid)))
-        t.ok(head && cls(head) === 'wb-ddHead', '卡片头是 .wb-ddHead（与下拉同一套）')
-        t.ok(Boolean(body), '卡片体是 .wb-ddBody')
-        const chev = ((head?.children ?? []).filter(Boolean) || []).find((kid) => /wb-ddChev/.test(cls(kid)))
-        t.ok(Boolean(chev), '卡片头带统一箭头')
+      const kidsOf = (node) => (Array.isArray(node?.children) ? node.children : node?.children == null ? [] : [node.children])
+      const text = (node) => {
+        const out = []
+        ;(function walk(n) {
+          if (n === null || n === undefined) return
+          if (typeof n === 'string' || typeof n === 'number') return out.push(String(n))
+          if (Array.isArray(n)) return n.forEach(walk)
+          if (typeof n === 'object') kidsOf(n).forEach(walk)
+        })(node)
+        return out.join(' ')
       }
 
-      /* 设置项的开关：**没有可展开内容的一律不做折叠控件**（用户第二次反馈）
-         —— 它是普通 .wb-switch 行（勾选框 + 标题 + 说明），不是 details */
-      const switchInputs = inputs.filter((node) => String(node?.props?.type ?? '') === 'checkbox')
-      t.eq(switchInputs.length >= 10, true, `设置页有 10 个开关（实际 ${switchInputs.length}）`)
-      const settingsRows = details.filter((node) => /(^|\s)setRow(\s|$)/.test(cls(node)))
-      t.eq(settingsRows.length, 0, '设置项不再是折叠控件（没有 .wb-dd.setRow）')
-      const switchLabels = []
+      /* ① 五张卡，顺序：提示词 → 基础设置 → 高级设置 → 面板设置 → 普通设置 */
+      const cards = details.filter((node) => /(^|\s)card(\s|$)/.test(cls(node)))
+      t.eq(cards.length, 5, `五张设置卡（实际 ${cards.length}）`)
+      t.eq(
+        cards.map((card) => text(card).slice(0, 60)),
+        ['提示词', '基础设置', '高级设置', '面板设置', '普通设置'].map((title) => text(cards.find((card) => text(card).startsWith(title))).slice(0, 60)),
+        '卡片顺序固定（提示词 → 基础设置 → 高级设置 → 面板设置 → 普通设置）',
+      )
+      for (const card of cards) {
+        const kids = (card.children ?? []).filter(Boolean)
+        t.ok(kids.some((kid) => kid.type === 'summary' && cls(kid) === 'wb-ddHead'), '卡片头是 .wb-ddHead')
+        t.ok(kids.some((kid) => /wb-ddBody/.test(cls(kid))), '卡片体是 .wb-ddBody')
+      }
+
+      /* ② 卡片填充底色 + 正文用可读色（用户明确要求） */
+      t.includes(css, '.wb-dd.card{border:.5px solid var(--dsw-alias-border-l2)', '卡片仍是卡片外观')
+      t.includes(css, 'background-color:var(--dsw-alias-bg-layer-2)', '卡片有填充底色（不再是透明）')
+      t.includes(css, 'color:var(--dsw-alias-label-primary)', '卡片正文用主文案色（可读性）')
+
+      /* ③ 勾选项统一是「指示灯 + 轨道滑块」，开/关差异是双重的 */
+      const lamps = []
       ;(function walk(node) {
         if (!node || typeof node !== 'object') return
         if (Array.isArray(node)) return node.forEach(walk)
-        if (node.type === 'label' && /(^|\s)wb-switch(\s|$)/.test(cls(node))) switchLabels.push(node)
-        ;(node.children ?? []).forEach(walk)
-      })({ children: details })
-      t.eq(switchLabels.length >= 10, true, `开关行用统一的 .wb-switch（实际 ${switchLabels.length} 行）`)
-      for (const row of switchLabels) {
-        const titles = (row.children ?? []).filter((kid) => kid && /wb-switchMain/.test(cls(kid)))
-        t.ok(titles.length === 1, '每个开关行都有标题+说明（.wb-switchMain）')
+        if (/(^|\s)wb-ledLamp(\s|$)/.test(cls(node))) lamps.push(node)
+        kidsOf(node).forEach(walk)
+      })({ children: cards })
+      t.ok(lamps.length >= 10, `设置页有 ≥10 个指示灯（实际 ${lamps.length}）`)
+      // 每个灯的父级 .wb-led 里必须有轨道滑块
+      const ledRows = []
+      ;(function walk(node) {
+        if (!node || typeof node !== 'object') return
+        if (Array.isArray(node)) return node.forEach(walk)
+        if (/(^|\s)wb-led(\s|$)/.test(cls(node)) && node.type === 'label') ledRows.push(node)
+        kidsOf(node).forEach(walk)
+      })({ children: cards })
+      t.ok(ledRows.length >= 10, `开关行都用 .wb-led（实际 ${ledRows.length}）`)
+      for (const row of ledRows) {
+        const kids = (row.children ?? []).filter(Boolean)
+        t.ok(kids.some((kid) => /wb-ledLamp/.test(cls(kid))), '每行有指示灯')
+        t.ok(kids.some((kid) => /wb-ledTrack/.test(cls(kid))), '每行有轨道滑块')
+        t.ok(kids.some((kid) => kid.type === 'input'), '每行仍保留真实 checkbox（键盘可操作）')
       }
+      t.includes(css, '.wb-led.on .wb-ledLamp', '开：指示灯亮（CSS 有开态）')
+      t.includes(css, '.wb-led.on .wb-ledKnob', '开：滑块右移（CSS 有开态）')
+      t.includes(css, '.wb-led.danger.on', '危险项开态有独立配色')
+      t.ok(ledRows.some((row) => /\bon\b/.test(cls(row))), '默认开启的项渲染出 .on 态')
 
-      /* 文本控件：统一 .wb-input；文本域只允许 minHeight，不许写死 height（否则被压扁） */
-      t.ok(textareas.length >= 1, '设置页有提示词文本域')
-      for (const area of textareas) {
-        t.eq(cls(area), 'wb-input', '文本域用统一的 .wb-input')
-        const style = area?.props?.style ?? {}
-        t.eq('height' in style, false, '文本域不写死 height（交给控件规范与 minHeight）')
-      }
-      for (const input of inputs) {
-        // 勾选框不在这个范围内（它们是 .wb-switch 里的 input）
-        if (String(input?.props?.type ?? '') === 'checkbox') continue
-        t.ok(cls(input).includes('wb-input'), `文本输入框用 .wb-input（${JSON.stringify(cls(input))}）`)
-      }
+      /* ④ 只有「开启引用」是展开组（真的有子项），且下面两个子项各自可开关 */
+      const groups = details.filter((node) => /(^|\s)wb-ledGroup(\s|$)/.test(cls(node)))
+      t.eq(groups.length, 1, `只有一个可展开的开关组（实际 ${groups.length}）`)
+      t.includes(text(groups[0]), '开启引用', '展开组是「开启引用」')
+      t.includes(text(groups[0]), '引用原文', '组内有「引用原文」')
+      t.includes(text(groups[0]), '引用拓展', '组内有「引用拓展」')
 
-      /* 静态：卡片不再用 section + wb-card 那套旧结构 */
-      t.eq(/className: 'wb-card'/.test(source), false, '旧的 .wb-card（section）结构已不存在')
-      t.includes(source, "className: 'wb-dd card'", '卡片改为 .wb-dd.card')
-      // 嵌套 details 的 toggle 会冒泡：父面板必须只认"事件源就是自己"
-      t.eq((source.match(/if \(ev\.target !== ev\.currentTarget\) return/g) ?? []).length >= 3, true, '每个受控 details 都挡住了冒泡的 toggle（卡片/下拉/清单）')
+      /* ⑤ 提示词卡：输入框 → 注入片段 → 三个动作 */
+      const promptCard = cards.find((card) => text(card).includes('提示词'))
+      const promptText = text(promptCard)
+      t.ok(promptCard, '有提示词卡')
+      t.ok(textareas.length >= 1, '提示词卡有文本域')
+      t.includes(promptText, '保存提示词', '动作 1：保存提示词')
+      t.includes(promptText, '恢复提示词', '动作 2：恢复提示词')
+      t.includes(promptText, '清空提示词', '动作 3：清空提示词')
+      t.includes(promptText, '注入片段', '有「注入片段」区')
+      const injects = []
+      ;(function walk(node) {
+        if (!node || typeof node !== 'object') return
+        if (Array.isArray(node)) return node.forEach(walk)
+        if (/(^|\s)wb-inject(\s|$)/.test(cls(node))) injects.push(node)
+        kidsOf(node).forEach(walk)
+      })({ children: promptCard })
+      const injectTags = Array.isArray(RENDER_POPULATED.result.promptLibrary?.tags) ? RENDER_POPULATED.result.promptLibrary.tags : []
+      t.eq(injects.length, injectTags.length, `注入片段按钮 = 提示词库里的片段数（${injectTags.length} 个）`)
+      t.ok(injects.length >= 1, '至少渲染出一个注入片段')
+
+      /* ⑥ 面板设置：高峰期警告 / 工作日志 / 版本迁移（一键 + 演练） */
+      const panelText = text(cards.find((card) => text(card).startsWith('面板设置')))
+      t.includes(panelText, '高峰期警告', '面板设置有高峰期警告')
+      t.includes(panelText, '工作日志', '面板设置有工作日志')
+      t.includes(panelText, '版本迁移', '面板设置有版本迁移')
+      t.includes(source, "send('migrate'", '版本迁移真的调面板动作（不是死按钮）')
+
+      /* ⑦ 危险项：放开限制必须二次确认 */
+      t.includes(source, "danger: true", '「放开限制」标成危险项')
+      t.includes(source, 'setAsk({ title: confirm.title', '危险项开启前先弹确认')
+      t.includes(source, "if (ev.target === ev.currentTarget) setAsk(null)", '确认弹窗可以点外部取消')
+
+      /* ⑧ 静态：旧的 .wb-switch 方案已退役（统一到 .wb-led） */
+      t.eq(/className: 'wb-switch/.test(source), false, '设置页不再用旧的 .wb-switch 行')
+      t.eq(/(^|[^.\w-])wb-setRowSw/.test(source), false, '旧的行布局类已删')
+
+      /* ⑨ 设定校验开启 → 首页产出区多一张「设定校验」卡（用户要求） */
+      // 产出区整块在 zones 里，用源码里的条件 + 文案双钉（渲染烟雾已覆盖 flow 视图不炸）
+      t.includes(source, "result.settings?.strictValidate === true", '校验卡只在「设定校验」开启时出现')
+      t.includes(source, '复制校验指令', '校验卡给的是可复制指令（面板不跑 agent）')
+      t.includes(source, 'COPY_VERIFY', '校验指令有独立的复制键')
+
+      /* ⑩ 高峰期复制指令 → 弹窗提醒，且可以直接关掉 */
+      t.includes(source, 'setPeakAsk(', '复制执行指令时会弹高峰期提醒')
+      t.includes(source, 'warningsOn && peakTone', '只在"高峰期"且「高峰期警告」开着时弹')
+      t.includes(source, "h('button', { className: 'wb-btn', title: '关闭', onClick: () => setPeakAsk(null) }, '✕')", '弹窗有可点的 X')
     }
   },
 }

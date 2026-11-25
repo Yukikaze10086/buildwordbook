@@ -21,9 +21,10 @@ export const DEFAULT_FEATURES = Object.freeze({
   graph: false,
   evolution: false,
   validate: false,
+  unrestricted: false,
 })
 
-export const FEATURE_ORDER = Object.freeze(['read', 'search', 'write', 'delete', 'append', 'export', 'mindmap', 'graph', 'evolution', 'validate'])
+export const FEATURE_ORDER = Object.freeze(['read', 'search', 'write', 'delete', 'append', 'export', 'mindmap', 'graph', 'evolution', 'validate', 'unrestricted'])
 
 export function readFeatures(featuresFile) {
   const features = { ...DEFAULT_FEATURES }

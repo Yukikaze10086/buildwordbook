@@ -90,7 +90,21 @@ export const LEGACY_TO_CORE = Object.freeze({
 })
 
 /** 2.1 的原生动作名（面板不再使用，但测试与未来的客户端会）。 */
-const NATIVE = new Set(['status', 'locate', 'list', 'read', 'write', 'delete', 'export', 'validate', 'features', 'groups', 'revisions'])
+const NATIVE = new Set([
+  'status',
+  'locate',
+  'list',
+  'read',
+  'write',
+  'delete',
+  'export',
+  'validate',
+  'features',
+  'groups',
+  'revisions',
+  /** 2026-11-26：面板设置里的「版本迁移」 */
+  'migrate',
+])
 
 export function isRetired(name) {
   return Object.prototype.hasOwnProperty.call(RETIRED_ACTIONS, name)
