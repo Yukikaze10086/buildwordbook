@@ -211,7 +211,9 @@ export const suite = {
         // 客户端接线（静态守门）：勾一下就落盘，键的格式必须与服务端 checkedKeyOf 一致
         const client = fs.readFileSync(new URL('../../client.js', import.meta.url), 'utf8')
         t.includes(client, 'const syncChecked = (next) =>', 'W-09 客户端有 syncChecked 接线')
-        t.includes(client, "callAction('check'", 'W-09 勾选会 POST check')
+        t.includes(client, "send('check'", 'W-09 勾选会 POST check')
+        t.includes(client, "send('settings', { patch })", '设置保存也走统一出口（带工作区）')
+        t.includes(client, 'const send = (action, extra = {}) =>', '每个请求都经 send() 带工作区')
         t.includes(client, 'file:${entry.relPath ?? entry.path}', 'W-09 文件键用相对路径（与服务端一致）')
         t.includes(client, 'url:${entry.url}', 'W-09 链接键用 URL（与服务端一致）')
       } finally {

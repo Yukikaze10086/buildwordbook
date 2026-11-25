@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.19'
+    const CLIENT_BUILD = '2026-11-25.20'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -529,6 +529,34 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
 
     /** 兜底：props 里记下的会话 id（DOM 拿不到时用）。每次渲染都会刷新。 */
     let SESSION_ID = null
+
+    /**
+     * 手动选过的工作区记在本地（`localStorage`），刷新/重启面板后还在。
+     *
+     * 为什么需要：`resolveWorkspace()` 前三级（显式 cwd / 会话 cwd / 面板缓存）全落空时，
+     * 面板会整块死掉 —— 用户只看到「定位不到工作区」，没有任何补救入口。
+     * 手动选一次之后，这个值会以 `cwdExplicit:true` 发出去（优先级最高），
+     * 于是"会话拿不到工作区"这件事不再影响面板可用性。
+     */
+    const WORKSPACE_KEY = 'dsh-worldbook.workspace'
+
+    function loadStoredWorkspace() {
+      try {
+        const value = globalThis.localStorage?.getItem(WORKSPACE_KEY)
+        return typeof value === 'string' && value.trim() ? value.trim() : null
+      } catch {
+        return null
+      }
+    }
+
+    function storeWorkspace(dir) {
+      try {
+        if (dir) globalThis.localStorage?.setItem(WORKSPACE_KEY, dir)
+        else globalThis.localStorage?.removeItem(WORKSPACE_KEY)
+      } catch {
+        /* 存不了就只在本次会话里用 */
+      }
+    }
 
     /** 上一次观察到的会话 id：用来检测「切了工作区」。 */
     let SEEN_SESSION = null
@@ -1090,7 +1118,31 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
        * 后续请求都带上 `cwd` —— `resolveWorkspace` 的优先级里**显式 cwd 最高**，
        * 于是这条链路不再依赖会话查询是否成功。
        */
-      const [workspaceRef] = React.useState(() => ({ current: null }))
+      const [workspaceRef] = React.useState(() => ({ current: loadStoredWorkspace() }))
+      /**
+       * 这个工作区是**人手选的**（要带 cwdExplicit:true，优先级高于会话解析）。
+       *
+       * 从 localStorage 恢复出来的值**不算**手选：它只当"面板缓存 cwd"用（第三级），
+       * 会话解析仍然优先 —— 否则用户在 DSH 里换了工作区，面板还会往旧目录写（历史坑）。
+       */
+      const [wsExplicitRef] = React.useState(() => ({ current: false }))
+      /** 工作区输入框草稿 + Host 回的错误诊断（含 candidates）。 */
+      const [wsDraft, setWsDraft] = React.useState('')
+      const [wsOpen, setWsOpen] = React.useState(false)
+      const [wsInfo, setWsInfo] = React.useState(null)
+
+      /**
+       * 统一出口：**每个请求都带上当前工作区**。
+       *
+       * `cwdExplicit:true` 只在这个值来自"人手选"时才发 —— 否则会让面板缓存凌驾于会话之上，
+       * 切会话后可能写到上一个工作区（历史坑：在新工作区打开插件，却在老工作区建目录）。
+       */
+      const send = (action, extra = {}) =>
+        callAction(
+          action,
+          { cwd: workspaceRef.current ?? undefined, ...(wsExplicitRef.current ? { cwdExplicit: true } : {}), ...extra },
+          sidOf(),
+        )
 
       /**
        * 渲染期现读的会话 id（只为「变化检测」用，DOM 拿不到就是 null）。
@@ -1284,13 +1336,24 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         // 学到工作区就记下来：后续请求带上它，解析工作区不再依赖会话查询
         const learned = data.workspace ?? p?.workspace
         if (typeof learned === 'string' && learned !== '') workspaceRef.current = learned
+        // 定位不到工作区时，把 Host 的**诊断数据**收下来（候选目录、会话有没有拿到…），
+        // 面板据此显示「工作区」选择条，而不是只甩一句"定位不到工作区"。
+        if (data.ok === false && data?.data && (data.data.candidates || data.data.sessionId !== undefined)) {
+          setWsInfo({ ...data.data, message: data.message ?? '定位不到工作区。', hint: data.hint ?? '' })
+          setWsOpen(true)
+        } else if (data.ok !== false) {
+          setWsInfo(null)
+        }
+        // 工作区是"按上次手选推出来的"——必须说出来，否则用户以为它在按会话走
+        const inferred = Array.isArray(data.warnings) ? data.warnings.find((warning) => warning?.code === 'WORKSPACE_INFERRED') : null
+        if (inferred) setNotice(inferred.message ?? String(inferred))
         setState((s) => ({
           ...s,
           busy: null,
           phase: p?.phase ?? s.phase,
           // 路由把操作结果包在 result 里；这里同时接纳两种形状，并保住任务文件信息
           result: mergeResult(s.result, p),
-          error: data.ok === false ? data.error ?? p?.error ?? '执行失败' : null,
+          error: data.ok === false ? data.error ?? p?.error ?? data.message ?? '执行失败' : null,
         }))
         const entries = p?.inventory?.entries
         if (Array.isArray(entries)) {
@@ -1325,7 +1388,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           }
           setState((s) => ({ ...s, busy: action, error: null }))
           // 带上已学到的工作区：Host 侧 `cwd` 的优先级高于 sessionId
-          const data = await callAction(action, { cwd: workspaceRef.current ?? undefined, ...extra }, sidOf())
+          const data = await send(action, extra)
           applyResult(data)
           return data
         },
@@ -1333,10 +1396,17 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
       )
 
       const refresh = React.useCallback(async () => {
-        const data = await callAction('status', { cwd: workspaceRef.current ?? undefined }, sidOf())
+        const data = await send('status')
         const p = pickPayload(data)
         const learned = data?.workspace ?? p?.workspace
         if (typeof learned === 'string' && learned !== '') workspaceRef.current = learned
+        // 定位不到工作区：把 Host 的诊断摆到「工作区」选择条里（不再只是顶部一条红字）
+        if (data?.ok === false && data?.code === 'WORKSPACE_UNRESOLVED') {
+          setWsInfo({ ...(data.data ?? {}), message: data.message ?? '定位不到工作区。', hint: data.hint ?? '' })
+          setWsOpen(true)
+        } else if (data?.ok !== false) {
+          setWsInfo(null)
+        }
         setState((s) => ({
           ...s,
           phase: p?.phase ?? 'idle',
@@ -1421,7 +1491,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
        * 所以不能只靠"刚才点过生成清单"这个内存状态。
        */
       const loadPipeline = React.useCallback(async () => {
-        const data = await callAction('pipeline', { cwd: workspaceRef.current ?? undefined }, sidOf())
+        const data = await send('pipeline')
         const p = pickPayload(data)
         if (p?.ok) {
           setState((s) => ({
@@ -1469,7 +1539,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
               setProducts(null)
             }
           }
-          const docsData = await callAction('list_shortdocs', { group: gid ?? undefined, cwd: workspaceRef.current ?? undefined }, sidOf())
+          const docsData = await send('list_shortdocs', { group: gid ?? undefined })
           if (!alive) return
           const r = docsData?.result ?? {}
           setDocsTree(r.tree ? { ...r.tree, docsDir: r.docsDir ?? null, exists: r.exists !== false } : { total: 0, categories: [], docsDir: null, exists: true })
@@ -1488,7 +1558,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
       React.useEffect(() => {
         let alive = true
         const pull = async () => {
-          const data = await callAction('progress', { cwd: workspaceRef.current ?? undefined }, sidOf())
+          const data = await send('progress')
           if (!alive) return
           const p = pickPayload(data)
           if (p?.ok) {
@@ -1650,7 +1720,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
       const loadDocs = React.useCallback(async () => {
         setDocsBusy(true)
         setDocsErr(null)
-        const res = await callAction('list_shortdocs', { cwd: workspaceRef.current ?? undefined }, sidOf())
+        const res = await send('list_shortdocs')
         setDocsBusy(false)
         if (res.ok === false) {
           setDocsTree(null)
@@ -1688,7 +1758,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
       const openDoc = React.useCallback(async (fileName) => {
         if (!fileName) return
         setDocsBusy(true)
-        const res = await callAction('read_shortdoc', { fileName, cwd: workspaceRef.current ?? undefined }, sidOf())
+        const res = await send('read_shortdoc', { fileName })
         setDocsBusy(false)
         if (res.ok === false) {
           setDocFile(null)
@@ -1714,7 +1784,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           setRevs(null) // 再点一次收起
           return
         }
-        const res = await callAction('revisions', { fileName, cwd: workspaceRef.current ?? undefined }, sidOf())
+        const res = await send('revisions', { fileName })
         if (res?.ok === false) {
           setNotice(`读修订失败：${res.error ?? res.result?.error ?? '未知原因'}`)
           return
@@ -1887,6 +1957,20 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         // 左对齐：标题。右对齐：刷新 · 世界书 · 思维导图 · 设置（按用户给的顺序）。
         h('span', { className: 'wb-title' }, h('span', { className: 'wb-dot' }), displayName(hostVersion)),
         h('span', { style: { flex: 1 } }),
+        h(
+          'button',
+          {
+            className: `wb-btn${wsOpen ? ' primary' : ''}`,
+            title: workspaceRef.current
+              ? `当前工作区：${workspaceRef.current}（点这里可以改；改过的记在本 profile，优先于会话解析）`
+              : '还没确定工作区 —— 点这里手动选一个目录（绝对路径）',
+            onClick: () => {
+              setWsDraft(workspaceRef.current ?? '')
+              setWsOpen((v) => !v)
+            },
+          },
+          workspaceRef.current ? '工作区' : '选工作区',
+        ),
         h('button', { className: 'wb-btn', disabled: busy !== null, title: '重查工作区状态与成品', onClick: () => void refresh() }, '刷新'),
         h(
           'button',
@@ -1909,6 +1993,95 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           '设置',
         ),
       )
+
+      /**
+       * 工作区选择条（2026-11-25 修「设置没保存：定位不到工作区」）。
+       *
+       * 前三级解析（显式 cwd / 会话 cwd / 面板缓存）全落空时，面板原先**整块死掉**：
+       * 用户只看到一句"定位不到工作区"，没有任何补救入口，连'检查工作区'也点不动。
+       * 现在把 Host 回的错误诊断（message/hint/candidates）摆出来，并允许手填一次目录 ——
+       * 手选之后以 `cwdExplicit:true` 发出（优先级最高），并记进 localStorage。
+       */
+      const applyWorkspace = (raw) => {
+        const dir = String(raw ?? '').trim()
+        if (!dir) {
+          setNotice('先把工作区路径填上（要绝对路径，例如 D:\\某处\\世界书工作区）。')
+          return
+        }
+        workspaceRef.current = dir
+        wsExplicitRef.current = true
+        storeWorkspace(dir)
+        setWsOpen(false)
+        setNotice(`工作区已设为 ${dir}`)
+        void refresh()
+      }
+
+      const wsBar = wsOpen
+        ? h(
+            'div',
+            { className: 'wb-warn', key: 'wsbar', style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+            h(
+              'div',
+              { className: 'wb-hint', style: { margin: 0 } },
+              wsInfo?.message
+                ? `${wsInfo.message}${wsInfo.hint ? ` —— ${wsInfo.hint}` : ''}`
+                : '工作区正常由会话决定；这里手动改一次会记在本 profile，并优先于会话解析。',
+            ),
+            h(
+              'div',
+              { className: 'wb-meta' },
+              `当前：${workspaceRef.current ?? '（未确定）'}` +
+                `${wsInfo ? ` · 会话 ${wsInfo.sessionId ?? '（无）'} · sessions 服务 ${wsInfo.sessionsService ? '有' : '无'} · 该会话 cwd ${wsInfo.sessionCwd ?? '（无）'}` : ''}`,
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+              h('input', {
+                className: 'wb-input',
+                style: { flex: '1 1 320px' },
+                placeholder: 'D:\\某处\\世界书工作区（绝对路径）',
+                value: wsDraft,
+                onChange: (ev) => setWsDraft(ev.target.value),
+                onKeyDown: (ev) => {
+                  if (ev.key === 'Enter') applyWorkspace(wsDraft)
+                },
+              }),
+              h('button', { className: 'wb-btn primary', onClick: () => applyWorkspace(wsDraft) }, '使用这个目录'),
+              h(
+                'button',
+                {
+                  className: 'wb-btn',
+                  title: '清掉手动工作区，回到"按会话解析"',
+                  onClick: () => {
+                    storeWorkspace(null)
+                    wsExplicitRef.current = false
+                    workspaceRef.current = null
+                    setWsInfo(null)
+                    setWsOpen(false)
+                    setNotice('已清掉手动工作区：之后按会话解析。')
+                    void refresh()
+                  },
+                },
+                '改回自动',
+              ),
+            ),
+            ...((wsInfo?.candidates ?? []).length > 0
+              ? [
+                  h('div', { className: 'wb-meta', key: 'cand' }, '候选目录（点一下就切过去）：'),
+                  ...(wsInfo.candidates ?? []).slice(0, 8).map((dir, i) =>
+                    h(
+                      'button',
+                      { className: 'wb-btn', key: `cand-${i}`, style: { textAlign: 'left' }, onClick: () => applyWorkspace(dir) },
+                      dir,
+                    ),
+                  ),
+                ]
+              : []),
+          )
+        : null
+
+      // 不用 React.Fragment：渲染烟雾的迷你渲染器只认真实元素（Fragment 会渲染成 type=undefined）
+      const headerWithWs = h('div', { className: 'wb-headWrap' }, header, wsBar)
 
       /**
        * 顶部**不再有状态条**。
@@ -2342,7 +2515,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           'div',
           { className: 'wb-root', ref: rootRef },
           h('style', null, CSS),
-          header,
+          headerWithWs,
           h(
             'div',
             { className: 'wb-tabs', key: 'tabs' },
@@ -2376,10 +2549,15 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
 
           const panelSettings = result.settings ?? {}
         const savePanelSetting = async (patch) => {
-          const data = await callAction('settings', { patch, cwd: workspaceRef.current ?? undefined }, sidOf())
+          const data = await send('settings', { patch })
           const p = pickPayload(data) ?? data ?? {}
           if (data?.ok === false || p?.ok === false) {
-            setNotice(`设置没保存：${p.message ?? p.error ?? '未知原因'}`)
+            // 把 hint 一起显示：只给"定位不到工作区"一句，用户不知道该做什么
+            const why = p.message ?? p.error ?? '未知原因'
+            const hint = p.hint ?? data?.hint ?? ''
+            setNotice(`设置没保存：${why}${hint ? ` —— ${hint}` : ''}`)
+            if (data?.ok === false && data?.data) setWsInfo({ ...data.data, message: why, hint })
+            if (data?.code === 'WORKSPACE_UNRESOLVED') setWsOpen(true)
             return
           }
           if (Array.isArray(p.rejected) && p.rejected.length > 0) {
@@ -2700,7 +2878,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           'div',
           { className: 'wb-root', ref: rootRef },
           h('style', null, CSS),
-          header,
+          headerWithWs,
           h(
             'div',
             { className: 'wb-body' },
@@ -2785,7 +2963,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           if (entry.kind === 'url' && entry.url) keys.push(`url:${entry.url}`)
           else if (entry.kind === 'file' && (entry.relPath || entry.path)) keys.push(`file:${entry.relPath ?? entry.path}`)
         }
-        void callAction('check', { cwd: workspaceRef.current ?? undefined, checked: keys }, sidOf())
+        void send('check', { checked: keys })
       }
       /** 盘上有"还没确认"的清单，才允许展开（确认过的清单留着做审计，但不再待确认） */
       const hasPendingInventory = Boolean(inventory) && !inventory?.confirmedAt
@@ -2794,7 +2972,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
       const bindGroup = async (gid) => {
         if (!gid || gid === currentGid) return
         setState((s) => ({ ...s, busy: 'groups' }))
-        const data = await callAction('groups', { bind: gid, cwd: workspaceRef.current ?? undefined }, sidOf())
+        const data = await send('groups', { bind: gid })
         setState((s) => ({ ...s, busy: null }))
         if (data?.ok === false) {
           setNotice(`绑定组失败：${data.message ?? data.error ?? '未知原因'}`)
@@ -2851,7 +3029,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           .filter((g) => g.files.length > 0)
           .map((g) => ({ name: (g.name || `新建语料组${g.id}`).trim(), files: g.files.map((f) => ({ name: f.name, data: f.data })) }))
         const links = importLinks.filter((l) => l.url.trim()).map((l) => ({ url: l.url.trim(), name: l.name.trim() }))
-        const data = await callAction('import', { groups, links }, sidOf())
+        const data = await send('import', { groups, links })
         setImportBusy(null)
         const p = pickPayload(data) ?? data ?? {}
         if (data?.ok === false || p?.ok === false) {
@@ -2894,7 +3072,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
             ? window.confirm(`删除组 ${target}？组里的条目会软删（进 草稿/.已删/，可恢复），目录保留。`)
             : true
         if (!yes) return
-        const data = await callAction('groups', { archive: target }, sidOf())
+        const data = await send('groups', { archive: target })
         const p = data?.data ?? data?.result ?? data ?? {}
         if (data?.ok === false || p?.ok === false) {
           setNotice(`删除组失败：${p.message ?? p.error ?? data?.message ?? '未知原因'}`)
@@ -3767,7 +3945,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         'div',
         { className: 'wb-root', ref: rootRef },
         h('style', null, CSS),
-        header,
+        headerWithWs,
         h('div', { className: 'wb-body' }, notice ? h('div', { className: 'wb-warn', key: 'notice' }, notice) : null, zones),
         importModal,
       )

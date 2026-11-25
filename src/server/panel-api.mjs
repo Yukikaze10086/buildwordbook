@@ -124,26 +124,156 @@ async function cwdOfSession(sessions, sessionId) {
 
 async function resolveWorkspace({ body, config, sessions } = {}) {
   const sessionId = typeof body?.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : null
+  const diagnosis = {
+    sessionId,
+    sessionsService: Boolean(sessions && typeof sessions.get === 'function'),
+    sessionFound: false,
+    sessionCwd: null,
+    clientCwd: typeof body?.cwd === 'string' ? body.cwd : null,
+    liveSessions: 0,
+    candidates: [],
+  }
 
   if (body?.cwdExplicit === true) {
     const explicit = validDir(body?.cwd)
-    if (explicit) return { cwd: explicit, source: 'explicit', sessionId }
+    if (explicit) {
+      rememberWorkspace(config, explicit, { explicit: true })
+      return { cwd: explicit, source: 'explicit', sessionId }
+    }
   }
-  const fromSession = await cwdOfSession(sessions, sessionId)
-  if (fromSession) return { cwd: fromSession, source: 'session', sessionId }
+
+  const session = await sessionOf(sessions, sessionId)
+  diagnosis.sessionFound = Boolean(session)
+  const fromSession = session ? cwdOf(session) : null
+  diagnosis.sessionCwd = fromSession
+  if (fromSession) {
+    rememberWorkspace(config, fromSession)
+    return { cwd: fromSession, source: 'session', sessionId }
+  }
+
   const cached = validDir(body?.cwd)
-  if (cached) return { cwd: cached, source: 'client-cache', sessionId }
+  if (cached) {
+    rememberWorkspace(config, cached)
+    return { cwd: cached, source: 'client-cache', sessionId }
+  }
+
+  /**
+   * 第四级兜底（2026-11-25 修「设置没保存：定位不到工作区」）：
+   *
+   * **只认「人手动选过的工作区」**，绝不按"唯一活会话"之类去猜 ——
+   * D-25 的裁决是"工作区恒由会话决定，多工作区不串"，猜错会把条目/成品写进别人的工作区。
+   * 但"人手选过"不是猜：那是用户在面板顶上亲自指定并已写进本 profile 的选择。
+   * 于是：手选一次之后，即使会话解析失效，面板下次仍然能自己站起来。
+   */
+  const remembered = rememberedWorkspace(config)
+  const live = liveSessionCwds(sessions)
+  diagnosis.liveSessions = live.length
+  diagnosis.candidates = uniqueDirs([...live.map((item) => item.cwd), config?.knownWorkspaces ?? [], remembered?.cwd ?? null])
+
+  if (remembered && remembered.explicit === true) {
+    config?.log?.('warn', `[worldbook] 工作区解析：会话没给 cwd，沿用上次手选的 ${remembered.cwd}（${JSON.stringify(diagnosis)}）`)
+    return { cwd: remembered.cwd, source: 'remembered', sessionId, warning: '工作区用的是你上次在面板里手动指定的目录（会话解析没拿到）。' }
+  }
+
+  // 落一条可查的日志：面板那边只会看到一句人话，真正的原因必须能在宿主日志里查
+  config?.log?.(
+    'warn',
+    `[worldbook] 定位不到工作区。诊断：${JSON.stringify(diagnosis)}（提示：面板顶部「选工作区」可手动指定，选过之后会记在本 profile）`,
+  )
 
   throw wbError(CODES.WORKSPACE_UNRESOLVED, '定位不到工作区。', {
     hint: sessionId
-      ? '这个会话还没有工作区，或者面板没有拿到可信会话。在面板顶部手动选一个目录，或在会话里先打开一个工作区。'
-      : '面板没有拿到会话 id：先打开一个会话，或在面板顶部手动选目录。',
-    data: {
-      candidates: config?.knownWorkspaces ?? [],
-      sessionId,
-      sessionsService: Boolean(sessions && typeof sessions.get === 'function'),
-    },
+      ? '这个会话还没有工作区，或者面板没有拿到可信会话。在面板顶部「选工作区」里手动指定一个目录（会记在本 profile，之后自动沿用）。'
+      : '面板没有拿到会话 id：先打开一个会话，或在面板顶部「选工作区」里手动指定目录。',
+    data: diagnosis,
   })
+}
+
+/** 会话对象（兼容 `get()` 返回 Promise 的宿主版本）。 */
+async function sessionOf(sessions, sessionId) {
+  if (!sessions || typeof sessions.get !== 'function' || !sessionId) return null
+  try {
+    return (await sessions.get(sessionId)) ?? null
+  } catch {
+    return null
+  }
+}
+
+/** 一个 Session 上的工作区（字段名不止一种，见 cwdOfSession 的注释）。 */
+function cwdOf(session) {
+  const candidates = [session?.header?.cwd, session?.cwd, session?.header?.workspace?.cwd, session?.workspace?.cwd, session?.header?.workdir]
+  for (const candidate of candidates) {
+    const dir = validDir(candidate ?? null)
+    if (dir) return dir
+  }
+  return null
+}
+
+/** 所有活会话的工作区（`sessions.list()` 是官方 API；拿不到就当没有）。 */
+function liveSessionCwds(sessions) {
+  if (!sessions || typeof sessions.list !== 'function') return []
+  try {
+    const rows = sessions.list()
+    if (!Array.isArray(rows)) return []
+    return rows.map((session) => ({ id: session?.id ?? null, cwd: cwdOf(session) })).filter((item) => item.cwd)
+  } catch {
+    return []
+  }
+}
+
+function uniqueDirs(list) {
+  const seen = new Set()
+  const out = []
+  for (const item of list ?? []) {
+    const dir = validDir(item ?? null)
+    if (!dir) continue
+    const key = dir.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(dir)
+  }
+  return out
+}
+
+/** 「上一次成功解析到的工作区」存在 profile 的数据目录（不写工作区）。 */
+function lastWorkspaceFile(config) {
+  const dataDir = config?.dataDir
+  if (!dataDir) return null
+  return path.join(dataDir, 'last-workspace.json')
+}
+
+function rememberedWorkspace(config) {
+  const file = lastWorkspaceFile(config)
+  if (!file) return null
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const dir = validDir(parsed?.cwd ?? null)
+    if (!dir) return null
+    // 只有"看起来还是那个世界书工作区"才敢用（目录可能被删/被改名）
+    const repo = path.join(dir, config.repoDir ?? '大肥鱼仓库')
+    const studio = path.join(dir, config.studioDir ?? '大肥鱼工作室')
+    if (!fs.existsSync(repo) && !fs.existsSync(studio)) return null
+    return { cwd: dir, explicit: parsed?.explicit === true, at: parsed?.at ?? null }
+  } catch {
+    return null
+  }
+}
+
+function rememberWorkspace(config, cwd, { explicit = false } = {}) {
+  const file = lastWorkspaceFile(config)
+  if (!file) return
+  try {
+    const previous = rememberedWorkspace(config)
+    // explicit 只由「人手选」写入；会话/缓存解析**不许把它降级**（否则手选一次就白选了）
+    if (!explicit && previous?.explicit === true && previous.cwd !== cwd) return
+    const nextExplicit = explicit || previous?.explicit === true
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const tmp = `${file}.tmp-${process.pid}`
+    fs.writeFileSync(tmp, JSON.stringify({ cwd, explicit: nextExplicit, at: new Date().toISOString() }, null, 2), 'utf8')
+    fs.renameSync(tmp, file)
+  } catch {
+    /* 记不住不影响本次解析 */
+  }
 }
 
 function sessionIdOf(body, request) {
@@ -397,6 +527,7 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
           ...legacyGetPayload(getContext, config),
           workspaceSource: resolvedGet.source,
           sessionId: resolvedGet.sessionId,
+          ...(resolvedGet.warning ? { warnings: [warn('WORKSPACE_INFERRED', resolvedGet.warning)] } : {}),
         },
       }
     }
@@ -426,6 +557,7 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
       if (resolvedPipe.source === 'client-cache') {
         warnings.push(warn('WORKSPACE_FROM_CACHE', '工作区来自面板缓存的 cwd（sessions 服务不可用或会话还没有 cwd）；切会话后需要面板重新取一次。'))
       }
+      if (resolvedPipe.warning) warnings.push(warn('WORKSPACE_INFERRED', resolvedPipe.warning))
       const pipeContext = buildContext({ cwd: pipeCwd, body, request, config, mode: 'rw' })
       const data =
         pipelineAction === 'scan'
@@ -475,8 +607,9 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
     if (resolved.source === 'client-cache') {
       warnings.push(warn('WORKSPACE_FROM_CACHE', '工作区来自面板缓存的 cwd（sessions 服务不可用或会话还没有 cwd）；切会话后需要面板重新取一次。'))
     }
+    if (resolved.warning) warnings.push(warn('WORKSPACE_INFERRED', resolved.warning))
     let initCreated = []
-    if (action === 'status' && !fs.existsSync(path.join(cwd, '大肥鱼工作室')) && body.init !== false) {
+    if (action === 'status' && !fs.existsSync(path.join(cwd, config.studioDir ?? '大肥鱼工作室')) && body.init !== false) {
       // 默认组该建的目录一次性建好（组子目录仍然惰性）
       initCreated = ensureWorkspaceLayout({ cwd }).created ?? []
     }

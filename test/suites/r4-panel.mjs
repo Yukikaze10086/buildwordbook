@@ -469,18 +469,28 @@ export const suite = {
         t.eq(bySession.body.ok, true, 'sessionId 能解析到工作区（sessions 服务）')
         t.eq(bySession.body.data.workspaceSource, 'session', '来源标注为 session（不是客户端缓存）')
         t.eq(bySession.body.data.sessionId, 'sess-A', '回执回显 sessionId')
-        const byExplicit = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A', cwd: ws.cwd, cwdExplicit: true }, config, sessions: fakeSessions })
-        t.eq(byExplicit.body.data.workspaceSource, 'explicit', '用户显式选择优先于 sessions')
 
-        // 工作区不可信/不可用
+        // 「不猜」契约仍然成立：没有任何可信来源时**不按唯一活会话去猜**
+        // （放在下面那次 cwdExplicit 之前 —— 手选过一次之后本 profile 就有了可沿用的选择）
         const unknownSession = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: '不存在' }, config, sessions: fakeSessions })
         t.eq(unknownSession.body.code, 'WORKSPACE_UNRESOLVED', '会话查不到且无 cwd → WORKSPACE_UNRESOLVED（不猜）')
+        // 诊断必须带上：否则面板只能干瞪眼（2026-11-25「定位不到工作区」那次就是这个坑）
+        t.eq(unknownSession.body.data.sessionsService, true, '诊断里写明 sessions 服务在不在')
+        t.eq(Array.isArray(unknownSession.body.data.candidates), true, '诊断里给候选目录（可能为空）')
 
         const noCwd = await handlePanelRequest({ method: 'POST', body: { action: 'status' }, config })
         t.eq(noCwd.body.code, 'WORKSPACE_UNRESOLVED', '没带工作区 → WORKSPACE_UNRESOLVED')
         t.eq(noCwd.status, 400, 'HTTP 400')
         const badCwd = await handlePanelRequest({ method: 'POST', body: { action: 'status', cwd: path.join(ws.cwd, '不存在') }, config })
         t.eq(badCwd.body.code, 'WORKSPACE_UNRESOLVED', '不存在的目录 → WORKSPACE_UNRESOLVED')
+
+        // 第四级：**人手选过的**工作区可以沿用（这不是猜；是用户亲自指定过）
+        const byExplicit = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A', cwd: ws.cwd, cwdExplicit: true }, config, sessions: fakeSessions })
+        t.eq(byExplicit.body.data.workspaceSource, 'explicit', '用户显式选择优先于 sessions')
+        const afterPick = await handlePanelRequest({ method: 'POST', body: { action: 'status' }, config })
+        t.eq(afterPick.body.ok, true, '手选过之后：会话解析失效也能站起来（2026-11-25 那个 bug 的回归守门）')
+        t.eq(afterPick.body.data.workspaceSource, 'remembered', '来源标注为 remembered（不是乱猜）')
+        t.ok((afterPick.body.warnings ?? []).some((warning) => warning.code === 'WORKSPACE_INFERRED'), '回执带 WORKSPACE_INFERRED 告警（说清是按上次手选推的）')
       } finally {
         ws.cleanup()
       }

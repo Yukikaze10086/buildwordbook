@@ -276,6 +276,8 @@ async function toolValidate(context, args) {
 
 export function apply(ctx, config) {
   CONFIG = normalizeConfig(ctx, config)
+  // 面板通道的诊断日志走宿主 logger（`定位不到工作区` 这类问题必须能在宿主日志里查到原因）
+  CONFIG.log = (level, message) => logLine(ctx, level, message)
   const definitions = [
     defineTool({
       tool: 'wb_read',
