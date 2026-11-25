@@ -118,17 +118,13 @@ export const suite = {
       }
     }
 
-    /* ── ④ 下拉框 CSS 统一（静态守门）──────────────────────── */
+    /* ── ④ 下拉框只有一套组件/配色/尺寸/交互（静态守门；细则在 r4/面板通道）── */
     {
       const client = fs.readFileSync(new URL('../../client.js', import.meta.url), 'utf8')
-      t.includes(client, '.wb-select,.wb-dirSelect{box-sizing:border-box', '两种下拉共用同一条基础样式')
-      t.includes(client, '.wb-select{flex:none;max-width:140px}', '窄的那档只差宽度')
-      t.includes(client, '.wb-dirSelect{flex:1;width:100%;min-width:0}', '宽的那档只差宽度')
-      t.eq(
-        client.includes('.wb-dirSelect{flex:1;width:100%;min-width:0;padding:5px 8px'),
-        false,
-        '目录下拉不再自己重写一套颜色/内边距（统一到共用样式）',
-      )
+      t.eq(/wb-dirSelect/.test(client), false, '旧类名 wb-dirSelect 已并入 .wb-select（同一个组件）')
+      t.includes(client, '--wb-ctl-h:24px', '控件高度只有一个规范值')
+      t.includes(client, '.wb-select.fill{', '长值是 .wb-select 的一个变体，不是另一套样式')
+      t.eq(/(#b8860b|#ffd88a|#ffe7b0|#e6b02f|#a06c00|#7a5200)/.test(client), false, '旧琥珀配色（第二套色值）已彻底移除')
     }
   },
 }

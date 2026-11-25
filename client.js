@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.25'
+    const CLIENT_BUILD = '2026-11-25.26'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -165,8 +165,8 @@ window.__ModuleLoader__.load({
 .wb-btn{flex:none;height:26px;padding:0 9px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);cursor:pointer}
 .wb-btn:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
 .wb-btn:disabled{cursor:default;color:var(--dsw-alias-label-quaternary)}
-/* 键盘可达：焦点必须看得见（原来只有鼠标 hover，Tab 走一遍完全找不到位置） */
-.wb-btn:focus-visible,.wb-foldBtn:focus-visible,.wb-input:focus-visible,.wb-select:focus-visible,.wb-switch:focus-within{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+/* 键盘可达：焦点必须看得见（控件类——输入/下拉——的焦点环在 CSS 末尾的控件规范里，不在这里重复） */
+.wb-btn:focus-visible,.wb-foldBtn:focus-visible,.wb-switch:focus-within{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
 .wb-btn.primary{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}
 .wb-btn.primary:disabled{border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-quaternary)}
 .wb-btn.big{height:32px;flex:1;font:var(--dsw-font-xs-13)}
@@ -192,20 +192,8 @@ window.__ModuleLoader__.load({
 @media (max-width:560px){.wb-pair{grid-template-columns:1fr}}
 .wb-p{margin:4px 0;color:var(--dsw-alias-label-secondary);line-height:1.65;white-space:pre-wrap}
 .wb-code{display:block;margin:4px 0;padding:4px 6px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxxs-11);word-break:break-all}
-.wb-input{width:100%;box-sizing:border-box;min-height:26px;padding:4px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12)}
-.wb-input:focus{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:-1px}
-/* 下拉框：**一套视觉**（2026-11-25 用户要求：相同功能的控件必须共用同一套 CSS，而不是各写一份）。
-   .wb-select 窄（角色 / 组名这类短值）、.wb-dirSelect 宽（目录 / 世界书这类长值），
-   除宽度外——边框、底色、字号、圆角、悬停、禁用、focus 全部共享下面这一块。 */
-.wb-select,.wb-dirSelect{box-sizing:border-box;min-height:24px;padding:2px 6px;border:.5px solid var(--dsw-alias-border-l2);
-  border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);
-  font:var(--dsw-font-xxxs-11);cursor:pointer}
-.wb-select:hover:not(:disabled),.wb-dirSelect:hover:not(:disabled){border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary)}
-.wb-select:disabled,.wb-dirSelect:disabled{opacity:.55;cursor:default}
-.wb-select:focus-visible,.wb-dirSelect:focus-visible{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
-.wb-select{flex:none;max-width:140px}
-.wb-dirSelect{flex:1;width:100%;min-width:0}
-textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw-font-xxs-12)}
+/* textarea 只是"多行的输入"，高度/字号跟着控件规范走（line-height 单独放大以便阅读） */
+textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-list{display:flex;flex-direction:column;gap:2px;max-height:230px;overflow:auto}
 .wb-row{display:flex;align-items:flex-start;gap:6px;padding:3px 4px;border-radius:var(--dsw-radius-sm)}
 .wb-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
@@ -268,7 +256,7 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
 .wb-foldArrow{margin-left:auto;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxxs-11);transition:transform .12s}
 .wb-setRow[open]>.wb-setRowHead>.wb-foldArrow{transform:rotate(180deg)}
 .wb-setRowBody{margin-top:6px;padding-left:4px;display:flex;flex-direction:column;gap:6px}
-.wb-numInput{width:90px;height:22px;padding:0 6px;font:var(--dsw-font-xxxs-11)}
+.wb-numInput{width:90px} /* 尺寸与字号由 CSS 末尾的控件规范统一 */
 @media (max-width:560px){.wb-actions.wb-four{grid-template-columns:repeat(2,1fr)}}
 /* 勾选清单**并入**「扫描并生成清单」控件：用左侧竖线表示它挂在上面那排控件下，
    不再单独做一个折叠控件（新增需求 4）。 */
@@ -398,14 +386,8 @@ textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw
 .wb-btn.primary{ border-color:#3f74d6; color:#fff; background:#3f74d6 }
 .wb-btn.primary:hover:not(:disabled){ background:#2f5cb0; border-color:#2f5cb0; color:#fff }
 .wb-btn:disabled{ border-color:var(--dsw-alias-border-l2); color:var(--dsw-alias-label-quaternary); background:transparent; font-weight:400 }
-/* 输入 / 下拉 / 文本框：琥珀 */
-.wb-select,.wb-input,.wb-dirSelect,.wb-numInput,.wb-drop{
-  border:.5px solid #b8860b; color:#ffd88a; background:rgba(184,134,11,.12); font-weight:600;
-}
-.wb-select:hover:not(:disabled),.wb-input:hover:not(:disabled),.wb-dirSelect:hover:not(:disabled),.wb-drop:hover{
-  border-color:#e6b02f; background:rgba(184,134,11,.24); color:#ffe7b0;
-}
-.wb-select:focus-visible,.wb-input:focus-visible,.wb-dirSelect:focus-visible{ outline:1px solid #e6b02f; outline-offset:1px }
+/* ⚠️ 输入 / 下拉**不在这张"上色"表里**（2026-11-26）：控件配色统一在 CSS 末尾那一份
+   规范里定义。以前这里给它们补了一套琥珀色，与基础规则互相覆盖，同一个下拉出现两种配色。 */
 /* 可折叠块 / 可点的摘要 / 页签：同属"能点" */
 .wb-foldBtn,.wb-tab{ color:#9dc1ff }
 .wb-foldBtn:hover,.wb-tab:hover{ color:#e8f1ff; background:rgba(63,116,214,.20) }
@@ -432,7 +414,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
 @media (prefers-color-scheme: light){
   .wb-btn{ --wb-ink:#1d4ed8; --wb-line:#1d4ed8; --wb-fill:rgba(29,78,216,.10) }
   .wb-btn:hover:not(:disabled){ color:#0b2a7a; background:rgba(29,78,216,.22) }
-  .wb-select,.wb-input,.wb-dirSelect,.wb-numInput,.wb-drop{ color:#7a5200; border-color:#a06c00; background:rgba(160,108,0,.10) }
+  /* 控件颜色一律走宿主 token（见 CSS 末尾的控件规范），这里不再另设一套 */
 }
 /* v1.3：绿 = 现在做这一步**没有额外代价**（低谷立即执行 / 保存待执行文件）。
    注意：A 和 B **都不消耗 token** —— 面板只跑脚本，花 token 的是 agent 落笔那一刻。
@@ -486,7 +468,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
   background:var(--dsw-alias-bg-layer-1);border-bottom:.5px solid var(--dsw-alias-border-l2)}
 /* 两个按钮各占一半、把整行填满（用户要的「左右对齐填充」） */
 .wb-bar2Fill{display:flex;align-items:stretch;gap:6px;padding:0;width:100%}
-/* 目录下拉只是「宽的那一档」，视觉在 .wb-select,.wb-dirSelect 那一条上定义（不要在这里重写颜色） */
+/* 目录下拉 = .wb-select.fill，视觉与尺寸统一在 CSS 末尾的控件规范里（这里不要重写颜色） */
 .wb-bar2Fill>.wb-btn{flex:1;min-width:0;justify-content:center;text-align:center}
 /* 正文与顶部卡片之间的分隔：一条实线 + 正文自己的上留白 */
 .wb-fileBody{border-top:1px solid var(--dsw-alias-border-l2);padding-top:8px}
@@ -501,6 +483,58 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
 .wb-tlRev{font-weight:700;color:var(--dsw-alias-state-business-primary)}
 .wb-tlWhy{margin-top:2px;font:var(--dsw-font-xxs-12);line-height:1.7}
 .wb-tlDelta{margin-top:2px;color:var(--dsw-alias-label-quaternary);font:var(--dsw-font-xxxs-11);word-break:break-word;max-height:4.8em;overflow:hidden}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   表单控件**唯一一份**规范（2026-11-26 用户要求：同一个组件、同一套配色、
+   同一套尺寸、同一套交互；箭头/hover/选中态都在这张表里，别处不许再覆盖）。
+
+   为什么放在 CSS 的**最后**：以前"可操作控件上色"那段在后面又给下拉/输入
+   补了一套琥珀色，于是同一个下拉在不同位置呈现两种配色 —— 后写的赢，谁都看不出来谁在生效。
+   现在控件配色只在这里定义一次；上面的按钮蓝色（能点）依旧保留，两者分工明确：
+     · 按钮 / 页签 / 折叠头 —— 蓝（"能点"）
+     · 输入 / 下拉 —— 中性 token 色（"能填"），靠边框与 hover 表达可编辑
+   ─────────────────────────────────────────────────────────────────────── */
+:where(.wb-select,.wb-input,.wb-numInput,.wb-drop){
+  --wb-ctl-h:24px;                     /* 尺寸规范：控件统一 24px 高 */
+  box-sizing:border-box;
+  height:var(--wb-ctl-h);
+  min-height:var(--wb-ctl-h);
+  padding:0 6px;
+  border:.5px solid var(--dsw-alias-border-l2);
+  border-radius:var(--dsw-radius-sm);
+  background-color:var(--dsw-alias-bg-layer-1);
+  color:var(--dsw-alias-label-primary);   /* 选中值用主文案色，不再"比可点的暗一档" */
+  font:var(--dsw-font-xxxs-11);
+  line-height:calc(var(--wb-ctl-h) - 2px);
+  cursor:pointer;
+  transition:border-color .12s ease, background-color .12s ease, color .12s ease;
+}
+/* 下拉：去掉系统箭头，自己画一个（currentColor，主题自适应） */
+.wb-select{
+  appearance:none;
+  -webkit-appearance:none;
+  padding-right:20px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:right 11px center, right 7px center;
+  background-size:4px 4px, 4px 4px;
+  background-repeat:no-repeat;
+}
+/* 交互：hover / 按下 / 键盘焦点 / 禁用 —— 与按钮同一套语义，但只用中性色 */
+:where(.wb-select,.wb-input,.wb-numInput,.wb-drop):hover:not(:disabled){ border-color:var(--dsw-alias-state-business-primary) }
+:where(.wb-select,.wb-numInput):active:not(:disabled){ background-color:var(--dsw-alias-bg-layer-2) }
+:where(.wb-select,.wb-input,.wb-numInput,.wb-drop):focus-visible{ outline:1px solid var(--dsw-alias-state-business-primary); outline-offset:1px }
+:where(.wb-select,.wb-input,.wb-numInput,.wb-drop):disabled{ opacity:.55; cursor:not-allowed }
+/* 展开后的选项列表（能用系统样式的部分尽量统一配色） */
+.wb-select option{ color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-layer-1) }
+.wb-select optgroup{ color:var(--dsw-alias-label-tertiary); font-style:normal }
+/* 宽度只有两档：短值 auto（角色/组），长值 .fill（目录/世界书）。高度一律走 --wb-ctl-h。 */
+.wb-select{ flex:none; width:auto; min-width:64px; max-width:140px }
+.wb-select.fill{ flex:1 1 auto; width:100%; min-width:0; max-width:none }
+.wb-input{ width:100% }
+/* 输入框是"要打字的地方"，光标不该是小手（下拉才是） */
+:where(.wb-input){ cursor:text }
 `
 
     /* ------------------------------ 通信 ------------------------------ */
@@ -1871,7 +1905,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         h(
           'select',
           {
-            className: 'wb-dirSelect',
+            className: 'wb-select fill',
             value: docFile?.fileName ?? '',
             disabled: busy !== null || docsBusy,
             title: docsTree?.docsDir ? `设定条目目录：${docsTree.docsDir}` : '设定条目目录',
@@ -2124,8 +2158,9 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           h(
             'select',
             {
-              className: 'wb-select',
-              style: { flex: 1 },
+              // 长值一律 .fill（2026-11-26：这里原来写 inline flex:1，被 .wb-select 的 max-width 卡在 140px，
+              // 于是同一个面板里出现"宽窄两种下拉"）
+              className: 'wb-select fill',
               value,
               disabled: busy !== null,
               title: '选哪个组（只看，不改当前组）',
@@ -2214,7 +2249,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
             h(
               'select',
               {
-                className: 'wb-dirSelect',
+                className: 'wb-select fill',
                 value: docFile?.fileName ?? '',
                 disabled: busy !== null || docsBusy,
                 title: docsTree?.docsDir ? `设定条目目录：${docsTree.docsDir}` : '设定条目目录',
@@ -3302,8 +3337,8 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
               h(
                 'select',
                 {
-                  className: 'wb-select',
-                  style: { flex: 1 },
+                  // 组名是长值 → .fill（同一个控件、同一套尺寸；不再各自写 inline flex）
+                  className: 'wb-select fill',
                   value: runGroup ?? currentGid ?? '',
                   disabled: busy !== null,
                   title: '显示当前组；选别的组 = 这次任务书按那个组出（生成时会把会话绑过去）',

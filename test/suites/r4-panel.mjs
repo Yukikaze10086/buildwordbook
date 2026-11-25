@@ -178,6 +178,20 @@ function makeRenderHarness(source) {
   return { body, hookCounter }
 }
 
+/**
+ * 收集渲染树里所有 `<select>`（2026-11-26 用户要求：下拉必须是**同一个组件**）。
+ * 只认 `wb-select`（长值加 `.fill`），并且不许用 inline style 自己改尺寸/配色。
+ */
+function collectSelects(node, out) {
+  if (!node || typeof node !== 'object') return
+  if (Array.isArray(node)) {
+    for (const child of node) collectSelects(child, out)
+    return
+  }
+  if (node.type === 'select') out.push(node)
+  collectSelects(node.children ?? [], out)
+}
+
 /** 走一遍渲染树，收集「undefined 子节点 / 文本里 undefined|NaN / 元素没有 type」。 */
 function walkRenderTree(node, where, problems) {
   // null 是合法的"这一格不画"（React 会忽略）；undefined 才是漏了返回值
@@ -342,14 +356,17 @@ function renderScenario(source, { scenario, view }) {
   }
   const harness = makeRenderHarness(patched)
   const body = harness.body
-  if (typeof body !== 'function') return { problems: ['没抓到正文组件（slots.register 的 name 变了）'], hookCount: 0 }
+  if (typeof body !== 'function') return { problems: ['没抓到正文组件（slots.register 的 name 变了）'], hookCount: 0, selects: [] }
   const problems = []
+  const selects = []
   try {
-    walkRenderTree(body({ sessionId: 'sess-smoke' }), `${scenario}/${view}`, problems)
+    const tree = body({ sessionId: 'sess-smoke' })
+    walkRenderTree(tree, `${scenario}/${view}`, problems)
+    collectSelects(tree, selects)
   } catch (error) {
     problems.push(`渲染抛错：${error?.message}`)
   }
-  return { problems: [...new Set(problems)], hookCount: harness.hookCounter.n }
+  return { problems: [...new Set(problems)], hookCount: harness.hookCounter.n, selects }
 }
 
 export const suite = {
@@ -630,6 +647,66 @@ export const suite = {
       // 无条件断言：锚找不到时 tail 为空 → 这条会假绿，所以先单独钉住锚
       t.ok(firstBranch > 0, '找到视图分支起点（静态守门的锚）')
       t.eq(strayHooks.length, 0, `视图分支之后没有 hook（否则切页面必黑屏）：${strayHooks.join(' ') || '无'}`)
+    }
+
+    /* ── 下拉框只有一套组件/一套配色/一套尺寸/一套交互（2026-11-26 用户要求） ── */
+    {
+      const source = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+      // CSS 就是 `const CSS = \`…\`` 的那一段
+      const cssStart = source.indexOf('const CSS')
+      const cssEnd = source.indexOf('\n`', cssStart)
+      const css = cssStart >= 0 && cssEnd > cssStart ? source.slice(cssStart, cssEnd) : ''
+      t.ok(css.length > 2000, '抓到了 CSS 段（守门的锚）')
+
+      /* ① 同一个组件：旧类名必须消失，标记里只许 wb-select（长值加 .fill） */
+      t.eq(/wb-dirSelect/.test(source), false, '没有第二套下拉类名（wb-dirSelect 已并入 .wb-select）')
+
+      const blocks = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({ sel: match[1].trim(), body: match[2] }))
+      // 选项列表（option / optgroup）用的是系统渲染，不算"控件本体"的颜色定义
+      const selectBlocks = blocks.filter((block) => /\.wb-select/.test(block.sel) && !/(option|optgroup)/i.test(block.sel))
+      t.ok(selectBlocks.length >= 3, `下拉相关规则都在这一份表里（${selectBlocks.length} 条）`)
+
+      /* ② 同一套尺寸：高度/字号只在一处定义（公共基础块） */
+      const withHeight = selectBlocks.filter((block) => /(^|[;\s])(height|min-height)\s*:/.test(block.body))
+      t.eq(withHeight.length, 1, `只有一处给下拉定义高度（实际 ${withHeight.length} 处）`)
+      t.eq((css.match(/--wb-ctl-h:\s*24px/g) ?? []).length, 1, '控件高度只有一个规范值（--wb-ctl-h:24px）')
+
+      /* ③ 同一套配色：文字色只在一处定义，且不许出现第二套色值 */
+      const withColor = selectBlocks.filter((block) => /(^|[;\s])color\s*:/.test(block.body))
+      t.eq(withColor.length, 1, `只有一处给下拉定义文字颜色（实际 ${withColor.length} 处）`)
+      t.eq(/(#b8860b|#ffd88a|#ffe7b0|#e6b02f|#a06c00|#7a5200)/.test(source), false, '旧琥珀配色已彻底移除（不再有第二套色值）')
+
+      /* ④ 同一套交互：系统箭头关掉 + 自绘箭头（currentColor）+ hover/焦点/禁用齐全 */
+      t.includes(css, 'appearance:none', '关掉系统箭头（否则每个平台长得都不一样）')
+      t.eq((css.match(/linear-gradient\((45deg|135deg), transparent 50%, currentColor 50%\)|linear-gradient\((45deg|135deg), currentColor 50%, transparent 50%\)/g) ?? []).length, 2, '自绘箭头两笔都在（currentColor，主题自适应）')
+      t.includes(css, ':active', '有按下态')
+      t.includes(css, ':focus-visible', '有键盘焦点态')
+
+      /* ⑤ 宽度只有两档：.wb-select（auto）与 .wb-select.fill（填满），且不许 inline 写尺寸 */
+      t.includes(css, '.wb-select.fill{', '长值有 .fill 这一档')
+      const inlineWidth = [...source.matchAll(/'select',\s*\{([\s\S]{0,400}?)\}/g)]
+        .map((match) => match[1])
+        .filter((props) => /style:\s*\{[^}]*flex/.test(props))
+      t.eq(inlineWidth.length, 0, `select 不再用 inline style 改宽度（还有 ${inlineWidth.length} 处）`)
+
+      /* ⑥ 动态：把 4 个视图真渲染出来的 select 全抓一遍 */
+      const seen = []
+      for (const scenario of ['empty', 'populated']) {
+        for (const view of ['flow', 'settings', 'book', 'map']) {
+          const { selects = [] } = renderScenario(source, { scenario, view })
+          for (const node of selects) {
+            const cls = String(node?.props?.className ?? '')
+            seen.push(cls)
+            t.ok(cls === 'wb-select' || cls === 'wb-select fill', `渲染出的下拉类名合法（${scenario}/${view}：${JSON.stringify(cls)}）`)
+            const style = node?.props?.style ?? {}
+            const illegal = ['height', 'minHeight', 'color', 'background', 'backgroundColor', 'border', 'borderColor', 'font', 'fontSize', 'padding', 'maxWidth', 'width'].filter((key) => key in style)
+            t.eq(illegal, [], `渲染出的下拉没有 inline 覆盖尺寸/配色（${illegal.join('、') || '干净'}）`)
+          }
+        }
+      }
+      t.ok(seen.length > 0, `确实渲染到下拉（${seen.length} 个）`)
+      t.ok(seen.includes('wb-select'), '短值那一档（.wb-select）在用')
+      t.ok(seen.includes('wb-select fill'), '长值那一档（.wb-select.fill）在用')
     }
   },
 }
