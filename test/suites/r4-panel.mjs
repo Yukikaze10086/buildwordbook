@@ -179,17 +179,19 @@ function makeRenderHarness(source) {
 }
 
 /**
- * 收集渲染树里所有 `<select>`（2026-11-26 用户要求：下拉必须是**同一个组件**）。
- * 只认 `wb-select`（长值加 `.fill`），并且不许用 inline style 自己改尺寸/配色。
+ * 收集渲染树里的 `<select>` 与 `<details>/<summary>`（2026-11-26：展开方式必须统一）。
+ * 面板现在只用 `<details class="wb-dd">` 一种展开方式，触发头是 `summary.wb-ddHead`。
  */
-function collectSelects(node, out) {
+function collectControls(node, out) {
   if (!node || typeof node !== 'object') return
   if (Array.isArray(node)) {
-    for (const child of node) collectSelects(child, out)
+    for (const child of node) collectControls(child, out)
     return
   }
-  if (node.type === 'select') out.push(node)
-  collectSelects(node.children ?? [], out)
+  if (node.type === 'select') out.selects.push(node)
+  if (node.type === 'details') out.details.push(node)
+  if (node.type === 'summary') out.summaries.push(node)
+  collectControls(node.children ?? [], out)
 }
 
 /** 走一遍渲染树，收集「undefined 子节点 / 文本里 undefined|NaN / 元素没有 type」。 */
@@ -356,17 +358,18 @@ function renderScenario(source, { scenario, view }) {
   }
   const harness = makeRenderHarness(patched)
   const body = harness.body
-  if (typeof body !== 'function') return { problems: ['没抓到正文组件（slots.register 的 name 变了）'], hookCount: 0, selects: [] }
+  const empty = { selects: [], details: [], summaries: [] }
+  if (typeof body !== 'function') return { problems: ['没抓到正文组件（slots.register 的 name 变了）'], hookCount: 0, ...empty }
   const problems = []
-  const selects = []
+  const controls = { selects: [], details: [], summaries: [] }
   try {
     const tree = body({ sessionId: 'sess-smoke' })
     walkRenderTree(tree, `${scenario}/${view}`, problems)
-    collectSelects(tree, selects)
+    collectControls(tree, controls)
   } catch (error) {
     problems.push(`渲染抛错：${error?.message}`)
   }
-  return { problems: [...new Set(problems)], hookCount: harness.hookCounter.n, selects }
+  return { problems: [...new Set(problems)], hookCount: harness.hookCounter.n, ...controls }
 }
 
 export const suite = {
@@ -649,7 +652,7 @@ export const suite = {
       t.eq(strayHooks.length, 0, `视图分支之后没有 hook（否则切页面必黑屏）：${strayHooks.join(' ') || '无'}`)
     }
 
-    /* ── 下拉框只有一套组件/一套配色/一套尺寸/一套交互（2026-11-26 用户要求） ── */
+    /* ── 展开/下拉只有一套：同一个组件、同一套配色、同一套尺寸、同一套交互（2026-11-26） ── */
     {
       const source = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
       // CSS 就是 `const CSS = \`…\`` 的那一段
@@ -658,55 +661,70 @@ export const suite = {
       const css = cssStart >= 0 && cssEnd > cssStart ? source.slice(cssStart, cssEnd) : ''
       t.ok(css.length > 2000, '抓到了 CSS 段（守门的锚）')
 
-      /* ① 同一个组件：旧类名必须消失，标记里只许 wb-select（长值加 .fill） */
-      t.eq(/wb-dirSelect/.test(source), false, '没有第二套下拉类名（wb-dirSelect 已并入 .wb-select）')
+      /* ① 同一个组件：不再有原生 select，也不再有第二/第三套展开类名 */
+      t.eq(/'select'\s*,/.test(source), false, '不再创建原生 select（各平台箭头不一致、选中态不可控）')
+      for (const dead of ['wb-select', 'wb-dirSelect', 'wb-foldBtn', 'wb-foldArrow', 'wb-setRowHead', 'wb-caret', 'wb-drop']) {
+        t.eq(source.includes(dead), dead === 'wb-drop', `${dead} 已退役（只剩一套 .wb-dd${dead === 'wb-drop' ? '；wb-drop 是拖入区、不是展开控件' : ''}）`)
+      }
+      t.eq(/[▾▸]/.test(source), false, '不再用 ▾/▸ 文字箭头（箭头一律 CSS 画）')
 
       const blocks = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({ sel: match[1].trim(), body: match[2] }))
-      // 选项列表（option / optgroup）用的是系统渲染，不算"控件本体"的颜色定义
-      const selectBlocks = blocks.filter((block) => /\.wb-select/.test(block.sel) && !/(option|optgroup)/i.test(block.sel))
-      t.ok(selectBlocks.length >= 3, `下拉相关规则都在这一份表里（${selectBlocks.length} 条）`)
+      const ddBlocks = blocks.filter((block) => /\.wb-dd/.test(block.sel))
+      t.ok(ddBlocks.length >= 5, `展开/下拉相关规则都在这一份表里（${ddBlocks.length} 条）`)
 
-      /* ② 同一套尺寸：高度/字号只在一处定义（公共基础块） */
-      const withHeight = selectBlocks.filter((block) => /(^|[;\s])(height|min-height)\s*:/.test(block.body))
-      t.eq(withHeight.length, 1, `只有一处给下拉定义高度（实际 ${withHeight.length} 处）`)
-      t.eq((css.match(/--wb-ctl-h:\s*24px/g) ?? []).length, 1, '控件高度只有一个规范值（--wb-ctl-h:24px）')
+      /* ② 同一套尺寸：高度只有一个变量、只在一处给触发头定义（箭头 8px 是图标，不算） */
+      t.eq((css.match(/--wb-ctl-h:24px/g) ?? []).length, 1, '控件高度只有一个规范值（--wb-ctl-h:24px）')
+      const withHeight = ddBlocks.filter(
+        (block) => /(^|[;\s])(height|min-height)\s*:/.test(block.body) && !/--wb-ctl-h/.test(block.body) && !/wb-ddChev/.test(block.sel),
+      )
+      t.eq(withHeight.length, 0, `触发头高度只走 var(--wb-ctl-h)，没有第二处写死（实际 ${withHeight.length} 处）`)
 
-      /* ③ 同一套配色：文字色只在一处定义，且不许出现第二套色值 */
-      const withColor = selectBlocks.filter((block) => /(^|[;\s])color\s*:/.test(block.body))
-      t.eq(withColor.length, 1, `只有一处给下拉定义文字颜色（实际 ${withColor.length} 处）`)
+      /* ③ 同一套配色：触发头的文字色只定义一次（选项/组标签/收起态各有语义，不算） */
+      const withColor = ddBlocks.filter(
+        (block) => /(^|[;\s])color\s*:/.test(block.body) && /wb-ddHead/.test(block.sel) && !/:hover|switchTitle/.test(block.sel),
+      )
+      t.eq(withColor.length, 1, `触发头文字色只有一处定义（实际 ${withColor.length} 处）`)
       t.eq(/(#b8860b|#ffd88a|#ffe7b0|#e6b02f|#a06c00|#7a5200)/.test(source), false, '旧琥珀配色已彻底移除（不再有第二套色值）')
 
-      /* ④ 同一套交互：系统箭头关掉 + 自绘箭头（currentColor）+ hover/焦点/禁用齐全 */
-      t.includes(css, 'appearance:none', '关掉系统箭头（否则每个平台长得都不一样）')
-      t.eq((css.match(/linear-gradient\((45deg|135deg), transparent 50%, currentColor 50%\)|linear-gradient\((45deg|135deg), currentColor 50%, transparent 50%\)/g) ?? []).length, 2, '自绘箭头两笔都在（currentColor，主题自适应）')
-      t.includes(css, ':active', '有按下态')
+      /* ④ 同一套交互：箭头（currentColor 两笔）+ 展开翻转 + hover/焦点/选中态 */
+      t.eq(
+        (css.match(/linear-gradient\((45deg|135deg)\s*,\s*transparent 50%\s*,\s*currentColor 50%\)|linear-gradient\((45deg|135deg)\s*,\s*currentColor 50%\s*,\s*transparent 50%\)/g) ?? []).length,
+        2,
+        '箭头两笔都在（currentColor，主题自适应）',
+      )
+      t.includes(css, '.wb-dd[open]>.wb-ddHead .wb-ddChev{transform:rotate(180deg)}', '展开时箭头翻转')
+      t.includes(css, '.wb-ddOption.on::after{content:', '选中态有统一标记（✓）')
       t.includes(css, ':focus-visible', '有键盘焦点态')
 
-      /* ⑤ 宽度只有两档：.wb-select（auto）与 .wb-select.fill（填满），且不许 inline 写尺寸 */
-      t.includes(css, '.wb-select.fill{', '长值有 .fill 这一档')
-      const inlineWidth = [...source.matchAll(/'select',\s*\{([\s\S]{0,400}?)\}/g)]
-        .map((match) => match[1])
-        .filter((props) => /style:\s*\{[^}]*flex/.test(props))
-      t.eq(inlineWidth.length, 0, `select 不再用 inline style 改宽度（还有 ${inlineWidth.length} 处）`)
+      /* ⑤ 宽度只有两档：.wb-dd（auto）与 .wb-dd.fill（填满） */
+      t.includes(css, '.wb-dd.fill{', '长值有 .fill 这一档')
+      // 自绘下拉要把原生下拉的行为补齐：Esc 关闭 + 点外部关闭
+      t.includes(source, "ev.key === 'Escape'", '下拉支持 Esc 关闭')
+      t.includes(source, "document.addEventListener('mousedown'", '下拉支持点外部关闭')
 
-      /* ⑥ 动态：把 4 个视图真渲染出来的 select 全抓一遍 */
-      const seen = []
+      /* ⑥ 动态：4 个视图真渲染一遍，所有 details/summary 必须同一套 */
+      const seenDetails = []
+      const seenSummaries = []
+      let detailsCount = 0
       for (const scenario of ['empty', 'populated']) {
         for (const view of ['flow', 'settings', 'book', 'map']) {
-          const { selects = [] } = renderScenario(source, { scenario, view })
-          for (const node of selects) {
+          const { selects = [], details = [], summaries = [] } = renderScenario(source, { scenario, view })
+          t.eq(selects.length, 0, `渲染 ${scenario}/${view}：没有任何原生 select`)
+          for (const node of details) {
             const cls = String(node?.props?.className ?? '')
-            seen.push(cls)
-            t.ok(cls === 'wb-select' || cls === 'wb-select fill', `渲染出的下拉类名合法（${scenario}/${view}：${JSON.stringify(cls)}）`)
-            const style = node?.props?.style ?? {}
-            const illegal = ['height', 'minHeight', 'color', 'background', 'backgroundColor', 'border', 'borderColor', 'font', 'fontSize', 'padding', 'maxWidth', 'width'].filter((key) => key in style)
-            t.eq(illegal, [], `渲染出的下拉没有 inline 覆盖尺寸/配色（${illegal.join('、') || '干净'}）`)
+            detailsCount += 1
+            seenDetails.push(cls)
+            t.ok(/(^|\s)wb-dd(\s|$)/.test(cls), `展开容器都带 .wb-dd（${scenario}/${view}：${JSON.stringify(cls)}）`)
+          }
+          for (const node of summaries) {
+            const cls = String(node?.props?.className ?? '')
+            seenSummaries.push(cls)
+            t.ok(cls === 'wb-ddHead' || cls.startsWith('wb-ddHead '), `触发头都是 .wb-ddHead（${scenario}/${view}：${JSON.stringify(cls)}）`)
           }
         }
       }
-      t.ok(seen.length > 0, `确实渲染到下拉（${seen.length} 个）`)
-      t.ok(seen.includes('wb-select'), '短值那一档（.wb-select）在用')
-      t.ok(seen.includes('wb-select fill'), '长值那一档（.wb-select.fill）在用')
+      t.ok(detailsCount > 5, `确实渲染到折叠/下拉（${detailsCount} 个 details）`)
+      t.ok(seenSummaries.length >= detailsCount, '每个 details 都有 summary 触发头')
     }
   },
 }

@@ -118,12 +118,12 @@ export const suite = {
       }
     }
 
-    /* ── ④ 下拉框只有一套组件/配色/尺寸/交互（静态守门；细则在 r4/面板通道）── */
+    /* ── ④ 展开/下拉只有一套（静态守门；细则在 r4/面板通道）── */
     {
       const client = fs.readFileSync(new URL('../../client.js', import.meta.url), 'utf8')
-      t.eq(/wb-dirSelect/.test(client), false, '旧类名 wb-dirSelect 已并入 .wb-select（同一个组件）')
+      t.eq(/wb-dirSelect|wb-select/.test(client), false, '旧类名（wb-dirSelect / wb-select）已并入 .wb-dd')
       t.includes(client, '--wb-ctl-h:24px', '控件高度只有一个规范值')
-      t.includes(client, '.wb-select.fill{', '长值是 .wb-select 的一个变体，不是另一套样式')
+      t.includes(client, '.wb-dd.fill{', '长值是 .wb-dd 的一个变体，不是另一套样式')
       t.eq(/(#b8860b|#ffd88a|#ffe7b0|#e6b02f|#a06c00|#7a5200)/.test(client), false, '旧琥珀配色（第二套色值）已彻底移除')
     }
   },

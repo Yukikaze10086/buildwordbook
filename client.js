@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.26'
+    const CLIENT_BUILD = '2026-11-25.27'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -152,7 +152,7 @@ window.__ModuleLoader__.load({
      */
 
     const CSS = `
-.wb-root{display:flex;flex-direction:column;height:100%;min-height:0;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:var(--dsw-font-xs-13)}
+.wb-root{--wb-ctl-h:24px;display:flex;flex-direction:column;height:100%;min-height:0;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:var(--dsw-font-xs-13)}
 .wb-bar{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:.5px solid var(--dsw-alias-border-l3);flex:none}
 /* 世界书视图的二级顶部栏（用户指定）：左「以条目查看」/ 右「刷新世界书」 */
 .wb-bar2{display:flex;align-items:center;gap:6px;padding:6px 8px;flex:none;
@@ -166,7 +166,7 @@ window.__ModuleLoader__.load({
 .wb-btn:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
 .wb-btn:disabled{cursor:default;color:var(--dsw-alias-label-quaternary)}
 /* 键盘可达：焦点必须看得见（控件类——输入/下拉——的焦点环在 CSS 末尾的控件规范里，不在这里重复） */
-.wb-btn:focus-visible,.wb-foldBtn:focus-visible,.wb-switch:focus-within{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.wb-btn:focus-visible,.wb-switch:focus-within{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
 .wb-btn.primary{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}
 .wb-btn.primary:disabled{border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-quaternary)}
 .wb-btn.big{height:32px;flex:1;font:var(--dsw-font-xs-13)}
@@ -187,8 +187,7 @@ window.__ModuleLoader__.load({
 /* 并排时压缩两列的内部留白，避免右栏太窄时换行 */
 .wb-pair .wb-grid{gap:2px 5px}
 .wb-pair .wb-choice{padding:4px 5px;margin:3px 0}
-.wb-foldBtn{display:flex;align-items:center;gap:4px;margin:6px 0 0;padding:3px 6px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxxs-11);cursor:pointer}
-.wb-foldBtn:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
+/* 折叠块的触发头统一用 .wb-ddHead（CSS 末尾的"展开/下拉"规范），这里不再单独定义样式 */
 @media (max-width:560px){.wb-pair{grid-template-columns:1fr}}
 .wb-p{margin:4px 0;color:var(--dsw-alias-label-secondary);line-height:1.65;white-space:pre-wrap}
 .wb-code{display:block;margin:4px 0;padding:4px 6px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxxs-11);word-break:break-all}
@@ -245,16 +244,11 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-pathRow>.wb-btn{height:22px;padding:0 8px;font:var(--dsw-font-xxxs-11);min-width:64px}
 .wb-pathName{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--dsw-font-xxs-12)}
 .wb-pathRel{color:var(--dsw-alias-label-quaternary);font:var(--dsw-font-xxxs-11);word-break:break-all;text-align:right;max-width:150px}.wb-inlineNum{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxxs-11)}
-/* 设置项一行：【勾选】名称 【下拉】 —— 勾选框在**外边**，随时可勾；
-   点右边箭头/标题才展开这一项名下的详细设置。 */
-.wb-setRow{border:.5px solid var(--dsw-alias-border-l3);border-radius:6px;padding:4px 8px;margin-top:6px}
-.wb-setRow+.wb-setRow{margin-top:6px}
-.wb-setRowHead{display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none}
-.wb-setRowHead::-webkit-details-marker{display:none}
+/* 设置项一行：【勾选】名称 【箭头】 —— 勾选框在**外边**，随时可勾；
+   点右边标题才展开这一项名下的详细设置。
+   触发头与箭头一律走 .wb-ddHead / .wb-ddChev（CSS 末尾的统一规范），这里只留布局。 */
+.wb-dd.setRow{border:.5px solid var(--dsw-alias-border-l3);border-radius:6px;padding:4px 8px;margin-top:6px}
 .wb-setRowSw{flex:1;min-width:0}
-/* 下拉箭头靠右，展开时翻转，让"能不能点开"一眼看得出 */
-.wb-foldArrow{margin-left:auto;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxxs-11);transition:transform .12s}
-.wb-setRow[open]>.wb-setRowHead>.wb-foldArrow{transform:rotate(180deg)}
 .wb-setRowBody{margin-top:6px;padding-left:4px;display:flex;flex-direction:column;gap:6px}
 .wb-numInput{width:90px} /* 尺寸与字号由 CSS 末尾的控件规范统一 */
 @media (max-width:560px){.wb-actions.wb-four{grid-template-columns:repeat(2,1fr)}}
@@ -305,7 +299,7 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-canon{margin-top:6px;padding:6px 8px;border-left:3px solid var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-layer-2);white-space:pre-wrap}
 .wb-label{display:block;font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);margin-bottom:3px}
 .wb-secName{font-weight:600;margin:6px 0 4px}
-.wb-details>summary{cursor:pointer;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxxs-11)}
+/* details 的触发头统一由 .wb-ddHead 负责（不要在别处再定义一套） */
 .wb-sub{margin:6px 0 0;padding-top:6px;border-top:.5px solid var(--dsw-alias-border-l3)}
 .wb-copyBtn{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}
 /* 「问答答疑」是一个真链接（a）伪装成按钮：能新开标签页、能右键、能复制、能中键 */
@@ -363,7 +357,7 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 /* 主按钮 + 右侧下拉（同一个控件，两半） */
 .wb-split{display:flex;align-items:center;gap:0}
 .wb-split .wb-btn{height:28px}
-.wb-caret{flex:none;width:26px;padding:0;border-left:0;border-top-left-radius:0;border-bottom-left-radius:0}
+/* 清单的展开不再用 caret 按钮，统一为 .wb-dd.compact */
 .wb-split .wb-btn.primary{border-top-right-radius:0;border-bottom-right-radius:0}
 /* 执行概览的状态行与里程碑 */
 .wb-statusline{display:flex;align-items:center;gap:6px;padding:5px 7px;border-left:3px solid var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-layer-2);border-radius:0 var(--dsw-radius-sm) var(--dsw-radius-sm) 0;font:var(--dsw-font-xxs-12)}
@@ -389,10 +383,9 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 /* ⚠️ 输入 / 下拉**不在这张"上色"表里**（2026-11-26）：控件配色统一在 CSS 末尾那一份
    规范里定义。以前这里给它们补了一套琥珀色，与基础规则互相覆盖，同一个下拉出现两种配色。 */
 /* 可折叠块 / 可点的摘要 / 页签：同属"能点" */
-.wb-foldBtn,.wb-tab{ color:#9dc1ff }
-.wb-foldBtn:hover,.wb-tab:hover{ color:#e8f1ff; background:rgba(63,116,214,.20) }
+.wb-tab{ color:#9dc1ff }
+.wb-tab:hover{ color:#e8f1ff; background:rgba(63,116,214,.20) }
 .wb-tab.on{ color:#e8f1ff; border-color:#6f9bff; background:rgba(63,116,214,.30) }
-.wb-caret{ color:#9dc1ff; border-color:#3f74d6; background:rgba(63,116,214,.16) }
 /* 选项卡片（轻量/全量/增量）：可点 → 蓝框 */
 .wb-choice{ border:.5px solid #3f74d6; background:rgba(63,116,214,.10) }
 .wb-choice:hover{ background:rgba(63,116,214,.22) }
@@ -404,8 +397,6 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 summary{ cursor:pointer }
 summary:hover{ background:rgba(63,116,214,.20) }
 summary::marker{ color:#6f9bff }
-.wb-setRowHead .wb-switchTitle{ color:#9dc1ff; font-weight:600 }
-.wb-setRowHead:hover .wb-switchTitle{ color:#e8f1ff }
 input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
 /* 只读文字压暗一档：与彩色控件拉开明度差 */
 .wb-k,.wb-hint,.wb-meta,.wb-outDesc,.wb-pathRel{ opacity:.82 }
@@ -468,7 +459,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
   background:var(--dsw-alias-bg-layer-1);border-bottom:.5px solid var(--dsw-alias-border-l2)}
 /* 两个按钮各占一半、把整行填满（用户要的「左右对齐填充」） */
 .wb-bar2Fill{display:flex;align-items:stretch;gap:6px;padding:0;width:100%}
-/* 目录下拉 = .wb-select.fill，视觉与尺寸统一在 CSS 末尾的控件规范里（这里不要重写颜色） */
+/* 目录下拉 = .wb-dd（wide），视觉与尺寸统一在 CSS 末尾的"展开/下拉"规范里（这里不要重写颜色） */
 .wb-bar2Fill>.wb-btn{flex:1;min-width:0;justify-content:center;text-align:center}
 /* 正文与顶部卡片之间的分隔：一条实线 + 正文自己的上留白 */
 .wb-fileBody{border-top:1px solid var(--dsw-alias-border-l2);padding-top:8px}
@@ -494,8 +485,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
      · 按钮 / 页签 / 折叠头 —— 蓝（"能点"）
      · 输入 / 下拉 —— 中性 token 色（"能填"），靠边框与 hover 表达可编辑
    ─────────────────────────────────────────────────────────────────────── */
-:where(.wb-select,.wb-input,.wb-numInput,.wb-drop){
-  --wb-ctl-h:24px;                     /* 尺寸规范：控件统一 24px 高 */
+:where(.wb-input,.wb-numInput,.wb-drop){
   box-sizing:border-box;
   height:var(--wb-ctl-h);
   min-height:var(--wb-ctl-h);
@@ -509,32 +499,55 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
   cursor:pointer;
   transition:border-color .12s ease, background-color .12s ease, color .12s ease;
 }
-/* 下拉：去掉系统箭头，自己画一个（currentColor，主题自适应） */
-.wb-select{
-  appearance:none;
-  -webkit-appearance:none;
-  padding-right:20px;
-  background-image:
-    linear-gradient(45deg, transparent 50%, currentColor 50%),
-    linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position:right 11px center, right 7px center;
-  background-size:4px 4px, 4px 4px;
-  background-repeat:no-repeat;
-}
 /* 交互：hover / 按下 / 键盘焦点 / 禁用 —— 与按钮同一套语义，但只用中性色 */
-:where(.wb-select,.wb-input,.wb-numInput,.wb-drop):hover:not(:disabled){ border-color:var(--dsw-alias-state-business-primary) }
-:where(.wb-select,.wb-numInput):active:not(:disabled){ background-color:var(--dsw-alias-bg-layer-2) }
-:where(.wb-select,.wb-input,.wb-numInput,.wb-drop):focus-visible{ outline:1px solid var(--dsw-alias-state-business-primary); outline-offset:1px }
-:where(.wb-select,.wb-input,.wb-numInput,.wb-drop):disabled{ opacity:.55; cursor:not-allowed }
-/* 展开后的选项列表（能用系统样式的部分尽量统一配色） */
-.wb-select option{ color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-layer-1) }
-.wb-select optgroup{ color:var(--dsw-alias-label-tertiary); font-style:normal }
-/* 宽度只有两档：短值 auto（角色/组），长值 .fill（目录/世界书）。高度一律走 --wb-ctl-h。 */
-.wb-select{ flex:none; width:auto; min-width:64px; max-width:140px }
-.wb-select.fill{ flex:1 1 auto; width:100%; min-width:0; max-width:none }
+:where(.wb-input,.wb-numInput,.wb-drop):hover:not(:disabled){ border-color:var(--dsw-alias-state-business-primary) }
+:where(.wb-numInput):active:not(:disabled){ background-color:var(--dsw-alias-bg-layer-2) }
+:where(.wb-input,.wb-numInput,.wb-drop):focus-visible{ outline:1px solid var(--dsw-alias-state-business-primary); outline-offset:1px }
+:where(.wb-input,.wb-numInput,.wb-drop):disabled{ opacity:.55; cursor:not-allowed }
 .wb-input{ width:100% }
 /* 输入框是"要打字的地方"，光标不该是小手（下拉才是） */
 :where(.wb-input){ cursor:text }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   展开 / 下拉：**唯一一套**（2026-11-26 用户要求）。
+
+   以前面板里有三种"点开看更多"的写法：原生 select 弹系统列表、
+   summary+折叠块、以及文字箭头的小按钮 ——
+   于是同一个动作在四处长得不一样。现在统一成：
+     · 触发头 = summary.wb-ddHead（同高 24px、同箭头、同 hover/焦点）
+     · 面板   = div.wb-ddBody（同一套边框/底色/圆角/最大高度）
+     · 选项   = button.wb-ddOption（同一个 hover / 选中态 ✓）
+   箭头是 CSS 画的（currentColor，主题自适应），选中态用 ✓ 而不是换一套颜色。
+   ─────────────────────────────────────────────────────────────────────── */
+.wb-dd{display:block;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background-color:var(--dsw-alias-bg-layer-1)}
+.wb-dd[open]{border-color:var(--dsw-alias-state-business-primary)}
+.wb-dd.fill{flex:1 1 auto;min-width:0;width:100%}
+.wb-dd.compact{flex:none}
+.wb-dd.compact>.wb-ddHead{width:26px;padding:0;justify-content:center}
+.wb-dd.compact>.wb-ddHead>.wb-ddValue{display:none}
+summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;height:var(--wb-ctl-h);padding:0 6px;margin:0;list-style:none;
+  cursor:pointer;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxxs-11)}
+.wb-ddHead::-webkit-details-marker{display:none}
+.wb-ddHead:hover{background-color:var(--dsw-alias-interactive-bg-hover)}
+.wb-ddHead:focus-visible{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.wb-ddValue{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-ddChev{flex:none;width:8px;height:8px;margin-right:2px;
+  background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);
+  background-position:50% 35%,50% 65%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;
+  transition:transform .12s ease}
+.wb-dd[open]>.wb-ddHead .wb-ddChev{transform:rotate(180deg)}
+.wb-ddBody{padding:2px 0;border-top:.5px solid var(--dsw-alias-border-l3);max-height:240px;overflow:auto}
+.wb-ddOption{display:flex;align-items:center;gap:6px;width:100%;padding:4px 8px;border:0;background:transparent;
+  color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxxs-11);text-align:left;cursor:pointer}
+.wb-ddOption:hover{background-color:var(--dsw-alias-interactive-bg-hover)}
+.wb-ddOption.on{background-color:var(--dsw-alias-bg-layer-2);font-weight:600}
+.wb-ddOption.on::after{content:'✓';margin-left:auto;color:var(--dsw-alias-state-business-primary)}
+.wb-ddGroupLabel{padding:4px 8px 2px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxxs-11)}
+/* 卡片 / 设置行沿用同一套触发头（它们本来就是 details，只是换了头） */
+.wb-dd.card{border:0;background:transparent}
+.wb-dd.card>.wb-ddHead{font:var(--dsw-font-xs-13);font-weight:600}
+.wb-dd.setRow{margin-top:6px}
+.wb-dd.setRow>.wb-ddBody{padding:6px 8px}
 `
 
     /* ------------------------------ 通信 ------------------------------ */
@@ -1060,6 +1073,102 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
     }
 
     /**
+     * 下拉（唯一组件，2026-11-26）。
+     *
+     * 以前这里有 `h('select')` 原生下拉：各平台箭头不同、选中态不可控、宽度靠 inline 硬改。
+     * 现在统一成 `<details>`：触发头与"折叠块/设置卡片"是同一套 `.wb-ddHead`，
+     * 展开面板是同一套 `.wb-ddBody`，选项是同一套 `.wb-ddOption`（选中打 ✓）。
+     *
+     * 它是个**子组件**，自己的 hooks 不会影响主组件的 hook 顺序（黑屏守门只盯主组件）。
+     */
+    function WbDropdown(props) {
+      const { value = '', options = [], groups = null, onPick, placeholder = '请选择', title = '', wide = false, compact = false, disabled = false, empty = '（暂无选项）' } = props
+      const [open, setOpen] = React.useState(false)
+      const [box] = React.useState(() => ({ current: null }))
+
+      React.useEffect(() => {
+        if (!open) return undefined
+        const close = () => setOpen(false)
+        const onDoc = (ev) => {
+          const el = box.current
+          if (el && !el.contains(ev.target)) setOpen(false)
+        }
+        // Esc 关闭：原生下拉的行为，自绘也要有
+        const onKey = (ev) => {
+          if (ev.key === 'Escape') close()
+        }
+        if (typeof document !== 'undefined' && document.addEventListener) {
+          document.addEventListener('mousedown', onDoc)
+          document.addEventListener('keydown', onKey)
+        }
+        return () => {
+          if (typeof document !== 'undefined' && document.removeEventListener) {
+            document.removeEventListener('mousedown', onDoc)
+            document.removeEventListener('keydown', onKey)
+          }
+        }
+      }, [open])
+
+      const list = groups ? groups.reduce((acc, group) => acc.concat(group.items ?? []), []) : options
+      const current = list.find((item) => String(item.value) === String(value))
+      const pick = (next) => {
+        setOpen(false)
+        onPick?.(next)
+      }
+      const renderOption = (item) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            className: `wb-ddOption${String(item.value) === String(value) ? ' on' : ''}`,
+            key: `o-${item.value}`,
+            onClick: () => pick(item.value),
+          },
+          item.label,
+        )
+
+      return h(
+        'details',
+        {
+          className: `wb-dd${wide ? ' fill' : ''}${compact ? ' compact' : ''}`,
+          open,
+          ref: (el) => {
+            box.current = el
+          },
+          onToggle: (ev) => setOpen(Boolean(ev.target.open)),
+        },
+        h(
+          'summary',
+          {
+            className: 'wb-ddHead',
+            title: title || (disabled ? '当前不可用' : placeholder),
+            onClick: (ev) => {
+              if (disabled) ev.preventDefault()
+            },
+          },
+          h('span', { className: 'wb-ddValue' }, current ? current.label : placeholder),
+          h('span', { className: 'wb-ddChev' }),
+        ),
+        h(
+          'div',
+          { className: 'wb-ddBody' },
+          list.length === 0
+            ? h('div', { className: 'wb-ddGroupLabel' }, empty)
+            : groups
+              ? groups.map((group) =>
+                  h(
+                    'div',
+                    { key: `g-${group.label}` },
+                    h('div', { className: 'wb-ddGroupLabel' }, group.label),
+                    ...(group.items ?? []).map(renderOption),
+                  ),
+                )
+              : options.map(renderOption),
+        ),
+      )
+    }
+
+    /**
      * 折叠块：点标题展开/收起，**收起时不占高度**。
      *
      * 面板里最长的就是「清单」和「条目明细」两块。用 details 而不是自定义开关：
@@ -1070,8 +1179,8 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
     function Fold(props) {
       return h(
         'details',
-        { className: `wb-details${props.className ? ` ${props.className}` : ''}`, style: props.style },
-        h('summary', { className: 'wb-foldBtn' }, props.summary),
+        { className: `wb-dd wb-details${props.className ? ` ${props.className}` : ''}`, style: props.style },
+        h('summary', { className: 'wb-ddHead' }, h('span', { className: 'wb-ddValue' }, props.summary), h('span', { className: 'wb-ddChev' })),
         props.children,
       )
     }
@@ -1899,52 +2008,43 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
        *
        * 选中的值就是文件名 —— 选中即 `openDoc()`，跳到那篇条目文档。
        */
+      /**
+       * 第二行：**常驻**的目录下拉。
+       *
+       * 2026-11-26：从原生 `select` 换成统一的 `WbDropdown`（与折叠块/设置卡片同一套
+       * 触发头与面板）。分组仍按「大分类」分段，条目文本里带子分类前缀，层级一眼可见。
+       * 选中的值就是文件名 —— 选中即 `openDoc()`，跳到那篇条目文档。
+       */
       const docSelect = h(
         'div',
         { className: 'wb-bar2 wb-bar2Fill' },
-        h(
-          'select',
-          {
-            className: 'wb-select fill',
-            value: docFile?.fileName ?? '',
-            disabled: busy !== null || docsBusy,
-            title: docsTree?.docsDir ? `设定条目目录：${docsTree.docsDir}` : '设定条目目录',
-            onChange: (ev) => {
-              const fn = ev.target.value
-              if (!fn) return
-              /**
-               * 选条目 = **直接进设定集看它**。
-               *
-               * 下拉现在在两页都常驻，所以用户可能在「世界书」页选它 ——
-               * 那时候光 openDoc 不会切换视图，正文区还是整本，看起来"点了没反应"。
-               * 先把 fileMode 打开，再读文件。
-               */
-              setFileMode(true)
-              void openDoc(fn)
-            },
-          },
-          h(
-            'option',
-            { value: '' },
-            // 用户要求这一项就叫「打开目录」（计数放 title，别塞进标签里占宽度）
-            '打开目录',
-          ),
-          (docsTree?.categories ?? []).map((cat) =>
-            h(
-              'optgroup',
-              { key: `c-${cat.categoryId ?? cat.categoryName}`, label: `${cat.categoryName}（${cat.count}）` },
-              cat.sections.flatMap((sec) =>
-                sec.entries.map((it) =>
-                  h(
-                    'option',
-                    { key: it.fileName, value: it.fileName },
-                    `${sec.sectionName ? `${sec.sectionName}｜` : ''}${it.ok === false ? `⚠ ${it.fileName}` : it.entryName}`,
-                  ),
-                ),
-              ),
+        h(WbDropdown, {
+          value: docFile?.fileName ?? '',
+          wide: true,
+          placeholder: '打开目录',
+          title: docsTree?.docsDir ? `设定条目目录：${docsTree.docsDir}` : '设定条目目录',
+          groups: (docsTree?.categories ?? []).map((cat) => ({
+            label: `${cat.categoryName}（${cat.count}）`,
+            items: cat.sections.flatMap((sec) =>
+              sec.entries.map((it) => ({
+                value: it.fileName,
+                label: `${sec.sectionName ? `${sec.sectionName}｜` : ''}${it.ok === false ? `⚠ ${it.fileName}` : it.entryName}`,
+              })),
             ),
-          ),
-        ),
+          })),
+          onPick: (fn) => {
+            if (!fn) return
+            /**
+             * 选条目 = **直接进设定集看它**。
+             *
+             * 下拉现在在两页都常驻，所以用户可能在「世界书」页选它 ——
+             * 那时候光 openDoc 不会切换视图，正文区还是整本，看起来"点了没反应"。
+             * 先把 fileMode 打开，再读文件。
+             */
+            setFileMode(true)
+            void openDoc(fn)
+          },
+        }),
       )
 
       const header = h(
@@ -2155,21 +2255,17 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         const viewGid = wbGid ?? (result.group?.gid ?? null) ?? gp[0]?.gid ?? '00'
         const viewGroup = gp.find((g) => g.gid === viewGid) ?? null
         const groupSelect = (value, onChange, suffix = '') =>
-          h(
-            'select',
-            {
-              // 长值一律 .fill（2026-11-26：这里原来写 inline flex:1，被 .wb-select 的 max-width 卡在 140px，
-              // 于是同一个面板里出现"宽窄两种下拉"）
-              className: 'wb-select fill',
-              value,
-              disabled: busy !== null,
-              title: '选哪个组（只看，不改当前组）',
-              onChange: (ev) => onChange(ev.target.value),
-            },
-            ...(gp.length
-              ? gp.map((g) => h('option', { key: g.gid, value: g.gid }, `${g.gid} · ${g.name}${suffix ? `（${suffix}）` : ''}`))
-              : [h('option', { key: 'none', value: value }, `${value}（还没有组）`)]),
-          )
+          h(WbDropdown, {
+            // 与折叠块/设置卡片同一个触发头（2026-11-26：所有"点开看更多"只用这一套）
+            value,
+            wide: true,
+            title: '选哪个组（只看，不改当前组）',
+            options: (gp.length ? gp : [{ gid: value, name: '还没有组' }]).map((g) => ({
+              value: g.gid,
+              label: `${g.gid} · ${g.name}${suffix ? `（${suffix}）` : ''}`,
+            })),
+            onPick: onChange,
+          })
         const tabBtn = (key, label, on = true) =>
           h(
             'button',
@@ -2244,34 +2340,27 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
             groupSelect(viewGid, (gid) => setWbGid(gid), '设定条目'),
             h('button', { className: 'wb-btn', disabled: busy !== null || !docsDir, onClick: () => void openDir(docsDir, '打开设定条目目录') }, '打开文件夹'),
           ),
-          // 「目录」= 旧页面里那个横跨整行的条目下拉
+          // 「目录」= 旧页面里那个横跨整行的条目下拉（2026-11-26：统一为 WbDropdown）
           h('div', { className: 'wb-bar2 wb-bar2Fill', key: 'bar2' },
-            h(
-              'select',
-              {
-                className: 'wb-select fill',
-                value: docFile?.fileName ?? '',
-                disabled: busy !== null || docsBusy,
-                title: docsTree?.docsDir ? `设定条目目录：${docsTree.docsDir}` : '设定条目目录',
-                onChange: (ev) => {
-                  const fn = ev.target.value
-                  if (!fn) return
-                  void openDoc(fn)
-                },
-              },
-              h('option', { value: '' }, '目录'),
-              ...(docsTree?.categories ?? []).map((cat) =>
-                h(
-                  'optgroup',
-                  { key: `c-${cat.categoryId ?? cat.categoryName}`, label: `${cat.categoryName}（${cat.count}）` },
-                  cat.sections.flatMap((sec) =>
-                    sec.entries.map((it) =>
-                      h('option', { key: it.fileName, value: it.fileName }, `${sec.sectionName ? `${sec.sectionName}｜` : ''}${it.entryName}`),
-                    ),
-                  ),
+            h(WbDropdown, {
+              value: docFile?.fileName ?? '',
+              wide: true,
+              placeholder: '目录',
+              title: docsTree?.docsDir ? `设定条目目录：${docsTree.docsDir}` : '设定条目目录',
+              groups: (docsTree?.categories ?? []).map((cat) => ({
+                label: `${cat.categoryName}（${cat.count}）`,
+                items: cat.sections.flatMap((sec) =>
+                  sec.entries.map((it) => ({
+                    value: it.fileName,
+                    label: `${sec.sectionName ? `${sec.sectionName}｜` : ''}${it.entryName}`,
+                  })),
                 ),
-              ),
-            ),
+              })),
+              onPick: (fn) => {
+                if (!fn) return
+                void openDoc(fn)
+              },
+            }),
           ),
           h(
             'div',
@@ -2466,22 +2555,28 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           setNotice(`已保存：${(p.changed ?? []).join('、') || '无变化'}`)
         }
 
+        /**
+         * 一行开关 + 展开说明（设置页的基础/高级/面板行为全是它）。
+         *
+         * 2026-11-26：从「设置行专用触发头 + 文字箭头」改成与下拉/清单**同一套**触发头
+         * （`.wb-dd` + `.wb-ddHead` + 自绘 chevron）。面板里"点开看更多"现在只有一种形态。
+         */
         const foldRow = ({ label, checked, onToggle, body }) =>
           h(
             'details',
-            { className: 'wb-details wb-setRow' },
+            { className: 'wb-dd wb-details setRow' },
             h(
               'summary',
-              { className: 'wb-setRowHead' },
+              { className: 'wb-ddHead' },
               h(
                 'label',
                 { className: 'wb-switch wb-setRowSw', onClick: (ev) => ev.preventDefault() },
                 h('input', { type: 'checkbox', checked, onChange: (ev) => onToggle(ev.target.checked) }),
                 h('span', { className: 'wb-switchMain' }, h('span', { className: 'wb-switchTitle' }, label)),
               ),
-              h('span', { className: 'wb-foldArrow' }, '▾'),
+              h('span', { className: 'wb-ddChev' }),
             ),
-            h('div', { className: 'wb-setRowBody' }, body),
+            h('div', { className: 'wb-ddBody wb-setRowBody' }, body),
           )
       /* ══ 一、提示词（世界书提示词：注入任务书；空=默认提示词+契约） ══ */
       const promptLib = result.promptLibrary ?? { defaultPrompt: '', tags: [] }
@@ -2853,7 +2948,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
        * ① 载入（用户 2026-11-25 修正版）：
        *
        *   一行引导：① 检查工作区 → ② 智能导入 → ③ 生成清单 → ④ 提交确认（当前走到哪步高亮）
-       *   一行控件：`[检查工作区 → 智能导入]  [生成清单 ▾]`
+       *   一行控件：`[检查工作区 → 智能导入]  [生成清单]`
        *
        * · 检查完工作区后，第一个控件**变成「智能导入」**（点它打开悬浮弹窗）；
        * · 「生成清单」右边的**下拉按钮**展开/折叠整个清单：
@@ -3073,7 +3168,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
               guideStep('confirm', '④ 提交确认'),
             ),
           ),
-          // 一行控件：左边「检查工作区」→（建好后）「智能导入」，右边「生成清单 ▾」
+          // 一行控件：左边「检查工作区」→（建好后）「智能导入」，右边「生成清单」
           h(
             'div',
             { className: 'wb-split', style: { marginTop: '6px' } },
@@ -3103,17 +3198,10 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
               },
               scanButtonLabel,
             ),
-            h(
-              'button',
-              {
-                className: 'wb-btn wb-caret',
-                // 盘上有没有"待确认的清单"决定它能不能点（用户要求：对齐工作区自动判断）
-                disabled: busy !== null || !hasPendingInventory,
-                title: hasPendingInventory ? (inventoryOpen ? '折叠清单' : '展开清单') : '还没有待确认的清单，先点「生成清单」',
-                onClick: () => setInventoryOpen((v) => !v),
-              },
-              inventoryOpen ? '▾' : '▸',
-            ),
+            /**
+             * 「清单」不再是独立的小方块按钮（2026-11-26）：它本身就是一个 `.wb-dd`
+             * 折叠面板 —— 展开方式与其它下拉/设置卡片完全相同（同一套触发头与箭头）。
+             */
           ),
           !wsReady
             ? h('p', { className: 'wb-hint', key: 'needCheck' }, '先点「检查工作区」：它会把 大肥鱼仓库/ 与 大肥鱼工作室/ 的目录一次性建好（幂等，不删文件）。')
@@ -3122,71 +3210,89 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
                 { className: 'wb-hint', key: 'why1' },
                 '资料扁平放 大肥鱼仓库/投递/（分组由智能导入里的「语料组」决定）；链接写 大肥鱼仓库/链接清单.txt。',
               ),
-          // 清单：按组分节、可折叠
-          listOpen
-            ? h(
-                'div',
-                { className: 'wb-attached', key: 'inv' },
-                ...invGroups.map((group) =>
+          // 清单：同一个折叠面板（.wb-dd），按组分节、可折叠
+          h(
+            'details',
+            {
+              className: 'wb-dd',
+              key: 'invPanel',
+              open: listOpen,
+              onToggle: (ev) => setInventoryOpen(Boolean(ev.target.open)),
+            },
+            h(
+              'summary',
+              { className: 'wb-ddHead', title: hasPendingInventory ? '展开/收起待确认清单' : '还没有待确认的清单，先点「生成清单」' },
+              h(
+                'span',
+                { className: 'wb-ddValue' },
+                hasPendingInventory ? `待确认清单（${invEntries.length} 项）` : '待确认清单（空）',
+              ),
+              h('span', { className: 'wb-ddChev' }),
+            ),
+            h(
+              'div',
+              { className: 'wb-ddBody' },
+              invGroups.map((group) =>
+                h(
+                  'details',
+                  { className: 'wb-dd wb-details', key: `g-${group.gid}` },
                   h(
-                    'details',
-                    { className: 'wb-details', key: `g-${group.gid}` },
+                    'summary',
+                    { className: 'wb-ddHead' },
                     h(
-                      'summary',
-                      { className: 'wb-foldBtn' },
+                      'span',
+                      { className: 'wb-ddValue' },
                       `组 ${group.gid} · ${group.name}（${group.entries.length} 份` +
                         `${group.entries.length ? ` · 新增 ${group.newCount ?? 0} / 历史 ${group.historyCount ?? 0}` : ''}）`,
                     ),
-                    group.entries.length
-                      ? h(
-                          'div',
-                          { className: 'wb-list', style: { marginTop: '6px' } },
-                          ...group.entries.map((entry) =>
-                            h(
-                              'div',
-                              { className: 'wb-row', key: entry.id },
-                              h('input', {
-                                type: 'checkbox',
-                                checked: checked[entry.id] === true,
-                                disabled: entry.selectable === false || busy !== null,
-                                onChange: (ev) => syncChecked({ ...checked, [entry.id]: ev.target.checked }),
-                              }),
-                              h('span', { className: `wb-tag${entry.status === 'new' ? ' new' : ''}` }, entry.status === 'new' ? '新增' : '历史'),
-                              h('span', { className: 'wb-tag' }, entry.kind === 'file' ? '文件' : entry.kind === 'url' ? '链接' : '无效'),
-                              h('span', { className: 'wb-name', title: entry.relPath ?? entry.label }, entry.label),
-                              entry.kind === 'file'
-                                ? h(
-                                    'select',
-                                    {
-                                      className: 'wb-select',
-                                      title: '这条来源的角色 —— 决定它算用户侧还是 AI 侧（「用户原文」只能用用户侧）',
-                                      value: roles[entry.id] ?? (ROLE_OPTIONS.some(([v]) => v === entry.role) ? entry.role : 'user-material'),
-                                      onChange: (ev) => setRoles((r) => ({ ...r, [entry.id]: ev.target.value })),
-                                    },
-                                    ROLE_OPTIONS.map(([value, label]) => h('option', { key: value, value }, label)),
-                                  )
-                                : h('span', { className: 'wb-tag' }, entry.role ?? '—'),
-                              entry.kind === 'file'
-                                ? h(
-                                    'span',
-                                    { className: 'wb-meta', title: '台账累计引用次数 · 被现有设定条目引用篇数' },
-                                    `引用 ${entry.times ?? 0} 次 · 被 ${entry.refEntries ?? 0} 条设定引用`,
-                                  )
-                                : null,
-                              h('span', { className: 'wb-meta' }, entry.size ?? ''),
-                            ),
-                          ),
-                        )
-                      : h('p', { className: 'wb-hint' }, '这个组还没有来源。'),
+                    h('span', { className: 'wb-ddChev' }),
                   ),
+                  group.entries.length
+                    ? h(
+                        'div',
+                        { className: 'wb-list', style: { marginTop: '6px' } },
+                        ...group.entries.map((entry) =>
+                          h(
+                            'div',
+                            { className: 'wb-row', key: entry.id },
+                            h('input', {
+                              type: 'checkbox',
+                              checked: checked[entry.id] === true,
+                              disabled: entry.selectable === false || busy !== null,
+                              onChange: (ev) => syncChecked({ ...checked, [entry.id]: ev.target.checked }),
+                            }),
+                            h('span', { className: `wb-tag${entry.status === 'new' ? ' new' : ''}` }, entry.status === 'new' ? '新增' : '历史'),
+                            h('span', { className: 'wb-tag' }, entry.kind === 'file' ? '文件' : entry.kind === 'url' ? '链接' : '无效'),
+                            h('span', { className: 'wb-name', title: entry.relPath ?? entry.label }, entry.label),
+                            entry.kind === 'file'
+                              ? h(WbDropdown, {
+                                  value: roles[entry.id] ?? (ROLE_OPTIONS.some(([v]) => v === entry.role) ? entry.role : 'user-material'),
+                                  title: '这条来源的角色 —— 决定它算用户侧还是 AI 侧（「用户原文」只能用用户侧）',
+                                  options: ROLE_OPTIONS.map(([value, label]) => ({ value, label })),
+                                  onPick: (next) => setRoles((r) => ({ ...r, [entry.id]: next })),
+                                })
+                              : h('span', { className: 'wb-tag' }, entry.role ?? '—'),
+                            entry.kind === 'file'
+                              ? h(
+                                  'span',
+                                  { className: 'wb-meta', title: '台账累计引用次数 · 被现有设定条目引用篇数' },
+                                  `引用 ${entry.times ?? 0} 次 · 被 ${entry.refEntries ?? 0} 条设定引用`,
+                                )
+                              : null,
+                            h('span', { className: 'wb-meta' }, entry.size ?? ''),
+                          ),
+                        ),
+                      )
+                    : h('p', { className: 'wb-hint' }, '这个组还没有来源。'),
                 ),
-                h(
-                  'p',
-                  { className: 'wb-hint' },
-                  '「引用 N 次」= 台账累计（每次确认 +1，改名/移动靠内容指纹仍认得出）；「被 M 条设定引用」= 现有条目里「用户原文」指向它的篇数。',
-                ),
-              )
-            : null,
+              ),
+              h(
+                'p',
+                { className: 'wb-hint' },
+                '「引用 N 次」= 台账累计（每次确认 +1，改名/移动靠内容指纹仍认得出）；「被 M 条设定引用」= 现有条目里「用户原文」指向它的篇数。',
+              ),
+            ),
+          ),
         ),
       )
       /**
@@ -3281,7 +3387,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
                 : listOpen
                   ? '清单已展开：勾选后点「提交确认」'
                   : hasPendingInventory
-                    ? '有清单待确认（点 ▸ 展开）'
+                    ? '有清单待确认（展开「待确认清单」查看）'
                     : confirmedCount > 0 && !instruction
                       ? '来源已确认，等待选择运行方案'
                       : instruction
@@ -3334,18 +3440,13 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
             h(
               'div',
               { style: { display: 'flex', gap: '6px', alignItems: 'center' } },
-              h(
-                'select',
-                {
-                  // 组名是长值 → .fill（同一个控件、同一套尺寸；不再各自写 inline flex）
-                  className: 'wb-select fill',
-                  value: runGroup ?? currentGid ?? '',
-                  disabled: busy !== null,
-                  title: '显示当前组；选别的组 = 这次任务书按那个组出（生成时会把会话绑过去）',
-                  onChange: (ev) => setRunGroup(ev.target.value),
-                },
-                ...runGroupOptions.map((g) => h('option', { key: g.gid, value: g.gid }, `${g.gid} · ${g.name}`)),
-              ),
+              h(WbDropdown, {
+                value: runGroup ?? currentGid ?? '',
+                wide: true,
+                title: '显示当前组；选别的组 = 这次任务书按那个组出（生成时会把会话绑过去）',
+                options: runGroupOptions.map((g) => ({ value: g.gid, label: `${g.gid} · ${g.name}` })),
+                onPick: (next) => setRunGroup(next),
+              }),
               // W-18：删组入口（二次确认；条目软删、目录保留）
               h(
                 'button',
@@ -3584,17 +3685,15 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
                             onChange: (ev) => setImportLinks((list) => list.map((it, j) => (j === i ? { ...it, name: ev.target.value } : it))),
                           }),
                           // 2026-11-25 用户指出：分组只覆盖文件、链接永远落当前组 → 这里给每条链接一个组
-                          h(
-                            'select',
-                            {
-                              className: 'wb-select',
-                              title: '这条链接算进哪个组（与文件同一套分组）',
-                              value: link.group ?? '',
-                              onChange: (ev) => setImportLinks((list) => list.map((it, j) => (j === i ? { ...it, group: ev.target.value } : it))),
-                            },
-                            h('option', { value: '' }, '当前组'),
-                            ...(groupList ?? []).map((group) => h('option', { key: group.gid, value: group.gid }, `${group.gid} · ${group.name}`)),
-                          ),
+                          h(WbDropdown, {
+                            value: link.group ?? '',
+                            title: '这条链接算进哪个组（与文件同一套分组）',
+                            options: [
+                              { value: '', label: '当前组' },
+                              ...(groupList ?? []).map((group) => ({ value: group.gid, label: `${group.gid} · ${group.name}` })),
+                            ],
+                            onPick: (next) => setImportLinks((list) => list.map((it, j) => (j === i ? { ...it, group: next } : it))),
+                          }),
                           h(
                             'button',
                             {
