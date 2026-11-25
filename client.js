@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.22'
+    const CLIENT_BUILD = '2026-11-25.23'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -542,17 +542,32 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
      */
     const WORKSPACE_KEY = 'dsh-worldbook.workspace'
 
-    function loadStoredWorkspace() {
+    /**
+     * **按会话**存工作区（`dsh-worldbook.workspace.<sessionId>`）。
+     *
+     * 为什么不能只存一个全局键：右侧栏是 keepMounted 的，两个会话各有一个 pane。
+     * 在 pane A 里手选的工作区若只写全局键，pane B（另一条会话）也会读到它 ——
+     * 于是 B 的请求带着 A 的工作区出去；反过来，早就挂载好的 pane B 又读不到新值，
+     * 表现成"同一个面板里有的请求成功、有的报定位不到"（2026-11-26 实测就是这个错位）。
+     */
+    const WORKSPACE_KEY_PREFIX = 'dsh-worldbook.workspace.'
+
+    function loadStoredWorkspace(sessionId = null) {
       try {
-        const value = globalThis.localStorage?.getItem(WORKSPACE_KEY)
+        const scoped = sessionId ? globalThis.localStorage?.getItem(`${WORKSPACE_KEY_PREFIX}${sessionId}`) : null
+        const value = typeof scoped === 'string' && scoped.trim() ? scoped.trim() : globalThis.localStorage?.getItem(WORKSPACE_KEY)
         return typeof value === 'string' && value.trim() ? value.trim() : null
       } catch {
         return null
       }
     }
 
-    function storeWorkspace(dir) {
+    function storeWorkspace(dir, sessionId = null) {
       try {
+        if (sessionId) {
+          if (dir) globalThis.localStorage?.setItem(`${WORKSPACE_KEY_PREFIX}${sessionId}`, dir)
+          else globalThis.localStorage?.removeItem(`${WORKSPACE_KEY_PREFIX}${sessionId}`)
+        }
         if (dir) globalThis.localStorage?.setItem(WORKSPACE_KEY, dir)
         else globalThis.localStorage?.removeItem(WORKSPACE_KEY)
       } catch {
@@ -1155,8 +1170,13 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
        * 换会话时 `workspaceRef` 会被清掉（见下面的 session 变化 effect），
        * 所以"跟着会话换工作区"仍然成立，只是**同一条会话内**不再来回抖。
        */
-      const send = (action, extra = {}) =>
-        callAction(
+      const send = (action, extra = {}) => {
+        // 现读一次（跨 pane：这条 pane 挂载时，别的 pane 可能还没选过工作区）
+        if (!workspaceRef.current) {
+          const stored = loadStoredWorkspace(sidOf())
+          if (stored) workspaceRef.current = stored
+        }
+        return callAction(
           action,
           {
             cwd: workspaceRef.current ?? undefined,
@@ -1165,6 +1185,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           },
           sidOf(),
         )
+      }
 
       /**
        * 渲染期现读的会话 id（只为「变化检测」用，DOM 拿不到就是 null）。
@@ -1484,6 +1505,10 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           // 带上**现读的会话 id**：Host 靠它解析出工作区，成品文件通道才算得出来。
           // （以前这里什么都不带，Host 只能回退内存快照 —— 宿主重启后两个「查看」永远是空的。）
           const sid = sidOf()
+          if (!workspaceRef.current) {
+            const stored = loadStoredWorkspace(sid)
+            if (stored) workspaceRef.current = stored
+          }
           const parts = [`sessionId=${encodeURIComponent(sid ?? '')}`]
           if (workspaceRef.current) {
             parts.push(`cwd=${encodeURIComponent(workspaceRef.current)}`)
@@ -2049,7 +2074,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         }
         workspaceRef.current = dir
         wsExplicitRef.current = true
-        storeWorkspace(dir)
+        storeWorkspace(dir, sidOf())
         setWsOpen(false)
         setNotice(`工作区已设为 ${dir}`)
         void refresh()
@@ -2093,7 +2118,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
                   className: 'wb-btn',
                   title: '清掉手动工作区，回到"按会话解析"',
                   onClick: () => {
-                    storeWorkspace(null)
+                    storeWorkspace(null, sidOf())
                     wsExplicitRef.current = false
                     workspaceRef.current = null
                     setWsInfo(null)
