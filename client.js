@@ -1410,6 +1410,8 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const importTargetIdRef = React.useState(() => ({ current: null }))[0]
       const [prompt, setPrompt] = React.useState('')
       const [promptTouched, setPromptTouched] = React.useState(false)
+      /** 提示词库：当前这份的名字（输入框里那行；空=自动命名） */
+      const [promptName, setPromptName] = React.useState('')
       /* bookPath / setBookPath 随「校验并渲染」输入框一起移除（v1.6.4）——
        * 那是四层式的写盘入口，会绕过条目文档链路写 HTML。面板不再需要这个 state。 */
       const [worldbook, setWorldbook] = React.useState(null)
@@ -2734,43 +2736,92 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             },
           })
 
-      /* ══ 一、提示词（世界书提示词：注入任务书；空=默认提示词+契约） ══ */
+      /* ══ 一、提示词（可保存多份；选一份就用它） ══ */
       const promptLib = result.promptLibrary ?? { defaultPrompt: '', tags: [] }
       const promptTags = Array.isArray(panelSettings.promptTags) ? panelSettings.promptTags : []
-      const composedPrompt =
-        [String(panelSettings.prompt ?? '').trim(), ...promptLib.tags.filter((tag) => promptTags.includes(tag.key)).map((tag) => tag.text)]
-          .filter(Boolean)
-          .join('\n') || promptLib.defaultPrompt || ''
+      /**
+       * 提示词库（2026-11-26 用户要求：下拉页面 + 同时保存多份）。
+       * 存的就是 settings.json 里的 prompts / activePromptId（设置已独立存储，不跟工作区走）。
+       */
+      const savedPrompts = Array.isArray(panelSettings.prompts) ? panelSettings.prompts : []
+      const activePromptId = String(panelSettings.activePromptId ?? '')
+      const activePrompt = savedPrompts.find((item) => item.id === activePromptId) ?? null
+      const editorText = String(panelSettings.prompt ?? '') || ''
+      const newPromptId = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+      const autoPromptName = (text) => {
+        const first = String(text ?? '').split('\n').map((line) => line.trim()).find(Boolean)
+        return (first ? first.slice(0, 20) : '') || `提示词 ${savedPrompts.length + 1}`
+      }
+      /** 一次把「编辑器文本 + 提示词库 + 当前选中」整体存下去（避免半保存状态） */
+      const savePromptAll = (text, prompts, activeId, name) =>
+        void savePanelSetting({ prompt: text, promptTags, prompts, activePromptId: activeId, ...(name ? {} : {}) })
+
       const promptCard = h(
         Card,
         {
           key: 'prompt',
           title: '提示词',
-          hint: '这段文字会**注入到生成的任务书里**，帮 agent 明白你要什么样的世界书。留空 = 用默认提示词 + 契约。',
+          hint: '这段文字会**注入到生成的任务书里**。可以存多份、随时切换；空 = 用默认提示词 + 契约。设置本身存在面板自己的目录里，不跟工作区走。',
         },
-        // ① 输入框：默认就显示**正在使用**的提示词（不是空框 + placeholder）
+        // ① 选择已保存的提示词（下拉）
         h(
           'div',
           { className: 'wb-field' },
-          h('span', { className: 'wb-fieldLabel' }, '世界书提示词'),
+          h('span', { className: 'wb-fieldLabel' }, `选择提示词（已存 ${savedPrompts.length} 份）`),
+          h(WbDropdown, {
+            value: activePromptId,
+            wide: true,
+            placeholder: '（当前编辑，未保存成一份）',
+            title: '选一份已保存的提示词，直接送进下面的输入框',
+            options: [
+              { value: '', label: '（当前编辑，未保存成一份）' },
+              ...savedPrompts.map((item) => ({ value: item.id, label: item.name })),
+            ],
+            onPick: (id) => {
+              setPromptTouched(true)
+              if (!id) {
+                setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), activePromptId: '' } } }))
+                return
+              }
+              const picked = savedPrompts.find((item) => item.id === id)
+              if (!picked) return
+              setPromptName(picked.name)
+              setState((s) => ({
+                ...s,
+                result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: picked.text, activePromptId: picked.id } },
+              }))
+            },
+          }),
+        ),
+        // ② 名字 + 正文
+        h(
+          'div',
+          { className: 'wb-field' },
+          h('span', { className: 'wb-fieldLabel' }, '这一份叫什么'),
+          h('input', {
+            className: 'wb-input',
+            placeholder: '留空 = 自动用开头一句当名字',
+            value: promptName,
+            onChange: (ev) => setPromptName(ev.target.value),
+          }),
+          h('span', { className: 'wb-fieldLabel', style: { marginTop: '8px' } }, '世界书提示词'),
           h('textarea', {
             className: 'wb-input',
             style: { minHeight: '110px' },
-            // 用户要求：把默认提示词**回填**到输入框（不是只放 placeholder），
-            // 但存储里仍然是空 —— 空 = 用默认，直接改这段就是"以它为基础改"。
+            // 默认就显示**正在使用**的提示词（不是空框 + placeholder）
             placeholder: '不填 = 用默认提示词 + 契约',
-            value: String(panelSettings.prompt ?? '') || promptLib.defaultPrompt || '',
+            value: editorText || promptLib.defaultPrompt || '',
             onChange: (ev) => {
               setPromptTouched(true)
               setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: ev.target.value } } }))
             },
           }),
         ),
-        // ② 四个注入片段：点一下进/出提示词（原「快速选项」，改成胶囊按钮，开=实心）
+        // ③ 四个注入片段：点一下进/出提示词（胶囊按钮，开=实心）
         h(
           'div',
           { className: 'wb-field' },
-          h('span', { className: 'wb-fieldLabel' }, `注入片段（点一下加进提示词，可多选）`),
+          h('span', { className: 'wb-fieldLabel' }, '注入片段（点一下加进提示词，可多选）'),
           h(
             'div',
             { className: 'wb-injectRow' },
@@ -2791,15 +2842,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               ),
             ),
             (promptLib.tags ?? []).length === 0
-              ? h(
-                  'span',
-                  { className: 'wb-hint', key: 'noTags' },
-                  '提示词库还没加载到（面板数据为空时就是这样）—— 先点右上角「刷新」再来。',
-                )
+              ? h('span', { className: 'wb-hint', key: 'noTags' }, '提示词库还没加载到（面板数据为空时就是这样）—— 先点右上角「刷新」再来。')
               : null,
           ),
         ),
-        // ③ 三个动作：保存 / 恢复（回填默认）/ 清空（空框）
+        // ④ 动作：保存 / 另存为 / 恢复默认 / 清空 / 删除这份
         h(
           'div',
           { className: 'wb-toolbar', style: { marginTop: '8px' } },
@@ -2808,8 +2855,21 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             {
               className: 'wb-btn primary',
               disabled: busy !== null,
-              title: '把提示词与注入片段一起存进本工作区（工作区/工作日志/settings.json）',
-              onClick: () => void savePanelSetting({ prompt: panelSettings.prompt ?? '', promptTags: panelSettings.promptTags ?? [] }),
+              title: activePrompt ? '用当前输入框的内容覆盖这份提示词' : '把当前输入框存成一份新提示词',
+              onClick: () => {
+                const text = editorText || promptLib.defaultPrompt || ''
+                if (activePrompt) {
+                  const next = savedPrompts.map((item) =>
+                    item.id === activePrompt.id ? { ...item, name: promptName.trim() || item.name, text } : item,
+                  )
+                  void savePromptAll(text, next, activePrompt.id)
+                  return
+                }
+                const id = newPromptId()
+                const name = promptName.trim() || autoPromptName(text)
+                void savePromptAll(text, [...savedPrompts, { id, name, text }], id)
+                setPromptName(name)
+              },
             },
             '保存提示词',
           ),
@@ -2818,12 +2878,31 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             {
               className: 'wb-btn',
               disabled: busy !== null,
-              title: '把输入框恢复成内置默认提示词（连同契约），仍可再改',
+              title: '把当前输入框另存为一份新提示词（原件不动）',
+              onClick: () => {
+                const text = editorText || promptLib.defaultPrompt || ''
+                const id = newPromptId()
+                const name = promptName.trim() ? `${promptName.trim()}（副本）` : autoPromptName(text)
+                void savePromptAll(text, [...savedPrompts, { id, name, text }], id)
+                setPromptName(name)
+              },
+            },
+            '另存为新提示词',
+          ),
+          h(
+            'button',
+            {
+              className: 'wb-btn',
+              disabled: busy !== null,
+              title: '把输入框恢复成内置默认提示词（不改动已保存的那些）',
               onClick: () => {
                 setPromptTouched(true)
                 setState((s) => ({
                   ...s,
-                  result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: promptLib.defaultPrompt ?? '' } },
+                  result: {
+                    ...s.result,
+                    settings: { ...(s.result?.settings ?? {}), prompt: promptLib.defaultPrompt ?? '', activePromptId: '' },
+                  },
                 }))
               },
             },
@@ -2834,35 +2913,37 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             {
               className: 'wb-btn',
               disabled: busy !== null,
-              title: '清空输入框（空 = 用默认提示词 + 契约；注入片段的选择保留）',
+              title: '清空输入框（空 = 用默认提示词 + 契约；已保存的那些不动）',
               onClick: () => {
                 setPromptTouched(true)
-                setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: '' } } }))
+                setPromptName('')
+                setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: '', activePromptId: '' } } }))
               },
             },
             '清空提示词',
+          ),
+          h(
+            'button',
+            {
+              className: 'wb-btn',
+              disabled: busy !== null || !activePrompt,
+              title: activePrompt ? `删除这一份：${activePrompt.name}` : '先在下拉里选一份已保存的提示词',
+              onClick: () => {
+                if (!activePrompt) return
+                const next = savedPrompts.filter((item) => item.id !== activePrompt.id)
+                setPromptName('')
+                void savePromptAll(editorText, next, '')
+              },
+            },
+            '删除这份',
           ),
         ),
         h(
           'p',
           { className: 'wb-hint', key: 'src', style: { margin: '6px 0 0' } },
-          `当前注入：${String(panelSettings.prompt ?? '').trim() ? '你的文本' : '默认提示词'}` +
-            `${promptTags.length ? ` + ${promptTags.length} 个注入片段（${promptTags.map((k) => promptLib.tags.find((t) => t.key === k)?.label ?? k).join('、')}）` : '（未选注入片段）'}`,
-        ),
-        /**
-         * 预览（2026-11-26 修「这个控件已经无效了」）：
-         * 不再折叠 —— 折叠块在设置页里既难点、又看不出它在跟谁同步。
-         * 现在是一个**常态可见**的小窗，内容随输入/勾选实时变。
-         */
-        h(
-          'div',
-          { className: 'wb-field', key: 'preview' },
-          h('span', { className: 'wb-fieldLabel' }, '预览：任务书里会写成什么'),
-          h(
-            'pre',
-            { className: 'wb-code', style: { marginTop: '4px', maxHeight: '160px', overflow: 'auto', whiteSpace: 'pre-wrap' } },
-            composedPrompt || '（空 = 用默认提示词 + 契约）',
-          ),
+          `当前注入：${editorText.trim() ? '你的文本' : '默认提示词'}` +
+            `${promptTags.length ? ` + ${promptTags.length} 个注入片段（${promptTags.map((k) => promptLib.tags.find((t) => t.key === k)?.label ?? k).join('、')}）` : '（未选注入片段）'}` +
+            `${activePrompt ? `　·　正在用「${activePrompt.name}」` : ''}`,
         ),
       )
         /* ══ 二、普通设置：路径与维护 / 索引与台账 / 结果（校验并渲染） ══ */
@@ -2956,9 +3037,9 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
          *   基础设置 = 这本文书怎么长（4 项）+ **面板行为**（3 项，2026-11-26 从独立卡并入）
          *   高级设置 = 知识图谱 / 设定演变 / 精确性校验（**默认关**）
          *
-         * 两套开关存在两个文件里，别混：
-         *   基础设置 + 面板行为 → 工作区/工作日志/settings.json（`src/panel/settings.mjs`）
-         *   能力开关            → 工作区/工作日志/features.json（`src/core/features.mjs`，agent 也受它约束）
+         * 两套开关各存一处，别混：
+         *   面板设置（基础/高级/面板设置）→ 插件目录下的 panel-settings.json（`src/panel/settings.mjs`，2026-11-26 起不再存工作区）
+         *   能力开关                        → 工作区/工作日志/features.json（`src/core/features.mjs`，agent 也受它约束）
          */
         /**
          * 基础设置（用户 2026-11-25 第 2 条）= 这本文书**怎么长**的四件事。
@@ -2981,7 +3062,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           {
             key: 'basic',
             title: '基础设置',
-            hint: '这四项决定这本文书怎么长。开关写在 工作区/工作日志/settings.json，按工作区各存一份；其中导图/图谱这类同时会同步 features.json（agent 那边也才调得到）。',
+            hint: '这几项决定这本文书怎么长。开关存在面板自己的配置文件里（插件目录下的 panel-settings.json，不跟工作区走）；导图/图谱这类同时会同步 features.json，agent 那边才调得到。',
           },
           h(
             LedGroup,
@@ -3089,7 +3170,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           {
             key: 'panel',
             title: '面板设置',
-            hint: '这三项只影响面板自己怎么提醒、怎么记日志、怎么升级，不影响 agent 干活。',
+            hint: '这几项只影响面板自己怎么提醒、怎么记日志、怎么升级，不影响 agent 干活；同样存在面板配置文件里。',
           },
           boolRow({ field: 'warnings', label: '高峰期警告', desc: '在高峰期复制执行指令时，弹窗提示可能的开销与建议等待时间（可随手关掉，不阻断操作）。', reverse: true }),
           boolRow({ field: 'logs', label: '工作日志', desc: '生成工作日志文件，便于追踪报错与工具操作（工作区/工作日志/）。', reverse: true }),

@@ -35,6 +35,10 @@ export const DEFAULT_PANEL_SETTINGS = Object.freeze({
 
   /* ── 世界书提示词（注入任务书；空 = 用默认提示词 + 契约） ── */
   prompt: '',
+  /** 用户保存的多份提示词：[{ id, name, text }]（2026-11-26：允许同时保存多份） */
+  prompts: [],
+  /** 当前选中的那份（空 = 正在编辑"临时"内容，未归属任何保存项） */
+  activePromptId: '',
   promptTags: [],
 
   /* ── 基础设置（用户 2026-11-25：这四项决定"这本文书怎么长"） ── */
@@ -74,6 +78,23 @@ const VALIDATORS = {
   peakWindows: isStrArray,
   holidays: isStrArray,
   prompt: (v) => typeof v === 'string' && v.length <= 8000,
+  prompts: (v) =>
+    Array.isArray(v) &&
+    v.length <= 30 &&
+    v.every(
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        typeof item.id === 'string' &&
+        item.id.length > 0 &&
+        item.id.length <= 40 &&
+        typeof item.name === 'string' &&
+        item.name.length > 0 &&
+        item.name.length <= 60 &&
+        typeof item.text === 'string' &&
+        item.text.length <= 8000,
+    ),
+  activePromptId: (v) => typeof v === 'string' && v.length <= 40,
   promptTags: isStrArray,
   citeEnabled: isBool,
   useUserSource: isBool,
@@ -96,12 +117,53 @@ export const FEATURE_COUPLING = Object.freeze({
   unrestricted: 'unrestricted',
 })
 
+/**
+ * 面板设置**存哪**（2026-11-26 用户裁决：不再存进工作区）。
+ *
+ * 为什么改：设置是"这个面板怎么用"的偏好，不是"这本文书"的内容；放进工作区会带来
+ * 两个真问题 —— ① 工作区还没建/指错目录时，改设置永远存不上（面板看起来"全无反应"）；
+ * ② 换工作区就丢偏好，还得每个工作区各配一遍。
+ *
+ * 现在默认落在 <dataDir>/panel-settings.json（profile 级，一份）。旧的工作区
+ * settings.json 会在第一次读取时**一次性搬过来**（见 adoptLegacySettings）。
+ */
+let SETTINGS_STORE = null
+
+/** 由宿主在启动时指定落盘位置（dataDir）。传 null 回到"工作区里"的老行为（测试用）。 */
+export function setSettingsStore(file) {
+  SETTINGS_STORE = file || null
+}
+
 export function settingsPath(paths) {
+  if (SETTINGS_STORE) return SETTINGS_STORE
   return path.join(paths.logs, SETTINGS_FILE)
+}
+
+/**
+ * 把老位置（工作区/工作日志/settings.json）的设置**一次性搬到新位置**。
+ * 只在"新位置还没有文件、老位置有"时发生；搬完保留老文件不动（不删用户东西）。
+ */
+function adoptLegacySettings(paths) {
+  if (!SETTINGS_STORE || !paths?.logs) return null
+  try {
+    if (fs.existsSync(SETTINGS_STORE)) return null
+    const legacy = path.join(paths.logs, SETTINGS_FILE)
+    if (!fs.existsSync(legacy)) return null
+    const text = fs.readFileSync(legacy, 'utf8')
+    JSON.parse(text) // 坏文件不搬
+    fs.mkdirSync(path.dirname(SETTINGS_STORE), { recursive: true })
+    const tmp = `${SETTINGS_STORE}.tmp-${process.pid}`
+    fs.writeFileSync(tmp, text, 'utf8')
+    fs.renameSync(tmp, SETTINGS_STORE)
+    return legacy
+  } catch {
+    return null
+  }
 }
 
 /** 读设置：永远回字段齐全的对象（缺省即默认），坏文件当默认。 */
 export function loadPanelSettings(paths) {
+  adoptLegacySettings(paths)
   const base = { ...DEFAULT_PANEL_SETTINGS }
   let raw
   try {

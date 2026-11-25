@@ -21,6 +21,7 @@ import { validateWorldbook } from './src/core/validate.mjs'
 import { assertFeature } from './src/core/features.mjs'
 import { ok, toReceipt, warn, CODES, wbError } from './src/core/envelope.mjs'
 import { handlePanelRequest } from './src/server/panel-api.mjs'
+import { setSettingsStore } from './src/panel/settings.mjs'
 import * as dao from './src/store/dao.mjs'
 import { makeBundledSkillProvider } from './src/skill-provider.mjs'
 import { READ, SEARCH, WRITE, DELETE, APPEND, EXPORT, MINDMAP, GRAPH, EVOLUTION, VALIDATE } from './src/tool-schemas.mjs'
@@ -278,6 +279,13 @@ export function apply(ctx, config) {
   CONFIG = normalizeConfig(ctx, config)
   // 面板通道的诊断日志走宿主 logger（`定位不到工作区` 这类问题必须能在宿主日志里查到原因）
   CONFIG.log = (level, message) => logLine(ctx, level, message)
+  /**
+   * 面板设置**独立存储**（2026-11-26 用户裁决第二次）：
+   *   · 不写进工作区（工作区只放语料与台账）；
+   *   · 落在**插件代码同层**的 `panel-settings.json`（插件的配置文件）。
+   * 这样换了工作区、或工作区还没建好，设置都还在。
+   */
+  setSettingsStore(path.join(HERE, 'panel-settings.json'))
   const definitions = [
     defineTool({
       tool: 'wb_read',

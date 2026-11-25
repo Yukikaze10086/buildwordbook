@@ -13,7 +13,7 @@ const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).hr
 
 const { handlePanelRequest } = await load('src/server/panel-api.mjs')
 const { composePrompt, DEFAULT_TASK_PROMPT, PROMPT_TAGS } = await load('src/panel/prompt.mjs')
-const { DEFAULT_PANEL_SETTINGS } = await load('src/panel/settings.mjs')
+const { DEFAULT_PANEL_SETTINGS, setSettingsStore } = await load('src/panel/settings.mjs')
 
 function panelConfig(ws) {
   return { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', title: '世界观设定书', dataDir: ws.dataDir, packageDir: ROOT, version: '2.1.0' }
@@ -41,6 +41,12 @@ export const suite = {
     /* ── 二组：设置读写 + features 联动 + 任务书注入 ── */
     {
       const ws = await makeWorkspace({ name: 'setting' })
+      /**
+       * 面板设置**不再存进工作区**（2026-11-26 用户裁决）：默认落在插件代码同层的
+       * panel-settings.json。测试里把它指到工作区外的临时文件，才能验证"设置与工作区无关"。
+       */
+      const settingsStore = path.join(ws.dataDir, 'panel-settings.json')
+      setSettingsStore(settingsStore)
       try {
         const config = panelConfig(ws)
         const post = (body) => handlePanelRequest({ method: 'POST', body: { ...body, cwd: ws.cwd, sessionId: ws.sessionId }, config })
@@ -88,7 +94,8 @@ export const suite = {
         // 提示词落盘
         const saved = (await post({ action: 'settings', patch: { prompt: '面向跑团主持人。', promptTags: ['source'] } })).body.result
         t.includes(saved.changed, 'prompt', '提示词保存')
-        const onDisk = JSON.parse(fs.readFileSync(path.join(ws.paths.logs, 'settings.json'), 'utf8'))
+        t.eq(fs.existsSync(path.join(ws.paths.logs, 'settings.json')), false, '设置**不再**写进工作区（工作区只放语料与台账）')
+        const onDisk = JSON.parse(fs.readFileSync(settingsStore, 'utf8'))
         t.eq(onDisk.prompt, '面向跑团主持人。', '盘上存了提示词')
         t.eq(onDisk.promptTags.join(','), 'source', '盘上存了快速选项')
 
@@ -125,6 +132,76 @@ export const suite = {
         t.includes(clientSrc, '|| promptLib.defaultPrompt', '提示词输入框回填默认提示词')
         t.includes(clientSrc, 'promptTags.includes(tag.key)', '快速选项按勾选状态高亮')
         t.includes(clientSrc, '当前注入：', '预览上方显示"当前注入"来源')
+      } finally {
+        ws.cleanup()
+      }
+    }
+
+    /* ── 三组：设置独立存储 + 提示词库（多份） ──────────────────
+     * 用户 2026-11-26 裁决：通用设置存在**插件代码同层**的 panel-settings.json，
+     * 不跟工作区走；工作区里只留语料与台账（新增/引用次数走本地台账）。
+     */
+    {
+      const ws = await makeWorkspace({ name: 'setting-lib' })
+      const store = path.join(ws.dataDir, 'panel-settings.json')
+      setSettingsStore(store)
+      try {
+        const config = panelConfig(ws)
+        const post = (body) => handlePanelRequest({ method: 'POST', body: { ...body, cwd: ws.cwd, sessionId: ws.sessionId }, config })
+
+        // ① 存两份提示词 + 选中第二份
+        const first = await post({ action: 'settings', patch: { prompts: [{ id: 'p1', name: '简洁版', text: '只写规则。' }], activePromptId: 'p1' } })
+        t.eq(first.body.result.settings.prompts.length, 1, '提示词库能存一份')
+        const second = await post({
+          action: 'settings',
+          patch: {
+            prompts: [
+              { id: 'p1', name: '简洁版', text: '只写规则。' },
+              { id: 'p2', name: '详细版', text: '机制、代价、例外都写清。' },
+            ],
+            activePromptId: 'p2',
+            prompt: '机制、代价、例外都写清。',
+          },
+        })
+        t.eq(second.body.result.settings.prompts.length, 2, '能同时保存多份提示词')
+        t.eq(second.body.result.settings.activePromptId, 'p2', '记住当前选中的那一份')
+
+        // ② 换一个"工作区"再读设置：仍是同一份配置（设置不跟工作区走）
+        const other = await makeWorkspace({ name: 'setting-lib-other' })
+        try {
+          const otherConfig = panelConfig(other)
+          const reread = await handlePanelRequest({
+            method: 'POST',
+            body: { action: 'settings', cwd: other.cwd, sessionId: other.sessionId },
+            config: otherConfig,
+          })
+          t.eq(reread.body.result.settings.prompts.length, 2, '换工作区后提示词库还在（设置存在插件目录，不在工作区）')
+          t.eq(reread.body.result.settings.activePromptId, 'p2', '换工作区后选中项也还在')
+          t.eq(fs.existsSync(path.join(other.paths.logs, 'settings.json')), false, '新工作区里不会写 settings.json')
+        } finally {
+          other.cleanup()
+        }
+
+        // ③ 非法条目必须被拒（不是静默丢弃）
+        const bad = await post({ action: 'settings', patch: { prompts: [{ id: '', name: '坏的', text: 'x' }] } })
+        t.includes(bad.body.result.rejected, 'prompts', '非法提示词条目被拒并如实回执')
+
+        // ④ 提示词会真的进任务书（选中的那份文本 → 任务书）
+        t.includes(
+          fs.readFileSync(path.join(ROOT, 'src/panel/prompt.mjs'), 'utf8'),
+          'settings.prompt',
+          '任务书注入口径读的是 settings.prompt（选中即写入）',
+        )
+        t.ok(fs.existsSync(store), '设置落在独立配置文件里（不是工作区）')
+
+        /* ⑤ 工作区里**只**留语料与台账：确认一次来源后，台账落在工作区，设置不落 */
+        const b64 = (text) => Buffer.from(text, 'utf8').toString('base64')
+        await post({ action: 'import', groups: [{ name: '第一卷', files: [{ name: '语料.txt', data: b64('北方有雪城。'.repeat(20)) }] }] })
+        const scanned = (await post({ action: 'scan' })).body.result
+        const ids = (scanned.inventory.entries ?? []).filter((entry) => entry.kind !== 'invalid').map((entry) => entry.id)
+        await post({ action: 'confirm', selected: ids })
+        t.ok(fs.existsSync(path.join(ws.paths.logs, '引用历史.json')), '台账（引用历史）落在工作区')
+        t.eq(fs.existsSync(path.join(ws.paths.logs, 'settings.json')), false, '设置不落在工作区（只留语料与台账）')
       } finally {
         ws.cleanup()
       }

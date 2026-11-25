@@ -586,12 +586,36 @@ export const suite = {
 
         // ②' 顺序守卫：会话服务**必须有最高优先级**，不能被登记表里的旧值压住
         //     （2026-11-26 自查：先前登记表排在会话之前，换工作区后仍用旧目录且看不出异常）
+        //     注意：候选目录还必须"像世界书工作区"（有 大肥鱼仓库/）—— 否则会被判成空壳目录跳过
         const otherCwd = path.join(ws.cwd, '世界书工作区-另一个')
-        fs.mkdirSync(otherCwd, { recursive: true })
+        fs.mkdirSync(path.join(otherCwd, '大肥鱼仓库'), { recursive: true })
         const movedSessions = { async get() { return { header: { cwd: otherCwd } } } }
         const byMoved = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A' }, config, sessions: movedSessions })
         t.eq(byMoved.body.data.workspace, otherCwd, '会话说了新目录就用新目录（不被登记表旧值压住）')
         t.eq(byMoved.body.data.workspaceSource, 'session', '来源仍是 session（权威）')
+
+        /* ── 2026-11-26 用户实测的坑：面板对着"插件开发根目录"干活 ──
+         * 会话 cwd 是个**空壳目录**（面板曾在里面建过 大肥鱼工作室/工作区/设定条目.db），
+         * 真正的世界书工作区在它旁边。以前照用会话目录 → 片段/设置全部无效。
+         * 现在：空壳不算"像工作区"，优先用真正像的那个；若下一层只有一个像的，就用它。 */
+        const shellRoot = path.join(ws.cwd, 'shell-root')
+        fs.mkdirSync(path.join(shellRoot, '大肥鱼工作室', '工作区'), { recursive: true })
+        fs.writeFileSync(path.join(shellRoot, '大肥鱼工作室', '工作区', '设定条目.db'), '')
+        const shellSessions = { async get() { return { header: { cwd: shellRoot } } } }
+        const byShell = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A' }, config, sessions: shellSessions })
+        t.eq(byShell.body.data.workspace, otherCwd, '空壳目录不会被当成工作区（改用它旁边那个真的）')
+        t.eq(byShell.body.warnings.some((w) => w.code === 'WORKSPACE_INFERRED'), true, '改用时给 WORKSPACE_INFERRED 警告')
+
+        // 下一层唯一的"像工作区"的子目录 → 自动对齐到它
+        const parentOnly = path.join(ws.cwd, 'parent-only')
+        fs.mkdirSync(parentOnly, { recursive: true })
+        const childWs = path.join(parentOnly, '世界书工作区')
+        fs.mkdirSync(path.join(childWs, '大肥鱼仓库'), { recursive: true })
+        const childConfig = { ...config, dataDir: path.join(ws.dataDir, 'child-profile') }
+        const childSessions = { async get() { return { header: { cwd: parentOnly } } } }
+        const byChild = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-child' }, config: childConfig, sessions: childSessions })
+        t.eq(byChild.body.data.workspace, childWs, '会话目录不是工作区、但下一层有唯一一个 → 自动对齐到子目录')
+        t.eq(byChild.body.data.workspaceSource, 'child-of-session', '来源标注 child-of-session')
 
         // ③ 「不猜」契约：换一个**从没对齐过**的 profile，没 cwd + 会话查不到 → 必须报错
         const freshConfig = { ...config, dataDir: path.join(ws.dataDir, 'fresh-profile') }
@@ -927,7 +951,15 @@ export const suite = {
       t.eq(/className: 'wb-switch/.test(source), false, '设置页不再用旧的 .wb-switch 行')
       t.eq(/(^|[^.\w-])wb-setRowSw/.test(source), false, '旧的行布局类已删')
 
-      /* ⑨ 设定校验开启 → 首页产出区多一张「设定校验」卡（用户要求） */
+      /* ⑨ 提示词库：下拉选一份 + 保存/另存/删除（用户 2026-11-26 要求"同时保存多份"） */
+      t.includes(source, '选择提示词', '提示词卡有"选择提示词"下拉')
+      t.includes(source, '另存为新提示词', '能另存为一份新的提示词')
+      t.includes(source, '删除这份', '能删掉当前这份')
+      t.includes(source, 'savedPrompts.map((item) => ({ value: item.id, label: item.name }))', '下拉里列出已保存的每一份')
+      t.includes(source, 'activePromptId', '记住当前选中的那一份')
+      t.includes(source, '设置本身存在面板自己的目录里，不跟工作区走', '说明设置不再存进工作区')
+
+      /* ⑩ 设定校验开启 → 首页产出区多一张「设定校验」卡（用户要求） */
       // 产出区整块在 zones 里，用源码里的条件 + 文案双钉（渲染烟雾已覆盖 flow 视图不炸）
       t.includes(source, "result.settings?.strictValidate === true", '校验卡只在「设定校验」开启时出现')
       t.includes(source, '复制校验指令', '校验卡给的是可复制指令（面板不跑 agent）')
@@ -939,9 +971,8 @@ export const suite = {
       t.includes(source, "h('button', { className: 'wb-btn', title: '关闭', onClick: () => setPeakAsk(null) }, '✕')", '弹窗有可点的 X')
 
       /* ⑪ 2026-11-26 三处修复的守门 */
-      // 预览不再是折叠控件（用户说它"已经无效了"）：改成常态可见的小窗
-      t.eq(/summary: '预览：任务书里会写成什么'/.test(source), false, '预览不再是折叠块')
-      t.includes(source, '预览：任务书里会写成什么', '预览仍在（常态可见）')
+      // 预览整块已按用户要求删除（2026-11-26）
+      t.eq(/预览：任务书里会写成什么/.test(source), false, '预览块彻底删除（含文案与残留）')
       // 开关：乐观翻转 + 失败回滚
       t.includes(source, 'savePanelSetting({ [field]: next }, () => apply(!next))', '开关先改界面再落盘，失败翻回去')
       t.includes(source, 'if (typeof revert === \'function\') revert()', '保存失败会回滚界面状态')

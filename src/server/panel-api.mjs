@@ -194,67 +194,96 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
   }
 
   /**
-   * ② 宿主 `sessions` 服务 —— **权威**。
+   * ② 候选目录：会话 / 登记表 / 面板缓存 / 上次对齐 —— 但**只认"真像世界书工作区"的那个**。
    *
-   * 顺序不能反（2026-11-26 自查修正）：登记表是"上次见过的"，会话服务是"现在是什么"。
-   * 先前把登记表放在会话之前，等于让一条过期的记忆压过权威答案 ——
-   * 用户在 DSH 里换了工作区，面板会继续用旧目录（而且看着一切正常，最难查）。
+   * 2026-11-26 用户实测：面板在当前会话（cwd = 开发目录根）里打开，于是它对着那个根目录干活 ——
+   * 那里没有 大肥鱼仓库/、没有设定条目，
+   * 结果 status 里 promptLibrary 为空（四个注入片段不出现）、settings 写进了空壳目录
+   * （看起来"设置全没反应"）。刷新只会再读同一个会话目录，所以怎么刷都没用。
+   *
+   * 现在的判据：目录里有 `大肥鱼仓库/` 或 `大肥鱼工作室/工作区/设定条目/` 才算"像"。
+   * 只建过空库的那个假工作区（只有 工作区/设定条目.db）不算 —— 那正是被误建出来的。
    */
+  const strong = []
+  const weak = []
+  const push = (cwd, source) => {
+    if (!cwd) return
+    if (looksLikeWorldbook(cwd, config)) strong.push({ cwd, source })
+    else weak.push({ cwd, source })
+  }
+
   const session = await sessionOf(sessions, sessionId)
   diagnosis.sessionFound = Boolean(session)
   const fromSession = session ? cwdOf(session) : null
   diagnosis.sessionCwd = fromSession
-  if (fromSession) {
-    rememberWorkspace(config, fromSession)
-    rememberSessionWorkspace(sessionId, fromSession)
-    return { cwd: fromSession, source: 'session', sessionId }
-  }
+  push(fromSession, 'session')
+  push(validDir(SESSION_WORKSPACES.get(sessionId) ?? null), 'session-memo')
+  push(validDir(body?.cwd), 'client-cache')
+  const remembered = rememberedWorkspace(config)
+  push(remembered?.cwd ?? null, 'last-built')
 
-  // ③ 会话登记表（2.0 的第 3 级）：sessions 服务这次拿不到时，用这条会话**自己**上次被解析出的目录
-  const memoized = validDir(SESSION_WORKSPACES.get(sessionId) ?? null)
-  if (memoized) {
-    diagnosis.sessionCwd = memoized
-    rememberWorkspace(config, memoized)
-    return { cwd: memoized, source: 'session-memo', sessionId }
-  }
-
-  // ④ 面板缓存（客户端回带的 cwd）
-  const cached = validDir(body?.cwd)
-  if (cached) {
-    rememberWorkspace(config, cached)
-    rememberSessionWorkspace(sessionId, cached)
-    return { cwd: cached, source: 'client-cache', sessionId }
+  if (strong.length > 0) {
+    const hit = strong[0]
+    rememberWorkspace(config, hit.cwd)
+    rememberSessionWorkspace(sessionId, hit.cwd)
+    const warn =
+      hit.source === 'session'
+        ? null
+        : `当前会话目录不像世界书工作区（缺 ${config.repoDir ?? '大肥鱼仓库'}/ 或 设定条目/），已改用「${hit.cwd}」（来源 ${hit.source}）。`
+    const out = { cwd: hit.cwd, source: hit.source, sessionId }
+    if (warn) out.warning = warn
+    if (hit.source === 'last-built') {
+      config?.log?.('warn', `[worldbook] 工作区解析：会话没给可用 cwd，沿用上次对齐的 ${hit.cwd}（${JSON.stringify(diagnosis)}）`)
+    }
+    return out
   }
 
   /**
-   * ④ 兜底：本 profile **最后一次成功对齐过**的工作区（2.0 的 `lastBuiltWorkspace()`）。
-   *
-   * 2026-11-26 用户实测「指定了工作区，检查工作区/生成清单还是说定位不到」——
-   * 根因就是这条兜底当初被我收窄成"只认手选过的（explicit）"：面板一旦刷新/重挂载，
-   * 手选标记丢了，所有请求就一起死。2.0 的做法更实在：**只要是我们自己成功对齐过的**，
-   * 就用它，并在回执里明说"这是按上次对齐的工作区推的"。
-   * 前提不变：它必须仍然像个世界书工作区（目录还在、有仓库或工作室目录），否则不用。
+   * ③ 一个都不像 → 在会话目录的**下一层**找唯一像样的（用户常见布局：工作区就在项目根下）。
+   *    只有"恰好一个"才认；多个就报清楚，让人自己收拾，不猜。
    */
-  const remembered = rememberedWorkspace(config)
+  const base = validDir(fromSession) ?? validDir(body?.cwd) ?? null
+  if (base) {
+    const children = fs
+      .readdirSync(base, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(base, entry.name))
+      .filter((dir) => looksLikeWorldbook(dir, config))
+    diagnosis.candidates = uniqueDirs([...diagnosis.candidates, ...children])
+    if (children.length === 1) {
+      rememberWorkspace(config, children[0])
+      rememberSessionWorkspace(sessionId, children[0])
+      return {
+        cwd: children[0],
+        source: 'child-of-session',
+        sessionId,
+        warning: `「${base}」本身不是世界书工作区，已按唯一的子目录「${path.basename(children[0])}」对齐。`,
+      }
+    }
+  }
+
+  /**
+   * ④ 全都不像：**照用会话目录**（新工作区要能从这里被"检查工作区"建起来），
+   *    但把话说明白 —— 不要让人以为设置生效了。
+   */
+  if (weak.length > 0) {
+    const hit = weak[0]
+    rememberWorkspace(config, hit.cwd)
+    rememberSessionWorkspace(sessionId, hit.cwd)
+    return {
+      cwd: hit.cwd,
+      source: hit.source,
+      sessionId,
+      warning: `「${hit.cwd}」里还没有 ${config.repoDir ?? '大肥鱼仓库'}/ 或 设定条目/，面板按这个目录工作。如果世界书在别处，先在这里点「检查工作区」建骨架，或把会话开在那个目录里。`,
+    }
+  }
   const live = liveSessionCwds(sessions)
   diagnosis.liveSessions = live.length
   diagnosis.candidates = uniqueDirs([
     ...live.map((item) => item.cwd),
     config?.knownWorkspaces ?? [],
-    remembered?.cwd ?? null,
     ...candidateWorkspacesFromDisk(config),
   ])
-
-  if (remembered?.cwd) {
-    config?.log?.('warn', `[worldbook] 工作区解析：会话没给 cwd，沿用上次对齐的 ${remembered.cwd}（${JSON.stringify(diagnosis)}）`)
-    rememberSessionWorkspace(sessionId, remembered.cwd)
-    return {
-      cwd: remembered.cwd,
-      source: 'last-built',
-      sessionId,
-      warning: `工作区按上次对齐的目录沿用：${remembered.cwd}（会话没给 cwd）。不对的话在面板顶部「选工作区」里改一次。`,
-    }
-  }
 
   // 落一条可查的日志：面板那边只会看到一句人话，真正的原因必须能在宿主日志里查
   config?.log?.(
@@ -264,10 +293,42 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
 
   throw wbError(CODES.WORKSPACE_UNRESOLVED, '定位不到工作区。', {
     hint: sessionId
-      ? '这个会话还没有工作区，或者面板没有拿到可信会话。在面板顶部「选工作区」里手动指定一个目录（会记在本 profile，之后自动沿用）。'
-      : '面板没有拿到会话 id：先打开一个会话，或在面板顶部「选工作区」里手动指定目录。',
+      ? '这个会话还没有工作区，或者面板没有拿到可信会话。把这个会话开在世界书工作区目录里，或在那个目录里用面板的「检查工作区」建出骨架。'
+      : '面板没有拿到会话 id：先打开一个会话。',
     data: diagnosis,
   })
+}
+
+/**
+ * 这个目录**像不像**一个世界书工作区（2026-11-26 新增的判据）。
+ *
+ * 为什么必须有：面板曾经把 `大肥鱼工作室/工作区/设定条目.db` 建在**插件开发根目录**里
+ * （因为会话 cwd 就是那儿），于是"根目录"看起来也像个工作区，一旦只看目录存在，
+ * 就会一直对着这个空壳干活 —— 四个注入片段不出现、设置写不进真工作区，全是这个原因。
+ *
+ * 认的迹象（满足任一就算）：
+ *   · 有 `大肥鱼仓库/`（用户的原始资料仓）；
+ *   · 有 `大肥鱼工作室/工作区/设定条目/` 且里面至少一个 `.txt`（权威源）；
+ *   · 有 `大肥鱼工作室/成品/` 且里面有文件（跑过导出）。
+ * 只有空库/空目录的"假工作区"不认 —— 它正是被误建出来的那种。
+ */
+function looksLikeWorldbook(dir, config) {
+  const root = validDir(dir)
+  if (!root) return false
+  try {
+    const repo = path.join(root, config?.repoDir ?? '大肥鱼仓库')
+    if (fs.existsSync(repo) && fs.statSync(repo).isDirectory()) return true
+    const docs = path.join(root, config?.studioDir ?? '大肥鱼工作室', '工作区', '设定条目')
+    if (fs.existsSync(docs) && fs.statSync(docs).isDirectory()) {
+      const txt = fs.readdirSync(docs).filter((name) => name.toLowerCase().endsWith('.txt'))
+      if (txt.length > 0) return true
+    }
+    const outDir = path.join(root, config?.studioDir ?? '大肥鱼工作室', '成品')
+    if (fs.existsSync(outDir) && fs.statSync(outDir).isDirectory() && fs.readdirSync(outDir).length > 0) return true
+    return false
+  } catch {
+    return false
+  }
 }
 
 /** 会话对象（兼容 `get()` 返回 Promise 的宿主版本）。 */
@@ -349,7 +410,7 @@ function candidateWorkspacesFromDisk(config) {
   return out
 }
 
-/** `--D-deepseek-~4E16~754C--` → `D:\\deepseek\\世界`；解不出来返回 null。 */
+/** 会话目录名（宿主把绝对路径转义成 `--<盘符>-<段>-<十六进制转义>--` 的那种）→ 原始路径；解不出来返回 null。 */
 export function decodeSessionDirName(name) {
   try {
     let body = String(name)
@@ -426,9 +487,27 @@ function sessionIdOf(body, request) {
   return typeof fromHeader === 'string' && fromHeader.trim() ? fromHeader.trim() : null
 }
 
+/** 绑定文件坏掉时的降级证据（下一次成功读取会清空） */
+let LAST_SUBJECT_ERROR = null
+
 function buildContext({ cwd, body, request, config, mode = 'rw' }) {
   const sessionId = sessionIdOf(body, request)
-  const subject = sessionId ? withSubject({ sessionId, dataDir: config.dataDir }) : null
+  /**
+   * `withSubject()` 要读 `dataDir/bindings.json`（会话→组绑定）。
+   * 2026-11-26：这个文件一旦读/写失败（被占用、权限、盘符换机），**整个面板连 status 都拿不到** ——
+   * 表现就是"设置页全空、什么都没有"。绑定只是"记个组号"，不该有权把整页拖死：
+   * 失败就降级成不带绑定（退回默认组 00），并把原因挂到回执的 warnings 上。
+   */
+  let subject = null
+  if (sessionId) {
+    try {
+      subject = withSubject({ sessionId, dataDir: config.dataDir })
+      LAST_SUBJECT_ERROR = null
+    } catch (error) {
+      LAST_SUBJECT_ERROR = String(error?.message ?? error)
+      subject = null
+    }
+  }
   return createContext({ cwd, config, subject, group: body?.group ?? null, mode })
 }
 
@@ -685,13 +764,18 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
        */
       const resolvedGet = await resolveWorkspace({ body, config, sessions })
       const getContext = tolerantContext({ cwd: resolvedGet.cwd, body, request, config })
+      const getWarnings = []
+      if (resolvedGet.warning) getWarnings.push(warn('WORKSPACE_INFERRED', resolvedGet.warning))
+      if (LAST_SUBJECT_ERROR) {
+        getWarnings.push(warn('BINDING_UNAVAILABLE', `会话绑定读写失败（${LAST_SUBJECT_ERROR}）：本次按默认组 00 处理，组绑定功能暂不可用。`))
+      }
       return {
         status: 200,
         body: {
           ...legacyGetPayload(getContext, config),
           workspaceSource: resolvedGet.source,
           sessionId: resolvedGet.sessionId,
-          ...(resolvedGet.warning ? { warnings: [warn('WORKSPACE_INFERRED', resolvedGet.warning)] } : {}),
+          warnings: getWarnings,
         },
       }
     }
