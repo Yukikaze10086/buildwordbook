@@ -5,13 +5,14 @@
 //   ④ `outDir` 未显式传 → 抛错（绝不默认建 out/）。
 import fs from 'node:fs'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { scanShortdocs } from '../shortdoc.mjs'
 import { buildWorldbookFromDocs, buildMentionIndex, loadAliases } from '../docs-to-worldbook.mjs'
 import { renderWorldbookHtml } from '../render/html.mjs'
 import { renderMindmapHtml, renderMindmapMarkdown, renderMindmapJson } from '../mindmap.mjs'
 import { validateEntriesDocument } from '../entries.mjs'
 import { renderGraphHtml } from './graph.mjs'
-import { RESULTS_BOOK_HTML, RESULTS_BOOK_JSON, RESULTS_MINDMAP_HTML, RESULTS_MINDMAP_MD, RESULTS_MINDMAP_JSON, RESULTS_GRAPH_HTML, RESULTS_EVOLUTION_MD } from '../workspace-layout.mjs'
+import { RESULTS_BOOK_HTML, RESULTS_BOOK_JSON, RESULTS_MINDMAP_HTML, RESULTS_MINDMAP_MD, RESULTS_MINDMAP_JSON, RESULTS_GRAPH_HTML, RESULTS_EVOLUTION_MD, STORE_FILE_NAME } from '../workspace-layout.mjs'
 import { wbError, CODES, warn } from './envelope.mjs'
 import { relPath } from './context.mjs'
 import { prepareForRead } from './reconcile.mjs'
@@ -51,6 +52,69 @@ function atomicWriteFile(fileAbs, content) {
   fs.writeFileSync(tmp, content, 'utf8')
   fs.renameSync(tmp, fileAbs)
   return fileAbs
+}
+
+/**
+ * 把**本组**的索引库单独落一份到产出目录（2026-11-25 用户的设计裁决）。
+ *
+ * 为什么要它：运行期是一条工作区一个库（`entries.group_id` 区分），
+ * 但"同一个工作区里两个组各有一个同名设定"在**产出物**层面是真会撞车的 ——
+ * 交出去的那份库必须只含本组，否则外部按名字取设定会拿到另一组的内容。
+ *
+ * 做法刻意保守：
+ *   ① 先对活动库 `wal_checkpoint(TRUNCATE)`（否则 -wal 里的最后一批事务不在主文件里）；
+ *   ② 复制到临时文件，在**副本**上删掉其它组的行（绝不动活动库）；
+ *   ③ `VACUUM` + `integrity_check`，过了才 rename 到位。
+ * @returns {{path:string, file:string, bytes:number, entries:number, group:string}|null}
+ */
+export function exportGroupStore(context, dirAbs) {
+  const gid = context.groupId ?? '00'
+  const srcFile = context.paths?.store
+  if (!srcFile || !fs.existsSync(srcFile)) return null
+  try {
+    context.db?.exec?.('PRAGMA wal_checkpoint(TRUNCATE)')
+  } catch {
+    /* 非 WAL / 拿不到锁都不影响：退化成"复制主文件" */
+  }
+  const target = path.join(dirAbs, STORE_FILE_NAME)
+  const tmp = `${target}.tmp-${process.pid}`
+  try {
+    fs.mkdirSync(dirAbs, { recursive: true })
+    fs.copyFileSync(srcFile, tmp)
+    const db = new DatabaseSync(tmp)
+    try {
+      db.exec('PRAGMA foreign_keys = ON')
+      for (const table of ['relations', 'source_events', 'variants']) {
+        db.prepare(`DELETE FROM ${table} WHERE group_id IS NOT NULL AND group_id <> ?`).run(gid)
+      }
+      db.prepare('DELETE FROM revisions WHERE group_id IS NOT NULL AND group_id <> ?').run(gid)
+      // entries 必须先删（FK 指向 groups），否则删 groups 会被外键挡下
+      db.prepare('DELETE FROM entries WHERE group_id <> ?').run(gid)
+      db.prepare('DELETE FROM groups WHERE gid <> ?').run(gid)
+      db.exec('VACUUM')
+      const integrity = db.prepare('PRAGMA integrity_check').get()
+      const verdict = String(Object.values(integrity ?? {})[0] ?? 'unknown')
+      if (verdict !== 'ok') throw new Error(`integrity_check=${verdict}`)
+      const entries = db.prepare('SELECT COUNT(*) AS n FROM entries WHERE deleted_at IS NULL').get().n
+      db.close()
+      fs.renameSync(tmp, target)
+      return { path: relPath(context, target), file: STORE_FILE_NAME, bytes: fs.statSync(target).size, entries, group: gid }
+    } catch (error) {
+      try {
+        db.close()
+      } catch {
+        /* ignore */
+      }
+      throw error
+    }
+  } catch (error) {
+    try {
+      if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true })
+    } catch {
+      /* ignore */
+    }
+    return { error: String(error?.message ?? error) }
+  }
 }
 
 /** 构建一次世界书对象；校验不过就抛（此时一个字节都没写）。 */
@@ -100,10 +164,14 @@ export function exportWorldbook(context, { format = 'html', outDir = null, exclu
 
   atomicWriteFile(fileAbs, content)
   const stat = fs.statSync(fileAbs)
+  // 2026-11-25：产出目录里同时落一份**只含本组**的索引库（分组产出各带各的库）
+  const groupStore = exportGroupStore(context, dirAbs)
   return {
     path: relPath(context, fileAbs),
     bytes: stat.size,
     entries: (built.worldbook.sections ?? []).reduce((sum, section) => sum + (section.entries?.length ?? 0), 0),
+    group: context.groupId ?? null,
+    store: groupStore,
     warnings: scan.warnings.length ? [warn('SCAN_WARNINGS', `条目文档有 ${scan.warnings.length} 条提醒（未阻止导出）。`)] : [],
   }
 }

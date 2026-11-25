@@ -179,6 +179,22 @@ function groupOfFile(context, file, groupMap) {
   return context.groupId
 }
 
+/**
+ * 链接属于哪个组（2026-11-25 用户指出的设计缺口）。
+ *
+ * 原先链接一律 `entry.gid = context.groupId`，而 `来源分组.json` 只记文件 ——
+ * 于是"导入链接时选的分组"根本不存在，勾选时也看不出这条链接算进哪个组。
+ * 现在与文件同一套口径：先查各组的 `urls`，查不到才归当前组；新链接在扫描时落盘。
+ */
+function groupOfUrl(context, url, groupMap) {
+  const needle = String(url ?? '').trim()
+  if (!needle) return context.groupId
+  for (const [gid, group] of Object.entries(groupMap.groups ?? {})) {
+    if (Array.isArray(group?.urls) && group.urls.some((item) => String(item ?? '').trim() === needle)) return gid
+  }
+  return context.groupId
+}
+
 /* ------------------------------ 扫描 ------------------------------ */
 
 /**
@@ -297,18 +313,27 @@ export function scanSources(context) {
   const checkedMap = readJson(paths.checked) ?? {}
   for (const entry of entries) entry.checked = checkedMap[checkedKeyOf(entry)] === true
 
-  // 归组 + 把新发现的文件补进映射文件（老的 per-group 子目录也在这条路里被吸收）
+  // 归组 + 把新发现的**文件与链接**补进映射文件（老的 per-group 子目录也在这条路里被吸收）
+  // 链接从这一版起也有组：否则用户在清单里根本看不出它算进哪个组（2026-11-25 反馈）。
   for (const entry of entries) {
     if (entry.kind === 'file') entry.gid = groupOfFile(context, entry.path, groupMap)
+    else if (entry.kind === 'url') entry.gid = groupOfUrl(context, entry.url, groupMap)
     else entry.gid = context.groupId
   }
   for (const entry of entries) {
-    if (entry.kind !== 'file') continue
-    const bucket = groupMap.groups[entry.gid] ?? { name: groupNameOf(groups, entry.gid), files: [] }
+    if (entry.kind !== 'file' && entry.kind !== 'url') continue
+    const bucket = groupMap.groups[entry.gid] ?? { name: groupNameOf(groups, entry.gid), files: [], urls: [] }
     bucket.name = bucket.name || groupNameOf(groups, entry.gid)
-    const list = Array.isArray(bucket.files) ? bucket.files : []
-    if (!list.some((f) => absKeyOf(context.cwd, f) === normKey(entry.path))) list.push(relOf(context.cwd, entry.path))
-    bucket.files = list
+    if (entry.kind === 'file') {
+      const list = Array.isArray(bucket.files) ? bucket.files : []
+      if (!list.some((f) => absKeyOf(context.cwd, f) === normKey(entry.path))) list.push(relOf(context.cwd, entry.path))
+      bucket.files = list
+    } else {
+      const urls = Array.isArray(bucket.urls) ? bucket.urls : []
+      const url = String(entry.url ?? '').trim()
+      if (url && !urls.includes(url)) urls.push(url)
+      bucket.urls = urls
+    }
     groupMap.groups[entry.gid] = bucket
   }
   saveGroupMap(paths.groupMap, groupMap)
@@ -468,10 +493,16 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
   const groupMap = loadGroupMap(paths.groupMap)
   const nextGroups = {}
   for (const source of sources) {
-    if (source.kind !== 'file') continue
     const gid = source.group ?? context.groupId
-    nextGroups[gid] = nextGroups[gid] ?? { name: groupNameOf(groupOptions(context.db), gid), files: [] }
-    nextGroups[gid].files.push(source.path)
+    // 链接也要留在分组映射里：否则确认之后「这个链接属于哪个组」就丢了（2026-11-25 反馈）
+    if (source.kind !== 'file' && source.kind !== 'url') continue
+    nextGroups[gid] = nextGroups[gid] ?? { name: groupNameOf(groupOptions(context.db), gid), files: [], urls: [] }
+    if (source.kind === 'file') nextGroups[gid].files.push(source.path)
+    else {
+      nextGroups[gid].urls = nextGroups[gid].urls ?? []
+      const url = String(source.url ?? source.path ?? '').trim()
+      if (url) nextGroups[gid].urls.push(url)
+    }
   }
   saveGroupMap(paths.groupMap, { ...groupMap, groups: nextGroups })
 
@@ -806,11 +837,15 @@ export async function importSources(context, input = {}) {
   const createdGroups = []
   const groupMap = loadGroupMap(paths.groupMap)
 
-  /** 组名 → gid（同名复用，不重复建）。 */
+  /** 组名（或 gid）→ gid（同名复用，不重复建）。 */
   const gidForGroup = (name) => {
     const clean = String(name ?? '').trim()
     if (!clean) return context.groupId
-    const existing = groupOptions(context.db).find((g) => g.name === clean)
+    const options = groupOptions(context.db)
+    // 面板传的是 **gid**（下拉的 value 就是 gid），名字是兼容"用户手填组名"的老口径
+    const byGid = options.find((g) => g.gid === clean)
+    if (byGid) return byGid.gid
+    const existing = options.find((g) => g.name === clean)
     if (existing) return existing.gid
     const created = createGroup({ db: context.db, name: clean })
     createdGroups.push(created)
@@ -878,7 +913,13 @@ export async function importSources(context, input = {}) {
       continue
     }
     if (display) linkNames[url] = display
-    importedLinks.push({ url, name: display || url })
+    // 链接也能选组（与文件同一套：组名 → gid；没给就落到当前组）
+    const linkGid = link?.group ? gidForGroup(link.group) : flatGid
+    importedLinks.push({ url, name: display || url, gid: linkGid })
+    const linkBucket = groupMap.groups[linkGid] ?? { name: groupNameOf(groupOptions(context.db), linkGid), files: [], urls: [] }
+    linkBucket.urls = Array.isArray(linkBucket.urls) ? linkBucket.urls : []
+    if (!linkBucket.urls.includes(url)) linkBucket.urls.push(url)
+    groupMap.groups[linkGid] = linkBucket
     if (!existingUrls.has(url)) {
       appended.push(url)
       existingUrls.add(url)

@@ -52,6 +52,35 @@ function consistencyOf(context) {
   }
 }
 
+/**
+ * 跨组同名（2026-11-25 用户指出的设计风险）。
+ *
+ * 库里 `group_id` 已经把两条同名设定分开了，`resolveOrThrow` 也按会话绑定组解析，
+ * 所以**按名字读不会串组**；但一旦产物/人工核对离开"绑定组"这个上下文（导出的库、给人看的清单、
+ * 接手的人），同名不同组就很容易被当成同一件事。这里只**如实提示**，不阻止（各组的产物已按组分开）。
+ */
+function crossGroupSameName(context) {
+  const db = context.db
+  if (!db) return []
+  try {
+    const rows = db
+      .prepare(
+        "SELECT group_id, category_id, name FROM entries WHERE deleted_at IS NULL AND parent_sid IS NULL AND group_id IS NOT NULL GROUP BY group_id, category_id, name",
+      )
+      .all()
+    const map = new Map()
+    for (const row of rows) {
+      const key = `${row.category_id}\u0001${row.name}`
+      const item = map.get(key) ?? { name: row.name, category: row.category_id, groups: [] }
+      if (!item.groups.includes(row.group_id)) item.groups.push(row.group_id)
+      map.set(key, item)
+    }
+    return [...map.values()].filter((item) => item.groups.length > 1)
+  } catch {
+    return []
+  }
+}
+
 export function validateWorldbook(context, { scope = 'chapter', sid = null, name = null, category = null, subPath = null, text = null, strictness = 'normal' } = {}) {
   if (!['entry', 'chapter'].includes(scope)) {
     throw wbError(CODES.INVALID_CONTENT, `scope 只能是 entry / chapter，收到：${scope}`, { hint: 'entry 校验一条；chapter 校验整个组。' })
@@ -138,6 +167,16 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
   for (const dup of scan.duplicates ?? []) {
     conflicts.push({ code: 'DUPLICATE_NAME', name: dup.key, files: dup.files })
     workOrder.push({ action: 'merge-or-rename', name: dup.key, detail: `同名条目分散在：${dup.files.join('、')}` })
+  }
+  // 跨组同名：只在 chapter 范围提示一次（各组产物已按组分开，但人读时容易混）
+  const crossGroup = crossGroupSameName(context)
+  for (const item of crossGroup) {
+    conflicts.push({ code: 'CROSS_GROUP_DUPLICATE', name: item.name, category: item.category, groups: item.groups })
+    workOrder.push({
+      name: item.name,
+      action: 'merge-or-rename',
+      detail: `这条设定在多个组里同名（${item.groups.join('、')}）：产物已按组各自落库，但交给别人或跨组比对时会混`,
+    })
   }
 
   // 每篇的"结构完整性"（不判语义）

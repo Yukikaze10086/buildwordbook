@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.20'
+    const CLIENT_BUILD = '2026-11-25.21'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -194,10 +194,17 @@ window.__ModuleLoader__.load({
 .wb-code{display:block;margin:4px 0;padding:4px 6px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxxs-11);word-break:break-all}
 .wb-input{width:100%;box-sizing:border-box;min-height:26px;padding:4px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12)}
 .wb-input:focus{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:-1px}
-.wb-select{flex:none;max-width:96px;height:22px;padding:0 3px;border:.5px solid var(--dsw-alias-border-l2);
-  border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);
+/* 下拉框：**一套视觉**（2026-11-25 用户要求：相同功能的控件必须共用同一套 CSS，而不是各写一份）。
+   .wb-select 窄（角色 / 组名这类短值）、.wb-dirSelect 宽（目录 / 世界书这类长值），
+   除宽度外——边框、底色、字号、圆角、悬停、禁用、focus 全部共享下面这一块。 */
+.wb-select,.wb-dirSelect{box-sizing:border-box;min-height:24px;padding:2px 6px;border:.5px solid var(--dsw-alias-border-l2);
+  border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);
   font:var(--dsw-font-xxxs-11);cursor:pointer}
-.wb-select:hover{color:var(--dsw-alias-label-primary)}
+.wb-select:hover:not(:disabled),.wb-dirSelect:hover:not(:disabled){border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary)}
+.wb-select:disabled,.wb-dirSelect:disabled{opacity:.55;cursor:default}
+.wb-select:focus-visible,.wb-dirSelect:focus-visible{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.wb-select{flex:none;max-width:140px}
+.wb-dirSelect{flex:1;width:100%;min-width:0}
 textarea.wb-input{min-height:92px;resize:vertical;line-height:1.6;font:var(--dsw-font-xxs-12)}
 .wb-list{display:flex;flex-direction:column;gap:2px;max-height:230px;overflow:auto}
 .wb-row{display:flex;align-items:flex-start;gap:6px;padding:3px 4px;border-radius:var(--dsw-radius-sm)}
@@ -479,13 +486,8 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
   background:var(--dsw-alias-bg-layer-1);border-bottom:.5px solid var(--dsw-alias-border-l2)}
 /* 两个按钮各占一半、把整行填满（用户要的「左右对齐填充」） */
 .wb-bar2Fill{display:flex;align-items:stretch;gap:6px;padding:0;width:100%}
+/* 目录下拉只是「宽的那一档」，视觉在 .wb-select,.wb-dirSelect 那一条上定义（不要在这里重写颜色） */
 .wb-bar2Fill>.wb-btn{flex:1;min-width:0;justify-content:center;text-align:center}
-.wb-dirSelect{flex:1;width:100%;min-width:0;padding:5px 8px;border:.5px solid var(--dsw-alias-border-l2);
-  border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);
-  color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);cursor:pointer}
-.wb-dirSelect:hover{border-color:var(--dsw-alias-state-business-primary)}
-.wb-dirSelect:disabled{opacity:.55;cursor:default}
-.wb-dirSelect:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
 /* 正文与顶部卡片之间的分隔：一条实线 + 正文自己的上留白 */
 .wb-fileBody{border-top:1px solid var(--dsw-alias-border-l2);padding-top:8px}
 .wb-fld{margin:8px 0}
@@ -1166,7 +1168,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
       const [importTab, setImportTab] = React.useState('file')
       /** 默认那一块（不填名字 = 落到当前组）；「创建分组」才生成「新建语料组N」 */
       const [importGroups, setImportGroups] = React.useState([{ id: 0, name: '', files: [] }])
-      const [importLinks, setImportLinks] = React.useState([{ url: '', name: '' }])
+      const [importLinks, setImportLinks] = React.useState([{ url: '', name: '', group: '' }])
       const [importBusy, setImportBusy] = React.useState(null)
       /** ③ 产出区的四个格：book / docs / map / graph */
       const [prodTab, setProdTab] = React.useState('book')
@@ -3028,7 +3030,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         const groups = importGroups
           .filter((g) => g.files.length > 0)
           .map((g) => ({ name: (g.name || `新建语料组${g.id}`).trim(), files: g.files.map((f) => ({ name: f.name, data: f.data })) }))
-        const links = importLinks.filter((l) => l.url.trim()).map((l) => ({ url: l.url.trim(), name: l.name.trim() }))
+        const links = importLinks.filter((l) => l.url.trim()).map((l) => ({ url: l.url.trim(), name: l.name.trim(), group: l.group || undefined }))
         const data = await send('import', { groups, links })
         setImportBusy(null)
         const p = pickPayload(data) ?? data ?? {}
@@ -3038,7 +3040,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         }
         setImportOpen(false)
         setImportGroups([{ id: 0, name: '', files: [] }])
-        setImportLinks([{ url: '', name: '' }])
+        setImportLinks([{ url: '', name: '', group: '' }])
         const added = p.counts?.added ?? p.counts?.links ?? 0
         const dup = p.counts?.duplicates ?? 0
         const skipReasons = (p.skipped ?? []).map((item) => item?.reason).filter(Boolean)
@@ -3653,7 +3655,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
                               ev.preventDefault()
                               setImportLinks((list) => {
                                 const next = list.map((it, j) => (j === i ? { ...it, url: lines[0] } : it))
-                                for (const extra of lines.slice(1)) next.push({ url: extra, name: '' })
+                                for (const extra of lines.slice(1)) next.push({ url: extra, name: '', group: '' })
                                 return next
                               })
                             },
@@ -3665,6 +3667,18 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
                             value: link.name,
                             onChange: (ev) => setImportLinks((list) => list.map((it, j) => (j === i ? { ...it, name: ev.target.value } : it))),
                           }),
+                          // 2026-11-25 用户指出：分组只覆盖文件、链接永远落当前组 → 这里给每条链接一个组
+                          h(
+                            'select',
+                            {
+                              className: 'wb-select',
+                              title: '这条链接算进哪个组（与文件同一套分组）',
+                              value: link.group ?? '',
+                              onChange: (ev) => setImportLinks((list) => list.map((it, j) => (j === i ? { ...it, group: ev.target.value } : it))),
+                            },
+                            h('option', { value: '' }, '当前组'),
+                            ...(groupList ?? []).map((group) => h('option', { key: group.gid, value: group.gid }, `${group.gid} · ${group.name}`)),
+                          ),
                           h(
                             'button',
                             {
@@ -3692,7 +3706,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
                       h(
                         'div',
                         { className: 'wb-toolbar' },
-                        h('button', { className: 'wb-btn', onClick: () => setImportLinks((list) => [...list, { url: '', name: '' }]) }, '＋ 再加一条'),
+                        h('button', { className: 'wb-btn', onClick: () => setImportLinks((list) => [...list, { url: '', name: '', group: '' }]) }, '＋ 再加一条'),
                         h(
                           'span',
                           { className: 'wb-hint', style: { margin: 0 } },
