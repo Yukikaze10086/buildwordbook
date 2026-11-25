@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.27'
+    const CLIENT_BUILD = '2026-11-25.28'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -244,12 +244,11 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-pathRow>.wb-btn{height:22px;padding:0 8px;font:var(--dsw-font-xxxs-11);min-width:64px}
 .wb-pathName{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--dsw-font-xxs-12)}
 .wb-pathRel{color:var(--dsw-alias-label-quaternary);font:var(--dsw-font-xxxs-11);word-break:break-all;text-align:right;max-width:150px}.wb-inlineNum{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxxs-11)}
-/* 设置项一行：【勾选】名称 【箭头】 —— 勾选框在**外边**，随时可勾；
-   点右边标题才展开这一项名下的详细设置。
-   触发头与箭头一律走 .wb-ddHead / .wb-ddChev（CSS 末尾的统一规范），这里只留布局。 */
-.wb-dd.setRow{border:.5px solid var(--dsw-alias-border-l3);border-radius:6px;padding:4px 8px;margin-top:6px}
+/* 设置项一行：勾选框在左，标题占满，箭头在右；展开体是 .wb-ddBody。
+   2026-11-26：只留布局，外观全部继承 .wb-dd / .wb-ddHead。 */
 .wb-setRowSw{flex:1;min-width:0}
-.wb-setRowBody{margin-top:6px;padding-left:4px;display:flex;flex-direction:column;gap:6px}
+/* 行内说明：与标题左对齐，不贴边 */
+.wb-dd.setRow>.wb-ddBody{padding:4px 6px 6px 8px}
 .wb-numInput{width:90px} /* 尺寸与字号由 CSS 末尾的控件规范统一 */
 @media (max-width:560px){.wb-actions.wb-four{grid-template-columns:repeat(2,1fr)}}
 /* 勾选清单**并入**「扫描并生成清单」控件：用左侧竖线表示它挂在上面那排控件下，
@@ -266,10 +265,11 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-treeChild{margin:1px 0 1px 26px;color:var(--dsw-alias-label-secondary)}
 /* ── 设置视图：卡片式排版，控件一行一类，留白一致（用户要求「便于操作、简洁美观」）── */
 .wb-cards{display:flex;flex-direction:column;gap:10px}
-.wb-card{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);padding:10px 12px}
-.wb-cardHead{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}
-.wb-cardTitle{font:var(--dsw-font-xs-13);font-weight:600}
-.wb-cardHint{margin:6px 0 0;color:var(--dsw-alias-label-quaternary);font:var(--dsw-font-xxxs-11);line-height:1.65}
+/* 设置页的卡片 = 折叠面板（2026-11-26 重写）：外观仍是卡片，但头/体/箭头都走 .wb-dd 那套规范 */
+.wb-dd.card{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background-color:var(--dsw-alias-bg-layer-1)}
+.wb-dd.card>.wb-ddHead{padding:8px 12px;font:var(--dsw-font-xs-13);font-weight:600;border-radius:var(--dsw-radius-sm)}
+.wb-dd.card>.wb-ddBody{padding:8px 12px 10px;border-top:.5px solid var(--dsw-alias-border-l3);max-height:none;overflow:visible}
+.wb-cardHint{margin:8px 0 0;color:var(--dsw-alias-label-quaternary);font:var(--dsw-font-xxxs-11);line-height:1.65}
 .wb-field{display:flex;flex-direction:column;gap:5px}
 .wb-field+.wb-field{margin-top:10px}
 .wb-fieldLabel{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxxs-11)}
@@ -525,7 +525,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
 .wb-dd.compact{flex:none}
 .wb-dd.compact>.wb-ddHead{width:26px;padding:0;justify-content:center}
 .wb-dd.compact>.wb-ddHead>.wb-ddValue{display:none}
-summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;height:var(--wb-ctl-h);padding:0 6px;margin:0;list-style:none;
+summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:var(--wb-ctl-h);padding:2px 6px;margin:0;list-style:none;
   cursor:pointer;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxxs-11)}
 .wb-ddHead::-webkit-details-marker{display:none}
 .wb-ddHead:hover{background-color:var(--dsw-alias-interactive-bg-hover)}
@@ -543,11 +543,15 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;height:var(
 .wb-ddOption.on{background-color:var(--dsw-alias-bg-layer-2);font-weight:600}
 .wb-ddOption.on::after{content:'✓';margin-left:auto;color:var(--dsw-alias-state-business-primary)}
 .wb-ddGroupLabel{padding:4px 8px 2px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxxs-11)}
-/* 卡片 / 设置行沿用同一套触发头（它们本来就是 details，只是换了头） */
-.wb-dd.card{border:0;background:transparent}
-.wb-dd.card>.wb-ddHead{font:var(--dsw-font-xs-13);font-weight:600}
+/* 卡片 / 设置行沿用同一套触发头（它们本来就是 details，只是换了头）。
+   卡片的外观定义在上面的 .wb-dd.card，这里不再重复（重复会互相覆盖）。 */
+/* 设置行：只有一行间距，边框/内边距全部来自 .wb-dd */
 .wb-dd.setRow{margin-top:6px}
-.wb-dd.setRow>.wb-ddBody{padding:6px 8px}
+/* ⚠️ 触发头里的开关**必须是"裸"的**（2026-11-26）：.wb-switch 自带边框+内边距，
+   嵌在 .wb-ddHead 里就变成"框套框"、箭头被挤走、行高被撑歪 —— 这就是用户看到的控件变形。
+   这里把内层盒子的边框/内边距/底色全部去掉，只剩勾选框 + 标题；反馈交给 .wb-ddHead:hover。 */
+.wb-dd.setRow>.wb-ddHead>.wb-switch{border:0;padding:0;background:transparent;flex:1;min-width:0}
+.wb-dd.setRow>.wb-ddHead>.wb-switch:hover{background:transparent}
 `
 
     /* ------------------------------ 通信 ------------------------------ */
@@ -1026,17 +1030,31 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;height:var(
      *
      * `.wb-cards` 是 `display:flex; flex-direction:column`，所以 `order` 生效。
      */
+    /**
+     * 设置页卡片 = **可折叠面板**（2026-11-26 重写）。
+     *
+     * 以前是 `<section class="wb-card">`：永远展开，和面板里其它"点开看更多"是两种形态。
+     * 现在统一成 `<details class="wb-dd card">`：头是 `.wb-ddHead`（同高、同箭头、同 hover），
+     * 体是 `.wb-ddBody`。**默认展开**（保持原来的版面），点标题仍可收起。
+     */
     function Card(props) {
+      const [open, setOpen] = React.useState(true)
       return h(
-        'section',
+        'details',
         {
-          className: 'wb-card',
+          className: 'wb-dd card',
           style: typeof props.order === 'number' ? { order: props.order } : undefined,
           'data-order': typeof props.order === 'number' ? String(props.order) : undefined,
+          open,
+          onToggle: (ev) => setOpen(Boolean(ev.target.open)),
         },
-        props.title ? h('div', { className: 'wb-cardHead' }, h('span', { className: 'wb-cardTitle' }, props.title)) : null,
-        props.children,
-        props.hint ? h('p', { className: 'wb-cardHint' }, props.hint) : null,
+        h('summary', { className: 'wb-ddHead' }, h('span', { className: 'wb-ddValue' }, props.title ?? ''), h('span', { className: 'wb-ddChev' })),
+        h(
+          'div',
+          { className: 'wb-ddBody' },
+          props.children,
+          props.hint ? h('p', { className: 'wb-cardHint' }, props.hint) : null,
+        ),
       )
     }
 
@@ -1181,7 +1199,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;height:var(
         'details',
         { className: `wb-dd wb-details${props.className ? ` ${props.className}` : ''}`, style: props.style },
         h('summary', { className: 'wb-ddHead' }, h('span', { className: 'wb-ddValue' }, props.summary), h('span', { className: 'wb-ddChev' })),
-        props.children,
+        h('div', { className: 'wb-ddBody' }, props.children),
       )
     }
 
@@ -2529,10 +2547,13 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;height:var(
          *
          * 折叠一律复用 2.0 现成的 `Fold` / `foldRow`，**不新增视觉样式**（CSS 一个字节没动）。
          */
-        const sectionHead = (key, text) =>
-          h('div', { className: 'wb-fieldLabel', key, style: { marginTop: '10px', marginBottom: '2px' } }, text)
+        /**
+         * 设置页的小节标题（卡片内部再分组用）。
+         * 2026-11-26：与展开头里的组标签同一套排版（.wb-ddGroupLabel），不再各写一份。
+         */
+        const sectionHead = (key, text) => h('div', { className: 'wb-ddGroupLabel', key, style: { marginTop: '10px', marginBottom: '2px' } }, text)
 
-          const panelSettings = result.settings ?? {}
+        const panelSettings = result.settings ?? {}
         const savePanelSetting = async (patch) => {
           const data = await send('settings', { patch })
           const p = pickPayload(data) ?? data ?? {}
@@ -2558,13 +2579,15 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;height:var(
         /**
          * 一行开关 + 展开说明（设置页的基础/高级/面板行为全是它）。
          *
-         * 2026-11-26：从「设置行专用触发头 + 文字箭头」改成与下拉/清单**同一套**触发头
-         * （`.wb-dd` + `.wb-ddHead` + 自绘 chevron）。面板里"点开看更多"现在只有一种形态。
+         * 2026-11-26 重写：
+         *   · 形态与下拉/清单**完全同构**（`.wb-dd` + `summary.wb-ddHead` + `.wb-ddChev` + `.wb-ddBody`）；
+         *   · 触发头里的开关是"裸"的（没有自己的边框/内边距），否则框套框会变形；
+         *   · 说明文字放在 `.wb-ddBody` 里，展开才出现 —— 收起时整行就是一行控件高度。
          */
-        const foldRow = ({ label, checked, onToggle, body }) =>
+        const switchRow = ({ label, desc, checked, onToggle }) =>
           h(
             'details',
-            { className: 'wb-dd wb-details setRow' },
+            { className: 'wb-dd wb-details setRow', key: label },
             h(
               'summary',
               { className: 'wb-ddHead' },
@@ -2576,7 +2599,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;height:var(
               ),
               h('span', { className: 'wb-ddChev' }),
             ),
-            h('div', { className: 'wb-ddBody wb-setRowBody' }, body),
+            h('div', { className: 'wb-ddBody' }, h('p', { className: 'wb-switchDesc', style: { margin: 0 } }, desc)),
           )
       /* ══ 一、提示词（世界书提示词：注入任务书；空=默认提示词+契约） ══ */
       const promptLib = result.promptLibrary ?? { defaultPrompt: '', tags: [] }
@@ -2783,11 +2806,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;height:var(
          * 其中「思维导图」同时会开 features.mindmap（否则 agent 那边工具是关的）。
          */
         const semanticRow = (key, label, desc) =>
-          foldRow({
+          switchRow({
             label,
+            desc,
             checked: panelSettings[key] === true,
             onToggle: (v) => void savePanelSetting({ [key]: v }),
-            body: [h('span', { className: 'wb-switchDesc' }, desc)],
           })
         const basicCard = h(
           Card,
@@ -2823,23 +2846,23 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;height:var(
         const otherCard = h(
           Card,
           { key: 'other', title: '面板行为', hint: '这几项只影响面板自己怎么提醒、怎么写日志，不影响 agent 干活。' },
-          foldRow({
+          switchRow({
             label: '启用警告',
+            desc: '高峰期提醒、校验告警、升级提示。关掉之后判据照算，只是不弹。',
             checked: panelSettings.warnings !== false,
             onToggle: (v) => void savePanelSetting({ warnings: v }),
-            body: [h('span', { className: 'wb-switchDesc' }, '高峰期提醒、校验告警、升级提示。关掉之后判据照算，只是不弹。')],
           }),
-          foldRow({
+          switchRow({
             label: '生成工作日志',
+            desc: '写 工作区/工作日志/ 下的 引用历史.md / 来源核对表.md / 任务书.md。',
             checked: panelSettings.logs !== false,
             onToggle: (v) => void savePanelSetting({ logs: v }),
-            body: [h('span', { className: 'wb-switchDesc' }, '写 工作区/工作日志/ 下的 引用历史.md / 来源核对表.md / 任务书.md。')],
           }),
-          foldRow({
+          switchRow({
             label: '生成后自动打开文件夹',
+            desc: '导出世界书 / 导图写完后自动弹出所在文件夹。',
             checked: panelSettings.autoOpen !== false,
             onToggle: (v) => void savePanelSetting({ autoOpen: v }),
-            body: [h('span', { className: 'wb-switchDesc' }, '导出世界书 / 导图写完后自动弹出所在文件夹。')],
           }),
           h(
             'div',

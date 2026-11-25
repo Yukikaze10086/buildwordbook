@@ -138,7 +138,19 @@ function makeRenderHarness(source) {
     hookCounter.n += 1
   }
   const React = {
-    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
+    /**
+     * ⚠️ 必须和真实 React 一样把 children 放进 `props.children`（2026-11-26 修）。
+     *
+     * 之前桩只给了 `{type, props, children}`，于是 `<Card>…</Card>` / `<Fold>…</Fold>`
+     * 这类**读 props.children 的组件**在烟雾里全是空壳 —— 设置页的卡片体、折叠块内容
+     * 一条都没被渲染过，守门自然也就看不见"控件变形"。
+     */
+    createElement: (type, props, ...children) => {
+      const flat = children.flat(Infinity)
+      const merged = { ...(props ?? {}) }
+      if (flat.length > 0) merged.children = flat.length === 1 ? flat[0] : flat
+      return { type, props: merged, children: flat }
+    },
     useState: (init) => {
       bump()
       return [typeof init === 'function' ? init() : init, () => {}]
@@ -191,7 +203,31 @@ function collectControls(node, out) {
   if (node.type === 'select') out.selects.push(node)
   if (node.type === 'details') out.details.push(node)
   if (node.type === 'summary') out.summaries.push(node)
+  if (node.type === 'textarea') out.textareas.push(node)
+  if (node.type === 'input') out.inputs.push(node)
   collectControls(node.children ?? [], out)
+}
+
+/**
+ * 把函数组件真正展开成元素（最小 React 桩不会自己展开 `<Card>` / `<Fold>`）。
+ *
+ * 为什么需要：设置页的卡片、折叠块、下拉都是**组件**，不展开的话守门只能看到外层
+ * `type=函数` 的节点，卡片/触发头/体一个都查不到 —— 那几条断言会变成空跑。
+ */
+function expandComponents(node, depth = 0) {
+  if (depth > 12) return node
+  if (!node || typeof node !== 'object') return node
+  if (Array.isArray(node)) return node.map((child) => expandComponents(child, depth))
+  if (typeof node.type === 'function') {
+    let rendered = null
+    try {
+      rendered = node.type(node.props ?? {})
+    } catch {
+      return node
+    }
+    return expandComponents(rendered, depth + 1)
+  }
+  return { ...node, children: (node.children ?? []).map((child) => expandComponents(child, depth)) }
 }
 
 /** 走一遍渲染树，收集「undefined 子节点 / 文本里 undefined|NaN / 元素没有 type」。 */
@@ -358,14 +394,22 @@ function renderScenario(source, { scenario, view }) {
   }
   const harness = makeRenderHarness(patched)
   const body = harness.body
-  const empty = { selects: [], details: [], summaries: [] }
+  const empty = { selects: [], details: [], summaries: [], textareas: [], inputs: [] }
   if (typeof body !== 'function') return { problems: ['没抓到正文组件（slots.register 的 name 变了）'], hookCount: 0, ...empty }
   const problems = []
-  const controls = { selects: [], details: [], summaries: [] }
+  const controls = { selects: [], details: [], summaries: [], textareas: [], inputs: [] }
   try {
     const tree = body({ sessionId: 'sess-smoke' })
+    /**
+     * hook 数只能量**主组件那一次渲染**：下面的 `expandComponents()` 会手动调用子组件
+     * （Card / Fold / WbDropdown），它们各自也会调 useState，会把这个计数撑大 ——
+     * 而黑屏守门比较的是"四个视图的主组件 hook 数"，被污染就成了假警报。
+     */
+    const hooksAtRender = harness.hookCounter.n
     walkRenderTree(tree, `${scenario}/${view}`, problems)
-    collectControls(tree, controls)
+    // 组件要展开后才看得到卡片/触发头/下拉这些内部结构
+    collectControls(expandComponents(tree), controls)
+    harness.hookCounter.n = hooksAtRender
   } catch (error) {
     problems.push(`渲染抛错：${error?.message}`)
   }
@@ -725,6 +769,62 @@ export const suite = {
       }
       t.ok(detailsCount > 5, `确实渲染到折叠/下拉（${detailsCount} 个 details）`)
       t.ok(seenSummaries.length >= detailsCount, '每个 details 都有 summary 触发头')
+    }
+
+    /* ── 设置页：按新规则重写后的形状（2026-11-26） ──────────────────
+     * 用户看到"控件变形"：卡片是 section、行内开关自带边框嵌在触发头里、文本域高度被压。
+     * 这段把重写后的形状钉住：卡片 = .wb-dd.card（头/体齐全）、设置行 = 开关 + 箭头两件套、
+     * 文本控件只走 .wb-input 且不写死高度。
+     */
+    {
+      const source = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+      const { problems, details = [], summaries = [], inputs = [], textareas = [] } = renderScenario(source, { scenario: 'populated', view: 'settings' })
+      t.eq(problems.length, 0, `设置页渲染干净${problems.length ? `：${problems.slice(0, 3).join(' / ')}` : ''}`)
+
+      const cls = (node) => String(node?.props?.className ?? '')
+      const cards = details.filter((node) => /(^|\s)card(\s|$)/.test(cls(node)))
+      t.eq(cards.length, 5, `五张卡片都是 .wb-dd.card（实际 ${cards.length}）`)
+      for (const card of cards) {
+        const kids = (card.children ?? []).filter(Boolean)
+        const head = kids.find((kid) => kid.type === 'summary')
+        const body = kids.find((kid) => kid.type === 'div' && /wb-ddBody/.test(cls(kid)))
+        t.ok(head && cls(head) === 'wb-ddHead', '卡片头是 .wb-ddHead（与下拉同一套）')
+        t.ok(Boolean(body), '卡片体是 .wb-ddBody')
+        const chev = ((head?.children ?? []).filter(Boolean) || []).find((kid) => /wb-ddChev/.test(cls(kid)))
+        t.ok(Boolean(chev), '卡片头带统一箭头')
+      }
+
+      /* 设置行：触发头里只许「开关 + 箭头」两件，不能有第三层盒子（那就是变形来源） */
+      const rows = details.filter((node) => /(^|\s)setRow(\s|$)/.test(cls(node)))
+      t.ok(rows.length >= 10, `设置行数量对（基础 4 + 高级 3 + 面板行为 3，实际 ${rows.length}）`)
+      for (const row of rows) {
+        const head = (row.children ?? []).filter(Boolean).find((kid) => kid.type === 'summary')
+        const kids = (head?.children ?? []).filter(Boolean)
+        t.eq(kids.length, 2, `设置行触发头只有两件（开关 + 箭头），实际 ${kids.length}`)
+        t.ok(/wb-switch/.test(cls(kids[0])), '第一件是开关')
+        t.ok(/wb-ddChev/.test(cls(kids[1])), '第二件是箭头')
+        const body = (row.children ?? []).filter(Boolean).find((kid) => /wb-ddBody/.test(cls(kid)))
+        t.ok(Boolean(body), '设置行说明在 .wb-ddBody 里（收起时不占高度）')
+      }
+
+      /* 文本控件：统一 .wb-input；文本域只允许 minHeight，不许写死 height（否则被压扁） */
+      t.ok(textareas.length >= 1, '设置页有提示词文本域')
+      for (const area of textareas) {
+        t.eq(cls(area), 'wb-input', '文本域用统一的 .wb-input')
+        const style = area?.props?.style ?? {}
+        t.eq('height' in style, false, '文本域不写死 height（交给控件规范与 minHeight）')
+      }
+      for (const input of inputs) {
+        // 勾选框不在这个范围内（它们是 .wb-switch 里的 input）
+        if (String(input?.props?.type ?? '') === 'checkbox') continue
+        t.ok(cls(input).includes('wb-input'), `文本输入框用 .wb-input（${JSON.stringify(cls(input))}）`)
+      }
+
+      /* 静态：卡片不再用 section + wb-card 那套旧结构 */
+      t.eq(/className: 'wb-card'/.test(source), false, '旧的 .wb-card（section）结构已不存在')
+      t.includes(source, "className: 'wb-dd card'", '卡片改为 .wb-dd.card')
+      // 触发头里的开关必须是"裸"的（框套框才会变形）
+      t.includes(source, '.wb-dd.setRow>.wb-ddHead>.wb-switch{border:0;padding:0;background:transparent', '触发头里的开关去掉了自带边框/内边距')
     }
   },
 }
