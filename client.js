@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.24'
+    const CLIENT_BUILD = '2026-11-25.25'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -2759,24 +2759,40 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
        * 幂等，不删任何用户文件 —— 所以点几次都安全。
        */
       const checkAndCreate = async () => {
-        const data = await run('check_workspace')
-        const r = pickPayload(data) ?? {}
-        // 2026-11-26：这里原来**无论成败**都打印"工作区已归位（全部已就绪，无需新建）"，
-        // 于是"定位不到工作区"的真实失败被这句话盖住（用户实测就是被它骗了）。
+        let data = await run('check_workspace')
+        let r = pickPayload(data) ?? {}
         if (data?.ok === false || r?.ok === false) {
           const why = r.message ?? r.error ?? data?.message ?? '未知原因'
           const hint = r.hint ?? data?.hint ?? ''
           setNotice(`检查工作区失败：${why}${hint ? ` —— ${hint}` : ''}`)
           return
         }
-        const ready = r.ready === true
-        if (!ready) await run('prepare_workspace')
+        // `ready` 现在是**真判据**（盘上目录骨架齐不齐），不再是兼容层里的硬编码 true
+        if (r.ready !== true) {
+          const prepared = await run('prepare_workspace')
+          const pr = pickPayload(prepared) ?? {}
+          if (prepared?.ok === false || pr?.ok === false) {
+            const why = pr.message ?? pr.error ?? prepared?.message ?? '未知原因'
+            const hint = pr.hint ?? prepared?.hint ?? ''
+            setNotice(`建工作区失败：${why}${hint ? ` —— ${hint}` : ''}`)
+            return
+          }
+          data = prepared
+          r = pr
+        }
+        const layout = r.layout ?? null
         const created = r.created?.length ?? 0
-        const migrated = r.migrated ?? []
-        const bits = []
-        if (created) bits.push(`新建 ${created} 项`)
-        if (migrated.length) bits.push(`改名迁移 ${migrated.length} 项（${migrated.map((m) => m.kind ?? m).join('、')}）`)
-        setNotice(bits.length ? `工作区已归位：${bits.join('；')}` : '工作区已归位（全部已就绪，无需新建）。')
+        const dir = r.workspace ?? workspaceRef.current ?? '（未知目录）'
+        // 把**真实判据**说清楚：目录齐不齐、缺什么、对齐的是哪个目录
+        if (layout && layout.ready !== true) {
+          setNotice(`工作区没建齐：还缺 ${layout.missingLabels?.join('、') ?? '若干目录'} —— ${dir}`)
+          return
+        }
+        setNotice(
+          `工作区已就绪：${layout?.total ?? 9} 项目录齐备${created ? `（本次新建 ${created} 项）` : ''}` +
+            ` · ${dir}` +
+            `${r.workspaceSource ? `（来源 ${r.workspaceSource}）` : ''}`,
+        )
       }
 
       /**

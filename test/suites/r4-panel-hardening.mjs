@@ -141,6 +141,35 @@ export const suite = {
         ws.cleanup()
       }
     }
+    /* ── W-16 补：check_workspace 的 ready 是**真判据**（不是硬编码 true）── */
+    {
+      const ws = await makeWorkspace({ name: 'layout-ready' })
+      try {
+        const config = configFor(ws)
+        const post = (body) => handlePanelRequest({ method: 'POST', body: { cwd: ws.cwd, sessionId: ws.sessionId, ...body }, config })
+        const ready = await post({ action: 'check_workspace' })
+        t.eq(ready.body.ok, true, 'check_workspace 走通')
+        t.eq(ready.body.result.ready, true, '目录齐备时 ready=true')
+        t.ok(ready.body.result.layout?.total >= 8, '回执带目录骨架总数（不是一句"已就绪"）')
+
+        // 删掉一项目录：**只读的 status 不会替你补**，但 ready 必须如实变 false
+        // （以前这里恒 true，把"目录残缺"这件事完全盖住）
+        fs.rmSync(ws.paths.results, { recursive: true, force: true })
+        const broken = await post({ action: 'status', init: false })
+        t.eq(broken.body.result.ready, false, '缺目录时 ready=false（不再恒 true）')
+        t.includes(broken.body.result.layout.missingLabels.join('、'), '成品', '指出缺的是「成品」')
+
+        // 2.0 的 check_workspace / prepare_workspace 语义 = **建齐目录**（幂等），所以要真的补回来
+        const prepared = await post({ action: 'prepare_workspace' })
+        t.eq(prepared.body.result.ready, true, 'prepare_workspace 补建后 ready 回到 true')
+        t.eq(fs.existsSync(ws.paths.results), true, '成品目录真的补回来了')
+        t.ok((prepared.body.result.created ?? []).length >= 1, '回执说明本次补建了哪几项')
+      } finally {
+        closeAllStores()
+        ws.cleanup()
+      }
+    }
+
     /* ── W-08（面板面）：修订时间线是只读动作 ────────────── */
     {
       const ws = await makeWorkspace({ name: 'panel-revisions' })

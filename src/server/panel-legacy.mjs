@@ -347,6 +347,12 @@ export function statusShape(data, context) {
     phase: phaseOf(context),
     version: data.version ?? null,
     workspace: context.cwd,
+    /**
+     * 目录骨架的**真判据**（2026-11-26）：面板据此决定「检查工作区」要不要补建，
+     * 也据此显示"还缺哪几项"。以前这里没有，面板只好相信一句"已就绪"。
+     */
+    ready: layoutReport(context).ready,
+    layout: layoutReport(context),
     group: data.group ?? null,
     groups: data.groups ?? [],
     counts,
@@ -524,6 +530,25 @@ export function featuresShape(data) {
 
 /* -------------------------------- 出口 -------------------------------- */
 
+/** 工作区目录骨架（2.0 的 check_workspace 就是按这张表判"齐不齐"）。 */
+function layoutReport(context) {
+  const paths = context?.paths ?? {}
+  const dirs = context?.dirs ?? {}
+  const wanted = [
+    ['仓库', paths.repo],
+    ['投递', paths.repoInbox],
+    ['链接清单目录', paths.linksDir],
+    ['工作室', paths.studio],
+    ['工作区', paths.workbench],
+    ['设定条目', dirs.docs],
+    ['草稿', dirs.tempDocs],
+    ['成品', dirs.results],
+    ['工作日志', paths.logs],
+  ].filter(([, dir]) => typeof dir === 'string' && dir)
+  const missing = wanted.filter(([, dir]) => !fs.existsSync(dir)).map(([label, dir]) => ({ label, dir }))
+  return { total: wanted.length, ready: missing.length === 0, missing, missingLabels: missing.map((item) => item.label) }
+}
+
 /** 按 2.0 动作名把 core 的返回值翻成面板读得懂的 `result`。 */
 export function shapeLegacyResult(raw, data, context) {
   switch (raw) {
@@ -533,8 +558,22 @@ export function shapeLegacyResult(raw, data, context) {
     case 'prepare_workspace':
     case 'store_init': {
       const base = statusShape(data, context)
-      // `created` 由 panel-api 按 ensureWorkspaceLayout 的真实返回填进来；没有就给空数组
-      return { ...base, ready: true, created: data?.created ?? [], migrated: [], phase: phaseOf(context) }
+      /**
+       * `ready` **不能写死 true**（2026-11-26 用户实测踩过）：面板会据此打印
+       * 「工作区已归位（全部已就绪，无需新建）」，而这句话在失败/目录残缺时同样会出现，
+       * 把真实状态盖住。现在按**盘上目录骨架**真判，并把缺哪几项一起回。
+       */
+      const layout = layoutReport(context)
+      const created = data?.created ?? []
+      return {
+        ...base,
+        ready: layout.ready,
+        layout,
+        created,
+        migrated: [],
+        phase: phaseOf(context),
+        workspaceSource: base.workspaceSource ?? data?.workspaceSource ?? null,
+      }
     }
     case 'list_shortdocs':
       return docsTreeShape(data, context)

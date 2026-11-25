@@ -504,6 +504,19 @@ export const suite = {
         t.eq(quoted.body.ok, true, '带引号与行尾空格的路径也能认（2026-11-26 手填路径容错）')
         t.eq(quoted.body.data.workspaceSource, 'client-cache', '按面板缓存的 cwd 解析')
 
+        /* 诊断流水：宿主日志不落盘，所以每条面板请求写一行到 dataDir */
+        const diagFile = path.join(freshConfig.dataDir, 'panel-diagnostics.jsonl')
+        t.eq(fs.existsSync(diagFile), true, '面板请求写诊断流水（panel-diagnostics.jsonl）')
+        const diagLines = fs.readFileSync(diagFile, 'utf8').trim().split('\n').filter(Boolean)
+        t.ok(diagLines.length >= 2, '流水里有多条记录')
+        const lastDiag = JSON.parse(diagLines.at(-1))
+        t.eq(lastDiag.action, 'status', '流水记了动作名')
+        t.eq(lastDiag.workspaceSource, 'client-cache', '流水记了工作区来源（排障关键字段）')
+        t.includes(lastDiag.workspace, 'panel-session', '流水记了解析到的目录')
+        // 失败也必须留痕（这正是"定位不到工作区"要查的那条）
+        const failedDiag = diagLines.map((line) => JSON.parse(line)).filter((item) => item.kind === 'error')
+        t.ok(failedDiag.some((item) => item.code === 'WORKSPACE_UNRESOLVED'), '失败的请求也记了错误码')
+
         /* 候选目录：把 ~/.dsh/sessions 的目录名解回路径（面板拿不到会话时的兜底入口） */
         const decoded = decodeSessionDirName('--D-deepseek-~4E16~754C~4E66~63D2~4EF6~5F00~53D1--')
         t.eq(decoded, 'D:\\deepseek\\世界书插件开发', '会话目录名的编码可逆（\\ 与 : 都是 -，非 ASCII 是 ~XXXX~）')

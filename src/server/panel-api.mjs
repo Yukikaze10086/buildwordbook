@@ -87,6 +87,39 @@ const READONLY = new Set(['status', 'list', 'read', 'locate', 'features:get', 'v
  * 三级都拿不到就 WORKSPACE_UNRESOLVED + 候选列表，**不猜、不落到别的目录**。
  */
 /**
+ * 面板请求的诊断流水（2026-11-26）。
+ *
+ * 宿主日志抓不到（`config.log` 只进进程 stdout，用户机器上不落盘），
+ * 而"面板说定位不到工作区"这类问题必须能事后看证据。所以把**每条面板请求**的
+ * 关键字段追加到 `<dataDir>/panel-diagnostics.jsonl`（最多 200 行，自动截断）：
+ * 什么时候、哪个动作、成没成、哪个错误码、工作区按哪一级解析的、解析到哪。
+ * 只回路径与字段，不含任何条目正文。
+ */
+function recordDiagnostic(config, entry) {
+  const dataDir = config?.dataDir
+  if (!dataDir) return
+  try {
+    fs.mkdirSync(dataDir, { recursive: true })
+    const file = path.join(dataDir, 'panel-diagnostics.jsonl')
+    const line = JSON.stringify({ at: new Date().toISOString(), ...entry })
+    let lines = []
+    try {
+      lines = fs
+        .readFileSync(file, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+    } catch {
+      lines = []
+    }
+    lines.push(line)
+    if (lines.length > 200) lines = lines.slice(-100)
+    fs.writeFileSync(file, lines.join('\n') + '\n', 'utf8')
+  } catch {
+    /* 诊断写不进去不能影响主流程 */
+  }
+}
+
+/**
  * 一个"看起来像目录"的输入 → 绝对路径；否则 null。
  *
  * 2026-11-26：手填路径时用户很自然会带上引号/行尾空格（从资源管理器复制也会），
@@ -685,6 +718,16 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
                     : pipelineAction === 'progress'
                       ? progressOf(pipeContext)
                       : pipelineStatus(pipeContext)
+      recordDiagnostic(config, {
+        kind: 'pipeline',
+        action: raw,
+        core: pipelineAction,
+        ok: true,
+        workspace: pipeCwd,
+        workspaceSource: resolvedPipe.source,
+        sessionId: resolvedPipe.sessionId,
+        group: pipeContext.groupId,
+      })
       return {
         status: 200,
         body: {
@@ -717,7 +760,19 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
     }
     if (resolved.warning) warnings.push(warn('WORKSPACE_INFERRED', resolved.warning))
     let initCreated = []
-    if (action === 'status' && !fs.existsSync(path.join(cwd, config.studioDir ?? '大肥鱼工作室')) && body.init !== false) {
+    /**
+     * 建/补目录（幂等）。
+     *
+     * 2026-11-26 修：以前只在「工作室目录都不存在」时才跑 —— 于是**半残的工作区永远补不齐**
+     * （缺 `成品/`、`草稿/` 时 `prepare_workspace` 什么也不做，却回一句"已就绪"）。
+     * 现在：2.0 的「检查/准备/建库」这三个动作**每次都真跑一遍**（它本来就是幂等的），
+     * `status` 只在骨架缺东西时才补，避免每次刷新都去碰文件系统。
+     */
+    const legacyLayoutVerb = raw === 'check_workspace' || raw === 'prepare_workspace' || raw === 'store_init'
+    const needsLayout =
+      legacyLayoutVerb ||
+      (action === 'status' && (!fs.existsSync(path.join(cwd, config.studioDir ?? '大肥鱼工作室')) || !fs.existsSync(path.join(cwd, config.studioDir ?? '大肥鱼工作室', '工作区'))))
+    if (needsLayout && body.init !== false) {
       // 默认组该建的目录一次性建好（组子目录仍然惰性）
       initCreated = ensureWorkspaceLayout({ cwd }).created ?? []
     }
@@ -728,6 +783,21 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
     // ensureWorkspaceLayout（幂等），把它的清单带回去，面板才能说清"刚建了什么"。
     if (initCreated.length) data.created = initCreated.map((file) => relativeToWorkspace(context.paths, file))
     const result = shapeLegacyResult(raw, data, context)
+    // 兼容层回执也带上"这个工作区是按哪一级定下来的"（面板与排障都要看）
+    if (result && typeof result === 'object') result.workspaceSource = resolved.source
+    recordDiagnostic(config, {
+      kind: 'action',
+      action: raw,
+      core: action,
+      ok: true,
+      workspace: cwd,
+      workspaceSource: resolved.source,
+      sessionId: resolved.sessionId,
+      group: context.groupId,
+      phase: result?.phase ?? null,
+      ready: result?.ready ?? null,
+      created: result?.created?.length ?? 0,
+    })
     return {
       status: 200,
       body: {
@@ -741,6 +811,15 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
   } catch (error) {
     const receipt = toReceipt(`panel:${raw || 'unknown'}`, error)
     const code = error?.code
+    recordDiagnostic(config, {
+      kind: 'error',
+      action: raw || '(snapshot)',
+      ok: false,
+      code: code ?? 'INTERNAL_ERROR',
+      message: receipt.message,
+      hint: receipt.hint ?? '',
+      data: error?.data ?? null,
+    })
     const status = code === CODES.WORKSPACE_UNRESOLVED ? 400 : code === CODES.GROUP_REQUIRED || code === CODES.GROUP_FORBIDDEN ? 403 : 200
     return {
       status,
