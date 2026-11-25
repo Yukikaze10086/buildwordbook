@@ -463,34 +463,46 @@ export const suite = {
       try {
         const config = panelConfig(ws)
 
-        // 三级解析：sessionId → sessions.get(id).header.cwd（自动跟随，不靠面板刷新）
+        // ① 会话解析（最可靠）
         const fakeSessions = { async get(id) { return id === 'sess-A' ? { header: { cwd: ws.cwd } } : null } }
         const bySession = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A' }, config, sessions: fakeSessions })
         t.eq(bySession.body.ok, true, 'sessionId 能解析到工作区（sessions 服务）')
         t.eq(bySession.body.data.workspaceSource, 'session', '来源标注为 session（不是客户端缓存）')
         t.eq(bySession.body.data.sessionId, 'sess-A', '回执回显 sessionId')
 
-        // 「不猜」契约仍然成立：没有任何可信来源时**不按唯一活会话去猜**
-        // （放在下面那次 cwdExplicit 之前 —— 手选过一次之后本 profile 就有了可沿用的选择）
-        const unknownSession = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: '不存在' }, config, sessions: fakeSessions })
-        t.eq(unknownSession.body.code, 'WORKSPACE_UNRESOLVED', '会话查不到且无 cwd → WORKSPACE_UNRESOLVED（不猜）')
-        // 诊断必须带上：否则面板只能干瞪眼（2026-11-25「定位不到工作区」那次就是这个坑）
+        // ② 会话登记表（2.0 的第 3 级）：sessions 服务这次拿不到，但这条会话登记过 → 仍能站起来
+        const deadSessions = { async get() { return null } }
+        const byMemo = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A' }, config, sessions: deadSessions })
+        t.eq(byMemo.body.ok, true, 'sessions 服务失手时，会话登记表兜得住（2.0 同款设计）')
+        t.eq(byMemo.body.data.workspaceSource, 'session-memo', '来源标注为 session-memo')
+
+        // ③ 「不猜」契约：换一个**从没对齐过**的 profile，没 cwd + 会话查不到 → 必须报错
+        const freshConfig = { ...config, dataDir: path.join(ws.dataDir, 'fresh-profile') }
+        const unknownSession = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: '不存在' }, config: freshConfig, sessions: deadSessions })
+        t.eq(unknownSession.body.code, 'WORKSPACE_UNRESOLVED', '从没对齐过 + 会话查不到 → WORKSPACE_UNRESOLVED（不猜）')
         t.eq(unknownSession.body.data.sessionsService, true, '诊断里写明 sessions 服务在不在')
         t.eq(Array.isArray(unknownSession.body.data.candidates), true, '诊断里给候选目录（可能为空）')
+        t.eq(unknownSession.status, 400, 'HTTP 400（不是 200 的空数据）')
 
-        const noCwd = await handlePanelRequest({ method: 'POST', body: { action: 'status' }, config })
-        t.eq(noCwd.body.code, 'WORKSPACE_UNRESOLVED', '没带工作区 → WORKSPACE_UNRESOLVED')
-        t.eq(noCwd.status, 400, 'HTTP 400')
-        const badCwd = await handlePanelRequest({ method: 'POST', body: { action: 'status', cwd: path.join(ws.cwd, '不存在') }, config })
-        t.eq(badCwd.body.code, 'WORKSPACE_UNRESOLVED', '不存在的目录 → WORKSPACE_UNRESOLVED')
+        const badCwd = await handlePanelRequest({ method: 'POST', body: { action: 'status', cwd: path.join(ws.cwd, '不存在') }, config: freshConfig })
+        t.eq(badCwd.body.code, 'WORKSPACE_UNRESOLVED', '不存在的目录不算工作区')
 
-        // 第四级：**人手选过的**工作区可以沿用（这不是猜；是用户亲自指定过）
+        // ④ 显式 cwd 优先，且**上一次对齐的目录**可以沿用（2.0 的 lastBuiltWorkspace）
         const byExplicit = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A', cwd: ws.cwd, cwdExplicit: true }, config, sessions: fakeSessions })
         t.eq(byExplicit.body.data.workspaceSource, 'explicit', '用户显式选择优先于 sessions')
-        const afterPick = await handlePanelRequest({ method: 'POST', body: { action: 'status' }, config })
-        t.eq(afterPick.body.ok, true, '手选过之后：会话解析失效也能站起来（2026-11-25 那个 bug 的回归守门）')
-        t.eq(afterPick.body.data.workspaceSource, 'remembered', '来源标注为 remembered（不是乱猜）')
-        t.ok((afterPick.body.warnings ?? []).some((warning) => warning.code === 'WORKSPACE_INFERRED'), '回执带 WORKSPACE_INFERRED 告警（说清是按上次手选推的）')
+        const freshSessionId = 'sess-never-seen'
+        const afterPick = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: freshSessionId }, config, sessions: deadSessions })
+        t.eq(afterPick.body.ok, true, '本 profile 对齐过之后：会话解析失效也能站起来（2026-11-26 的回归守门）')
+        t.eq(afterPick.body.data.workspaceSource, 'last-built', '来源标注为 last-built（2.0 的 lastBuiltWorkspace）')
+        t.ok((afterPick.body.warnings ?? []).some((warning) => warning.code === 'WORKSPACE_INFERRED'), '回执带 WORKSPACE_INFERRED 告警（说清是按上次对齐的目录推的）')
+        // 显式 cwd 也接受 GET 那种字符串形式（`cwdExplicit=1`）
+        const byQuery = await handlePanelRequest({ method: 'GET', body: { action: 'status', cwd: ws.cwd, cwdExplicit: '1' }, config })
+        t.eq(byQuery.body.data.workspaceSource, 'explicit', 'GET 的 cwdExplicit=1 也认（面板 GET 快照带的就是字符串）')
+
+        // 手填路径的常见脏输入：带引号 / 行尾空格（从资源管理器复制就是这样）
+        const quoted = await handlePanelRequest({ method: 'POST', body: { action: 'status', cwd: `"${ws.cwd}"  ` }, config: freshConfig })
+        t.eq(quoted.body.ok, true, '带引号与行尾空格的路径也能认（2026-11-26 手填路径容错）')
+        t.eq(quoted.body.data.workspaceSource, 'client-cache', '按面板缓存的 cwd 解析')
 
         /* 候选目录：把 ~/.dsh/sessions 的目录名解回路径（面板拿不到会话时的兜底入口） */
         const decoded = decodeSessionDirName('--D-deepseek-~4E16~754C~4E66~63D2~4EF6~5F00~53D1--')

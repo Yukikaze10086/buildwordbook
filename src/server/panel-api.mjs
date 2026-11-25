@@ -86,11 +86,23 @@ const READONLY = new Set(['status', 'list', 'read', 'locate', 'features:get', 'v
  *      便于以后收紧；sessions 服务缺席时这是唯一的降级路径。
  * 三级都拿不到就 WORKSPACE_UNRESOLVED + 候选列表，**不猜、不落到别的目录**。
  */
+/**
+ * 一个"看起来像目录"的输入 → 绝对路径；否则 null。
+ *
+ * 2026-11-26：手填路径时用户很自然会带上引号/行尾空格（从资源管理器复制也会），
+ * 以前这类输入会被判"不存在"，然后一路走到「定位不到工作区」——症状跟"路径写错"分不出来。
+ * 这里统一容忍：去空白、剥一层成对引号、正斜杠照收。
+ */
 function validDir(raw) {
-  if (typeof raw !== 'string' || !raw.trim()) return null
+  if (typeof raw !== 'string') return null
+  let text = raw.trim()
+  if (text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))) {
+    text = text.slice(1, -1).trim()
+  }
+  if (!text) return null
   try {
-    const abs = path.resolve(raw)
-    if (!path.isAbsolute(raw)) return null
+    if (!path.isAbsolute(text)) return null
+    const abs = path.resolve(text)
     return fs.existsSync(abs) && fs.statSync(abs).isDirectory() ? abs : null
   } catch {
     return null
@@ -123,6 +135,29 @@ async function cwdOfSession(sessions, sessionId) {
   }
 }
 
+/**
+ * 会话 → 工作区的**登记表**（2.0 `SESSION_WORKSPACES` 的同款设计，2026-11-26 复用）。
+ *
+ * 2.0 的 `resolveWorkspace()` 是四级：显式 cwd → `sessions.get(id).header.cwd` →
+ * **会话登记表** → POST 兜底 `lastBuiltWorkspace()`。2.1 当初只搬了前两级，于是
+ * "sessions 服务拿不到 / 会话还没 cwd"时整个面板死掉（用户实测：「定位不到工作区」）。
+ *
+ * 这里把 2.0 的两条兜底补回来 —— 它们都不是"猜"：
+ *   · 登记表：这条会话**自己**在之前某个请求里被解析出来的工作区；
+ *   · lastBuilt：本 profile **最后一次成功对齐过**的工作区（`last-workspace.json`）。
+ */
+const SESSION_WORKSPACES = new Map()
+
+/** 记一次成功解析（会话登记表，上限 200 条，防止长跑进程无限增长）。 */
+function rememberSessionWorkspace(sessionId, cwd) {
+  if (!sessionId || !cwd) return
+  SESSION_WORKSPACES.set(sessionId, cwd)
+  if (SESSION_WORKSPACES.size > 200) {
+    const oldest = SESSION_WORKSPACES.keys().next().value
+    if (oldest !== undefined) SESSION_WORKSPACES.delete(oldest)
+  }
+}
+
 async function resolveWorkspace({ body, config, sessions } = {}) {
   const sessionId = typeof body?.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : null
   const diagnosis = {
@@ -135,12 +170,21 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
     candidates: [],
   }
 
-  if (body?.cwdExplicit === true) {
+  if (body?.cwdExplicit === true || body?.cwdExplicit === '1' || body?.cwdExplicit === 'true') {
     const explicit = validDir(body?.cwd)
     if (explicit) {
       rememberWorkspace(config, explicit, { explicit: true })
+      rememberSessionWorkspace(sessionId, explicit)
       return { cwd: explicit, source: 'explicit', sessionId }
     }
+  }
+
+  // ② 会话登记表（2.0 的第 3 级）：这条会话**自己**上次被解析出来的工作区
+  const memoized = validDir(SESSION_WORKSPACES.get(sessionId) ?? null)
+  if (memoized) {
+    diagnosis.sessionCwd = memoized
+    rememberWorkspace(config, memoized)
+    return { cwd: memoized, source: 'session-memo', sessionId }
   }
 
   const session = await sessionOf(sessions, sessionId)
@@ -149,22 +193,26 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
   diagnosis.sessionCwd = fromSession
   if (fromSession) {
     rememberWorkspace(config, fromSession)
+    rememberSessionWorkspace(sessionId, fromSession)
     return { cwd: fromSession, source: 'session', sessionId }
   }
 
+  // ③ 面板缓存（客户端学到的 cwd）
   const cached = validDir(body?.cwd)
   if (cached) {
     rememberWorkspace(config, cached)
+    rememberSessionWorkspace(sessionId, cached)
     return { cwd: cached, source: 'client-cache', sessionId }
   }
 
   /**
-   * 第四级兜底（2026-11-25 修「设置没保存：定位不到工作区」）：
+   * ④ 兜底：本 profile **最后一次成功对齐过**的工作区（2.0 的 `lastBuiltWorkspace()`）。
    *
-   * **只认「人手动选过的工作区」**，绝不按"唯一活会话"之类去猜 ——
-   * D-25 的裁决是"工作区恒由会话决定，多工作区不串"，猜错会把条目/成品写进别人的工作区。
-   * 但"人手选过"不是猜：那是用户在面板顶上亲自指定并已写进本 profile 的选择。
-   * 于是：手选一次之后，即使会话解析失效，面板下次仍然能自己站起来。
+   * 2026-11-26 用户实测「指定了工作区，检查工作区/生成清单还是说定位不到」——
+   * 根因就是这条兜底当初被我收窄成"只认手选过的（explicit）"：面板一旦刷新/重挂载，
+   * 手选标记丢了，所有请求就一起死。2.0 的做法更实在：**只要是我们自己成功对齐过的**，
+   * 就用它，并在回执里明说"这是按上次对齐的工作区推的"。
+   * 前提不变：它必须仍然像个世界书工作区（目录还在、有仓库或工作室目录），否则不用。
    */
   const remembered = rememberedWorkspace(config)
   const live = liveSessionCwds(sessions)
@@ -176,9 +224,15 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
     ...candidateWorkspacesFromDisk(config),
   ])
 
-  if (remembered && remembered.explicit === true) {
-    config?.log?.('warn', `[worldbook] 工作区解析：会话没给 cwd，沿用上次手选的 ${remembered.cwd}（${JSON.stringify(diagnosis)}）`)
-    return { cwd: remembered.cwd, source: 'remembered', sessionId, warning: '工作区用的是你上次在面板里手动指定的目录（会话解析没拿到）。' }
+  if (remembered?.cwd) {
+    config?.log?.('warn', `[worldbook] 工作区解析：会话没给 cwd，沿用上次对齐的 ${remembered.cwd}（${JSON.stringify(diagnosis)}）`)
+    rememberSessionWorkspace(sessionId, remembered.cwd)
+    return {
+      cwd: remembered.cwd,
+      source: 'last-built',
+      sessionId,
+      warning: `工作区按上次对齐的目录沿用：${remembered.cwd}（会话没给 cwd）。不对的话在面板顶部「选工作区」里改一次。`,
+    }
   }
 
   // 落一条可查的日志：面板那边只会看到一句人话，真正的原因必须能在宿主日志里查
