@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.29'
+    const CLIENT_BUILD = '2026-11-25.30'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -2790,14 +2790,14 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         )
 
         /**
-         * 设置（用户 2026-11-25 定版）：照 2.0 的设置页分成**基础设置**与**高级功能**。
+         * 设置页（2026-11-26 合并后的定版）：**四张卡** —— 提示词 / 基础设置 / 高级设置 / 普通设置。
          *
-         *   基础设置 = 面板行为（警告 / 工作日志 / 生成后自动打开）+ 基础功能开关（默认开）
-         *   高级功能 = 思维导图 / 知识图谱 / 设定演变 / 确定性校验（**默认关**）
+         *   基础设置 = 这本文书怎么长（4 项）+ **面板行为**（3 项，2026-11-26 从独立卡并入）
+         *   高级设置 = 知识图谱 / 设定演变 / 精确性校验（**默认关**）
          *
          * 两套开关存在两个文件里，别混：
-         *   面板行为 → 工作区/工作日志/settings.json（`src/panel/settings.mjs`）
-         *   能力开关 → 工作区/工作日志/features.json（`src/core/features.mjs`，agent 也受它约束）
+         *   基础设置 + 面板行为 → 工作区/工作日志/settings.json（`src/panel/settings.mjs`）
+         *   能力开关            → 工作区/工作日志/features.json（`src/core/features.mjs`，agent 也受它约束）
          */
         /**
          * 基础设置（用户 2026-11-25 第 2 条）= 这本文书**怎么长**的四件事。
@@ -2811,40 +2811,29 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             checked: panelSettings[key] === true,
             onToggle: (v) => void savePanelSetting({ [key]: v }),
           })
+        // 官方答疑对话（原「面板行为」卡里的链接，随卡并入基础设置）
+        const QA_CHAT_URL = 'https://chat.deepseek.com/share/z1zvy4t5sswwuy27nm'
+        /**
+         * 基础设置（用户 2026-11-26 合并要求）= 这本文书**怎么长**的四件事 + **面板行为**三项。
+         *
+         * 合并的理由：两拨开关本来就写在**同一个文件**里（工作区/工作日志/settings.json），
+         * 分成两张卡只是让人多点一次；而且「面板行为」不是另一类设置，只是"面板自己怎么提醒"。
+         * 卡内用一个小节标签分开两组，勾选行为不变。
+         */
         const basicCard = h(
           Card,
           {
             key: 'basic',
             title: '基础设置',
-            hint: '这四项决定这本文书怎么长；写在 工作区/工作日志/settings.json，并按工作区各存一份。',
+            hint: '上面四项决定这本文书怎么长；下面三项只管面板自己怎么提醒、怎么写日志（不影响 agent）。都写在 工作区/工作日志/settings.json，按工作区各存一份。',
           },
           semanticRow('useUserSource', '引用用户原文', '条目里写「用户原文：」定位符（能指回来源）。关掉 = 不要求溯源，写得快但不追责。'),
           semanticRow('useAiSupplement', '引用 AI 拓展', '允许写「AI 补充：」并标 整理 / 扩写 / 推理。关掉 = AI 引入的内容不进正文。'),
           semanticRow('twoPhase', '先拆解再生成', '开：先把来源拆成一条一份的草稿，再逐条融合成条目文档（稳，但慢）。关：直接成文。'),
           semanticRow('mindmap', '生成思维导图', '收尾用脚本派生导图（零 token）。这一项会同时把 wb_mindmap 打开。'),
-        )
 
-        /**
-         * 高级设置：三个"额外产物/额外把关"，默认关。
-         * 同样不暴露能力名，但会同步 features（graph / evolution / validate）。
-         */
-        const advancedCard = h(
-          Card,
-          {
-            key: 'advanced',
-            title: '高级设置',
-            hint: '三个进阶能力，**默认关闭**。打开后任务书会多出对应步骤，agent 那边也才调得到。',
-          },
-          semanticRow('graph', '生成知识图谱', '给条目建 16 类上位关系并导出 知识图谱.html（自包含，零 token）。'),
-          semanticRow('evolution', '设定演变史', '从台账 / 来源事件 / 变体取时间戳，排「萌发 → 扩充 → 定型」。'),
-          semanticRow('strictValidate', '精确性校验', '收尾跑严格校验，按工单修到 0 错（会多花时间）。'),
-        )
-
-        /* ══ 面板行为 + 其他 ══ */
-        const QA_CHAT_URL = 'https://chat.deepseek.com/share/z1zvy4t5sswwuy27nm'
-        const otherCard = h(
-          Card,
-          { key: 'other', title: '面板行为', hint: '这几项只影响面板自己怎么提醒、怎么写日志，不影响 agent 干活。' },
+          // ── 面板行为（原「面板行为」卡，2026-11-26 并入本卡）──
+          sectionHead('h-behavior', '面板行为'),
           switchRow({
             label: '启用警告',
             desc: '高峰期提醒、校验告警、升级提示。关掉之后判据照算，只是不弹。',
@@ -2880,8 +2869,24 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           ),
         )
 
-        // 顺序：提示词 → 基础设置 → 高级设置 → 路径与维护 → 面板行为
-        const settingsCards = [promptCard, basicCard, advancedCard, normalCard, otherCard]
+        /**
+         * 高级设置：三个"额外产物/额外把关"，默认关。
+         * 同样不暴露能力名，但会同步 features（graph / evolution / validate）。
+         */
+        const advancedCard = h(
+          Card,
+          {
+            key: 'advanced',
+            title: '高级设置',
+            hint: '三个进阶能力，**默认关闭**。打开后任务书会多出对应步骤，agent 那边也才调得到。',
+          },
+          semanticRow('graph', '生成知识图谱', '给条目建 16 类上位关系并导出 知识图谱.html（自包含，零 token）。'),
+          semanticRow('evolution', '设定演变史', '从台账 / 来源事件 / 变体取时间戳，排「萌发 → 扩充 → 定型」。'),
+          semanticRow('strictValidate', '精确性校验', '收尾跑严格校验，按工单修到 0 错（会多花时间）。'),
+        )
+
+        // 顺序（2026-11-26 合并后）：提示词 → 基础设置（含面板行为）→ 高级设置 → 普通设置
+        const settingsCards = [promptCard, basicCard, advancedCard, normalCard]
         const cards = h('div', { className: 'wb-cards' }, settingsCards)
 
 

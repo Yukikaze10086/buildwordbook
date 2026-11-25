@@ -783,7 +783,15 @@ export const suite = {
 
       const cls = (node) => String(node?.props?.className ?? '')
       const cards = details.filter((node) => /(^|\s)card(\s|$)/.test(cls(node)))
-      t.eq(cards.length, 5, `五张卡片都是 .wb-dd.card（实际 ${cards.length}）`)
+      t.eq(cards.length, 4, `四张卡片都是 .wb-dd.card（提示词 / 基础设置 / 高级设置 / 普通设置；实际 ${cards.length}）`)
+      /* 面板行为已并入基础设置（2026-11-26）：卡片里要能找到一个「面板行为」小节标签 */
+      const cardText = (card) =>
+        JSON.stringify(card.children ?? [], (key, value) => (key === 'type' ? undefined : value))
+      const basic = cards.find((card) => cardText(card).includes('基础设置'))
+      t.ok(Boolean(basic), '找到「基础设置」卡片')
+      t.includes(cardText(basic), '面板行为', '基础设置卡内有「面板行为」小节（已合并）')
+      t.includes(cardText(basic), '问答答疑', '问答答疑链接随「面板行为」并入基础设置')
+      t.eq(details.filter((node) => /(^|\s)card(\s|$)/.test(cls(node)) && cardText(node).includes('"面板行为"') && !cardText(node).includes('基础设置')).length, 0, '不再有独立的「面板行为」卡片')
       for (const card of cards) {
         const kids = (card.children ?? []).filter(Boolean)
         const head = kids.find((kid) => kid.type === 'summary')
