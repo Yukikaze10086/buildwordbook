@@ -10,6 +10,7 @@
 // 迟早会出现"我只是不想看警告，结果导图导出被关掉了"。
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { DEFAULT_PEAK_WINDOWS, DEFAULT_HOLIDAYS, parseWindows, parseHolidays } from './offpeak.mjs'
 import { writeFeatures } from '../core/features.mjs'
 
@@ -144,11 +145,23 @@ export function settingsPath(paths) {
  * 只在"新位置还没有文件、老位置有"时发生；搬完保留老文件不动（不删用户东西）。
  */
 function adoptLegacySettings(paths) {
-  if (!SETTINGS_STORE || !paths?.logs) return null
+  if (!SETTINGS_STORE) return null
   try {
     if (fs.existsSync(SETTINGS_STORE)) return null
-    const legacy = path.join(paths.logs, SETTINGS_FILE)
-    if (!fs.existsSync(legacy)) return null
+    /**
+     * 老位置按优先级试三个：
+     *   1. 插件代码同层（上一版把配置写在这儿）；
+     *   2. 工作区/工作日志/settings.json（更早的做法）；
+     *   3. 都没有 → 不搬。
+     */
+    const candidates = [
+      // ① 插件代码同层（上一版的落点）：本文件在 <插件>/src/panel/ 下，往上两级就是插件根
+      path.join(path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url)))), SETTINGS_FILE),
+      // ② 工作区/工作日志/settings.json（更早的做法）
+      paths?.logs ? path.join(paths.logs, SETTINGS_FILE) : null,
+    ].filter(Boolean)
+    const legacy = candidates.find((file) => fs.existsSync(file))
+    if (!legacy) return null
     const text = fs.readFileSync(legacy, 'utf8')
     JSON.parse(text) // 坏文件不搬
     fs.mkdirSync(path.dirname(SETTINGS_STORE), { recursive: true })

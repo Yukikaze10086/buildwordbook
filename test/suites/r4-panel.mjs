@@ -923,7 +923,16 @@ export const suite = {
       t.includes(promptText, '保存提示词', '动作 1：保存提示词')
       t.includes(promptText, '恢复提示词', '动作 2：恢复提示词')
       t.includes(promptText, '清空提示词', '动作 3：清空提示词')
-      t.includes(promptText, '注入片段', '有「注入片段」区')
+      t.includes(promptText, '保存提示词', '三个按钮直接跟在注入片段后面（用户定版布局）')
+      // 真顺序守门：输入框 → 注入片段 → 三个按钮（用源码里三处锚的先后关系钉住）
+      const atArea = source.indexOf("style: { minHeight: '120px' }")
+      const atInject = source.indexOf("className: 'wb-injectRow'")
+      const atSave = source.indexOf("'保存提示词',")
+      t.ok(atArea > 0 && atInject > atArea && atSave > atInject, `提示词卡布局顺序正确（输入框 ${atArea} → 注入片段 ${atInject} → 按钮 ${atSave}）`)
+      // 折叠区里的库不抢主布局：库在按钮之后
+      t.ok(source.indexOf('提示词库（已存') > atSave, '提示词库收在三个按钮之后')
+      // 构建号显示在标题栏（缓存排查用）
+      t.includes(source, 'build ${CLIENT_BUILD}', '标题栏显示构建号（一眼看出是不是旧缓存）')
       const injects = []
       ;(function walk(node) {
         if (!node || typeof node !== 'object') return
@@ -952,12 +961,12 @@ export const suite = {
       t.eq(/(^|[^.\w-])wb-setRowSw/.test(source), false, '旧的行布局类已删')
 
       /* ⑨ 提示词库：下拉选一份 + 保存/另存/删除（用户 2026-11-26 要求"同时保存多份"） */
-      t.includes(source, '选择提示词', '提示词卡有"选择提示词"下拉')
+      t.includes(source, '提示词库（已存', '多份提示词收进可折叠的「提示词库」')
       t.includes(source, '另存为新提示词', '能另存为一份新的提示词')
       t.includes(source, '删除这份', '能删掉当前这份')
       t.includes(source, 'savedPrompts.map((item) => ({ value: item.id, label: item.name }))', '下拉里列出已保存的每一份')
       t.includes(source, 'activePromptId', '记住当前选中的那一份')
-      t.includes(source, '设置本身存在面板自己的目录里，不跟工作区走', '说明设置不再存进工作区')
+      t.includes(source, '设置存在面板自己的配置文件里，不跟工作区走', '说明设置不再存进工作区')
 
       /* ⑩ 设定校验开启 → 首页产出区多一张「设定校验」卡（用户要求） */
       // 产出区整块在 zones 里，用源码里的条件 + 文案双钉（渲染烟雾已覆盖 flow 视图不炸）

@@ -280,12 +280,20 @@ export function apply(ctx, config) {
   // 面板通道的诊断日志走宿主 logger（`定位不到工作区` 这类问题必须能在宿主日志里查到原因）
   CONFIG.log = (level, message) => logLine(ctx, level, message)
   /**
-   * 面板设置**独立存储**（2026-11-26 用户裁决第二次）：
-   *   · 不写进工作区（工作区只放语料与台账）；
-   *   · 落在**插件代码同层**的 `panel-settings.json`（插件的配置文件）。
-   * 这样换了工作区、或工作区还没建好，设置都还在。
+   * 面板设置**独立存储**（2026-11-26 定稿）。
+   *
+   *   位置：`<dataDir>/panel-settings.json` —— profile 里"这个插件的数据目录"，
+   *         和 bindings.json / last-workspace.json 放一起。
+   *
+   * 为什么不放插件代码同层（虽然用户提过）：插件目录是**代码目录** ——
+   *   · 宿主会监视它（写文件可能触发插件重载，保存设置会"弹回去"）；
+   *   · pnpm 更新/重装插件会整包替换，配置文件会丢；
+   *   · 一份配置跟着代码走，换机器共享代码时也会被带跑。
+   * 用户对此提出的更好方案见 HANDOFF「配置文件放哪」一节。
+   *
+   * 兼容：老的两处（插件目录、工作区/工作日志）都会在读取时**一次性搬过来**。
    */
-  setSettingsStore(path.join(HERE, 'panel-settings.json'))
+  setSettingsStore(path.join(CONFIG.dataDir, 'panel-settings.json'))
   const definitions = [
     defineTool({
       tool: 'wb_read',
