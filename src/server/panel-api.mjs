@@ -98,6 +98,11 @@ const READONLY = new Set(['status', 'list', 'read', 'locate', 'features:get', 'v
 function recordDiagnostic(config, entry) {
   const dataDir = config?.dataDir
   if (!dataDir) return
+  /**
+   * 心跳不记：`progress` 每 3 秒一次，记它等于每分钟重写 20 次同一份文件
+   * （2026-11-26 自查修掉的写放大）。真正要查的是"动作类"请求和失败。
+   */
+  if (entry?.kind === 'pipeline' && entry?.core === 'progress') return
   try {
     fs.mkdirSync(dataDir, { recursive: true })
     const file = path.join(dataDir, 'panel-diagnostics.jsonl')
@@ -142,32 +147,6 @@ function validDir(raw) {
   }
 }
 
-async function cwdOfSession(sessions, sessionId) {
-  if (!sessions || typeof sessions.get !== 'function' || !sessionId) return null
-  try {
-    const session = await sessions.get(sessionId)
-    /**
-     * 会话里"工作区"的字段名**不只有一种**（不同宿主版本 / 不同会话来源）：
-     * header.cwd 是主流；也见过 cwd / workspace.cwd / header.workspace.cwd。
-     * 只认一种的后果很隐蔽：面板每个请求都 WORKSPACE_UNRESOLVED，界面上表现为"什么都没数据"。
-     */
-    const candidates = [
-      session?.header?.cwd,
-      session?.cwd,
-      session?.header?.workspace?.cwd,
-      session?.workspace?.cwd,
-      session?.header?.workdir,
-    ]
-    for (const candidate of candidates) {
-      const dir = validDir(candidate ?? null)
-      if (dir) return dir
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
 /**
  * 会话 → 工作区的**登记表**（2.0 `SESSION_WORKSPACES` 的同款设计，2026-11-26 复用）。
  *
@@ -206,20 +185,19 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
   if (body?.cwdExplicit === true || body?.cwdExplicit === '1' || body?.cwdExplicit === 'true') {
     const explicit = validDir(body?.cwd)
     if (explicit) {
-      rememberWorkspace(config, explicit, { explicit: true })
+      rememberWorkspace(config, explicit)
       rememberSessionWorkspace(sessionId, explicit)
       return { cwd: explicit, source: 'explicit', sessionId }
     }
   }
 
-  // ② 会话登记表（2.0 的第 3 级）：这条会话**自己**上次被解析出来的工作区
-  const memoized = validDir(SESSION_WORKSPACES.get(sessionId) ?? null)
-  if (memoized) {
-    diagnosis.sessionCwd = memoized
-    rememberWorkspace(config, memoized)
-    return { cwd: memoized, source: 'session-memo', sessionId }
-  }
-
+  /**
+   * ② 宿主 `sessions` 服务 —— **权威**。
+   *
+   * 顺序不能反（2026-11-26 自查修正）：登记表是"上次见过的"，会话服务是"现在是什么"。
+   * 先前把登记表放在会话之前，等于让一条过期的记忆压过权威答案 ——
+   * 用户在 DSH 里换了工作区，面板会继续用旧目录（而且看着一切正常，最难查）。
+   */
   const session = await sessionOf(sessions, sessionId)
   diagnosis.sessionFound = Boolean(session)
   const fromSession = session ? cwdOf(session) : null
@@ -230,7 +208,15 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
     return { cwd: fromSession, source: 'session', sessionId }
   }
 
-  // ③ 面板缓存（客户端学到的 cwd）
+  // ③ 会话登记表（2.0 的第 3 级）：sessions 服务这次拿不到时，用这条会话**自己**上次被解析出的目录
+  const memoized = validDir(SESSION_WORKSPACES.get(sessionId) ?? null)
+  if (memoized) {
+    diagnosis.sessionCwd = memoized
+    rememberWorkspace(config, memoized)
+    return { cwd: memoized, source: 'session-memo', sessionId }
+  }
+
+  // ④ 面板缓存（客户端回带的 cwd）
   const cached = validDir(body?.cwd)
   if (cached) {
     rememberWorkspace(config, cached)
@@ -292,7 +278,13 @@ async function sessionOf(sessions, sessionId) {
   }
 }
 
-/** 一个 Session 上的工作区（字段名不止一种，见 cwdOfSession 的注释）。 */
+/**
+ * 一个 Session 上的工作区。
+ *
+ * 字段名**不只有一种**（不同宿主版本 / 不同会话来源）：`header.cwd` 是主流；
+ * 也见过 `cwd` / `workspace.cwd` / `header.workspace.cwd` / `header.workdir`。
+ * 只认一种的后果很隐蔽：面板每个请求都 WORKSPACE_UNRESOLVED，界面上表现为"什么都没数据"。
+ */
 function cwdOf(session) {
   const candidates = [session?.header?.cwd, session?.cwd, session?.header?.workspace?.cwd, session?.workspace?.cwd, session?.header?.workdir]
   for (const candidate of candidates) {
@@ -393,24 +385,33 @@ function rememberedWorkspace(config) {
     const repo = path.join(dir, config.repoDir ?? '大肥鱼仓库')
     const studio = path.join(dir, config.studioDir ?? '大肥鱼工作室')
     if (!fs.existsSync(repo) && !fs.existsSync(studio)) return null
-    return { cwd: dir, explicit: parsed?.explicit === true, at: parsed?.at ?? null }
+    return { cwd: dir, at: parsed?.at ?? null }
   } catch {
     return null
   }
 }
 
-function rememberWorkspace(config, cwd, { explicit = false } = {}) {
+/**
+ * 记住"本 profile 最后一次对齐过的工作区"（2.0 `lastBuiltWorkspace()` 的落盘版）。
+ *
+ * 2026-11-26 自查两处修正：
+ *   ① 以前还维护一个 `explicit` 标记（"人手选过"）—— 面板上的手选入口删掉之后它已经没有消费方，
+ *      留着只会让人以为"手选的值更权威"；现在只记 cwd + at。
+ *   ② **值没变就不写盘**：`resolveWorkspace()` 每个请求都要跑（含每 3 秒的心跳），
+ *      先前等于每 3 秒重写一次同一个文件。
+ */
+let LAST_WORKSPACE_MEMO = null
+
+function rememberWorkspace(config, cwd) {
   const file = lastWorkspaceFile(config)
-  if (!file) return
+  if (!file || !cwd) return
+  if (LAST_WORKSPACE_MEMO === cwd) return
   try {
-    const previous = rememberedWorkspace(config)
-    // explicit 只由「人手选」写入；会话/缓存解析**不许把它降级**（否则手选一次就白选了）
-    if (!explicit && previous?.explicit === true && previous.cwd !== cwd) return
-    const nextExplicit = explicit || previous?.explicit === true
     fs.mkdirSync(path.dirname(file), { recursive: true })
     const tmp = `${file}.tmp-${process.pid}`
-    fs.writeFileSync(tmp, JSON.stringify({ cwd, explicit: nextExplicit, at: new Date().toISOString() }, null, 2), 'utf8')
+    fs.writeFileSync(tmp, JSON.stringify({ cwd, at: new Date().toISOString() }, null, 2), 'utf8')
     fs.renameSync(tmp, file)
+    LAST_WORKSPACE_MEMO = cwd
   } catch {
     /* 记不住不影响本次解析 */
   }
@@ -767,11 +768,15 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
      * （缺 `成品/`、`草稿/` 时 `prepare_workspace` 什么也不做，却回一句"已就绪"）。
      * 现在：2.0 的「检查/准备/建库」这三个动作**每次都真跑一遍**（它本来就是幂等的），
      * `status` 只在骨架缺东西时才补，避免每次刷新都去碰文件系统。
+     *
+     * ⚠️ 目录名一律走 `layoutPaths()` 算（自查修正：这里原来硬编码了 `'工作区'`，
+     * 配置里换过 `studioDir` 的工作区就永远判定为"缺目录"）。
      */
     const legacyLayoutVerb = raw === 'check_workspace' || raw === 'prepare_workspace' || raw === 'store_init'
+    const layoutPathsOfCwd = layoutPaths({ cwd, repoDir: config.repoDir, studioDir: config.studioDir })
     const needsLayout =
       legacyLayoutVerb ||
-      (action === 'status' && (!fs.existsSync(path.join(cwd, config.studioDir ?? '大肥鱼工作室')) || !fs.existsSync(path.join(cwd, config.studioDir ?? '大肥鱼工作室', '工作区'))))
+      (action === 'status' && (!fs.existsSync(layoutPathsOfCwd.studio) || !fs.existsSync(layoutPathsOfCwd.workbench)))
     if (needsLayout && body.init !== false) {
       // 默认组该建的目录一次性建好（组子目录仍然惰性）
       initCreated = ensureWorkspaceLayout({ cwd }).created ?? []

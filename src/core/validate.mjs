@@ -113,8 +113,10 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
     const row = resolveOrThrow(context, { sid, name, category, subPath })
     const scan = scanShortdocs({ docsDir: context.dirs.docs, resolver: roleResolverFor(context) })
     const targetFile = row.file
-    const errors = scan.errors.filter((line) => String(line).includes(targetFile.split('/').pop() ?? targetFile))
-    const warnings = scan.warnings.filter((line) => String(line).includes(targetFile.split('/').pop() ?? targetFile))
+    // 目录可能是 `a/b.txt` 也可能被写成 `a\b.txt`（Windows 手改/旧库）——两种分隔符都要认
+    const baseName = String(targetFile).split(/[\\/]/).pop() ?? targetFile
+    const errors = scan.errors.filter((line) => String(line).includes(baseName))
+    const warnings = scan.warnings.filter((line) => String(line).includes(baseName))
     const conflicts = []
     const workOrder = []
     for (const line of errors) {
@@ -128,7 +130,7 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
     // W-12：候选正文真的被校验（结构、首行、四段、子条目层级），不再静默忽略
     let candidate = null
     if (text !== null && text !== undefined) {
-      const fileName = `${row.file.split('/').pop()}`
+      const fileName = baseName
       const result = validateShortdoc({ text: String(text), resolver: roleResolverFor(context), fileName })
       candidate = { ok: result.ok, errors: result.errors ?? [], warnings: result.warnings ?? [] }
       for (const line of candidate.errors) {
@@ -142,7 +144,7 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
     }
     return {
       scope,
-      ref: { sid: row.sid, displayId: displayId(row), name: row.name, file: relPath(context, context.dirs.docs + '/' + row.file.split('/').pop()) },
+      ref: { sid: row.sid, displayId: displayId(row), name: row.name, file: relPath(context, context.dirs.docs + '/' + baseName) },
       deterministic: { ok: errors.length === 0 && (candidate?.ok ?? true), errors: errors.length, warnings: warnings.length },
       consistency,
       candidate,

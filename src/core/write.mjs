@@ -730,23 +730,42 @@ export function mergeEntries(context, { target = {}, sources = [], reason, baseR
   }
 
   const markdown = buildMergedMarkdown({ title: targetRow.name, blocks, children })
+  /**
+   * `baseRev` **必须由调用方给**（2026-11-26 自查修正）。
+   *
+   * 先前写成 `baseRev ?? targetRow.current_rev`：省略 baseRev 时偷偷塞当前 rev，
+   * 冲突检测形同虚设 —— 别人刚改过这条，合并照样覆盖，而且台账上看不出异常。
+   * 现在与 update 同一条纪律：不给 baseRev 就是 REV_CONFLICT。
+   */
+  if (baseRev === null || baseRev === undefined) {
+    throw wbError(CODES.REV_CONFLICT, `合并目标「${targetRow.name}」已存在（rev ${targetRow.current_rev}），这次没带 baseRev。`, {
+      hint: `先 wb_read 拿到 rev，再带 baseRev:${targetRow.current_rev} 合并。`,
+      data: { currentRev: targetRow.current_rev, sid: targetRow.sid },
+    })
+  }
   const written = commitEntry(context, {
     action: 'update',
     target: { sid: targetRow.sid },
     markdown,
     reason,
-    baseRev: baseRev ?? targetRow.current_rev,
+    baseRev,
   })
 
   const mergedSids = []
   for (const row of sourceRows) {
+    /**
+     * 删之前**现读一次 rev**：`commitEntry` 与上一次 `deleteEntry` 都可能触发对账，
+     * 把剩下那条的 current_rev 推高；拿最开始读到的 rev 去删会误报 REV_CONFLICT。
+     */
+    const fresh = dao.getEntryBySid(db, row.sid)
+    if (!fresh || fresh.deleted_at) continue
     deleteEntry(context, {
-      sid: row.sid,
-      baseRev: row.current_rev,
+      sid: fresh.sid,
+      baseRev: Number(fresh.current_rev ?? 0),
       force: true,
       reason: `合并进「${targetRow.name}」：${reason}`,
     })
-    mergedSids.push(row.sid)
+    mergedSids.push(fresh.sid)
   }
 
   const revision = appendRevision(db, {

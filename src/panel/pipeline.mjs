@@ -36,7 +36,7 @@ import { loadPanelSettings, effectiveWindows } from './settings.mjs'
 import { composePrompt, settingsContract, promptLibrary } from './prompt.mjs'
 import { ingestShare } from '../adapters/deepseek-share.mjs'
 import { SHARE_URL_RE, findSplitFiles, writeShareSession } from '../share-split.mjs'
-import { DRAFT_ADVICE_LABEL, draftAdviceLine, scanDrafts } from './drafts.mjs'
+import { draftAdviceLine, scanDrafts } from './drafts.mjs'
 
 /** 状态文件名（都在 `工作日志/` 下）。 */
 export const INVENTORY_FILE = '清单.json'
@@ -915,16 +915,22 @@ export async function importSources(context, input = {}) {
     if (display) linkNames[url] = display
     // 链接也能选组（与文件同一套：组名 → gid；没给就落到当前组）
     const linkGid = link?.group ? gidForGroup(link.group) : flatGid
-    importedLinks.push({ url, name: display || url, gid: linkGid })
-    const linkBucket = groupMap.groups[linkGid] ?? { name: groupNameOf(groupOptions(context.db), linkGid), files: [], urls: [] }
-    linkBucket.urls = Array.isArray(linkBucket.urls) ? linkBucket.urls : []
-    if (!linkBucket.urls.includes(url)) linkBucket.urls.push(url)
-    groupMap.groups[linkGid] = linkBucket
-    if (!existingUrls.has(url)) {
+    const isDuplicate = existingUrls.has(url)
+    /**
+     * 2026-11-26 自查修正：**重复的链接不再往"另一个组"里塞**。
+     * 早先这里无条件 `linkBucket.urls.push(url)`，于是把已属于第一组的链接再导入第二组时，
+     * 它同时出现在两个组里；而 `groupOfUrl()` 取第一个命中的组 —— 用户以为改到了第二组，实际没变。
+     * 现在的语义：重复就是重复（回执里单列），已有归属**不覆盖**。
+     */
+    if (!isDuplicate) {
+      importedLinks.push({ url, name: display || url, gid: linkGid })
+      const linkBucket = groupMap.groups[linkGid] ?? { name: groupNameOf(groupOptions(context.db), linkGid), files: [], urls: [] }
+      linkBucket.urls = Array.isArray(linkBucket.urls) ? linkBucket.urls : []
+      if (!linkBucket.urls.includes(url)) linkBucket.urls.push(url)
+      groupMap.groups[linkGid] = linkBucket
       appended.push(url)
       existingUrls.add(url)
     } else {
-      // W-19(26f)：已在清单里的算「重复」，回执要分开说（新增 N / 重复 M）
       duplicateLinks.push(url)
     }
   }
@@ -938,14 +944,19 @@ export async function importSources(context, input = {}) {
   // 4) W-05：分享链接 → 两个 txt（用户轮 / -附件）。
   //    抓取失败**不阻断**：URL 仍然登记着，回执里写明"未生成文件"。
   const split = { created: [], existing: [], failed: [], skipped: false }
-  const shareUrls = importedLinks.map((link) => link.url).filter((url) => SHARE_URL_RE.test(url))
-  if (shareUrls.length > 0) {
+  // 注意：这里要带上**链接自己的组**（2026-11-26 自查修正）——
+  // 早先所有拆分文件都写进 flatGid（当前组），于是"导入到第二卷的分享链接"，
+  // 拆出来的两个 txt 却落在别的组里，清单上看起来像凭空多出两份来源。
+  const shareLinks = importedLinks.filter((link) => SHARE_URL_RE.test(link.url))
+  if (shareLinks.length > 0) {
     const panelSettings = loadPanelSettings(context.paths).settings
     const splitLinks = panelSettings?.splitLinks
     if (splitLinks === false) {
       split.skipped = true
     } else {
-      for (const url of shareUrls) {
+      for (const link of shareLinks) {
+        const url = link.url
+        const targetGid = link.gid ?? flatGid
         try {
           // findSplitFiles 回的是 { user, ai }（两张文件的绝对路径），不是数组
           const found = splitLinks === 'force' ? null : findSplitFiles({ outDir: inbox, url })
@@ -959,14 +970,16 @@ export async function importSources(context, input = {}) {
           split.created.push({
             url,
             name: written.name,
+            gid: targetGid,
             files: (written.written ?? []).map((item) => relOf(context.cwd, item.path)),
           })
-          // 拆出来的文件也要进分组映射，否则生成清单时会落到当前组之外
+          // 拆出来的文件进**链接所在的那个组**，否则生成清单时会落到别的组
           for (const item of written.written ?? []) {
-            const bucket = groupMap.groups[flatGid] ?? { name: groupNameOf(groupOptions(context.db), flatGid), files: [] }
+            const bucket = groupMap.groups[targetGid] ?? { name: groupNameOf(groupOptions(context.db), targetGid), files: [] }
             bucket.files = Array.isArray(bucket.files) ? bucket.files : []
-            bucket.files.push(relOf(context.cwd, item.path))
-            groupMap.groups[flatGid] = bucket
+            const rel = relOf(context.cwd, item.path)
+            if (!bucket.files.includes(rel)) bucket.files.push(rel)
+            groupMap.groups[targetGid] = bucket
           }
         } catch (error) {
           split.failed.push({ url, reason: String(error?.message ?? error).slice(0, 200) })

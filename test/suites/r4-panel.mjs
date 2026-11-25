@@ -476,6 +476,15 @@ export const suite = {
         t.eq(byMemo.body.ok, true, 'sessions 服务失手时，会话登记表兜得住（2.0 同款设计）')
         t.eq(byMemo.body.data.workspaceSource, 'session-memo', '来源标注为 session-memo')
 
+        // ②' 顺序守卫：会话服务**必须有最高优先级**，不能被登记表里的旧值压住
+        //     （2026-11-26 自查：先前登记表排在会话之前，换工作区后仍用旧目录且看不出异常）
+        const otherCwd = path.join(ws.cwd, '世界书工作区-另一个')
+        fs.mkdirSync(otherCwd, { recursive: true })
+        const movedSessions = { async get() { return { header: { cwd: otherCwd } } } }
+        const byMoved = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A' }, config, sessions: movedSessions })
+        t.eq(byMoved.body.data.workspace, otherCwd, '会话说了新目录就用新目录（不被登记表旧值压住）')
+        t.eq(byMoved.body.data.workspaceSource, 'session', '来源仍是 session（权威）')
+
         // ③ 「不猜」契约：换一个**从没对齐过**的 profile，没 cwd + 会话查不到 → 必须报错
         const freshConfig = { ...config, dataDir: path.join(ws.dataDir, 'fresh-profile') }
         const unknownSession = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: '不存在' }, config: freshConfig, sessions: deadSessions })

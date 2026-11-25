@@ -71,7 +71,11 @@ wb_append{sid, markdown_text:"这一段（≤2000 字）", anchor:"生理结构"
 - `reason` 必填且要写人话（"更新"这种等于没说）。
 - 长内容分片：每次 `wb_append` ≤2000 字，回执里有 `rev` 与行区间，接着往上加。
 - 改名 / 换分类用 `action:"move"`（**不要**用 create 重写一遍）：`sid` 不变，`display_id` 改名不变、换分类只变前缀。
-- 并行想法用 `action:"variant"`：`{target:{sid}, variant:{label:"另一种设定", rationale:"为什么"}}`。
+- 批量改名/换分类用 `action:"move-batch"`：`{targets:[{sid,baseRev,…}], reason}`，一次调用共用一个 `batch_id`，单条失败进 `failed[]` 不中断其余。
+- 两条重复设定合并成一条用 `action:"merge"`：`{target:{sid}, sources:[{sid}], baseRev, reason}` ——
+  **target 的 baseRev 必填**（与 update 同一条纪律，缺了就是 `REV_CONFLICT`）；源条目会被软删，台账留 `action=merge`。
+- 并行想法用 `action:"variant"`：`{target:{sid}, variant:{label:"另一种设定", rationale:"为什么"}}`；
+  推进变体状态用 `{action:"variant", variantId, variant:{status:"adopted"|"rejected"}}`。
 
 ## 四、删
 

@@ -342,6 +342,8 @@ export function phaseOf(context) {
 export function statusShape(data, context) {
   const counts = data.counts ?? countsOf(context)
   const products = productsOf(context)
+  // 骨架只算一次（自查修正：先前一个表达式里调了两遍，白跑 9 次 existsSync）
+  const layout = layoutReport(context)
   return {
     ok: true,
     phase: phaseOf(context),
@@ -351,8 +353,8 @@ export function statusShape(data, context) {
      * 目录骨架的**真判据**（2026-11-26）：面板据此决定「检查工作区」要不要补建，
      * 也据此显示"还缺哪几项"。以前这里没有，面板只好相信一句"已就绪"。
      */
-    ready: layoutReport(context).ready,
-    layout: layoutReport(context),
+    ready: layout.ready,
+    layout,
     group: data.group ?? null,
     groups: data.groups ?? [],
     counts,

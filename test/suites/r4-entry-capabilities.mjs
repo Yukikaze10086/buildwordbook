@@ -61,10 +61,22 @@ export const suite = {
         })
         t.eq(missingReason.code, 'INVALID_CONTENT', 'W-06 缺 reason 被拒')
 
+        // target 的 baseRev 必填（2026-11-26 自查修正：以前省略就偷偷用当前 rev，冲突检测形同虚设）
+        const mergeDb = openStoreCached({ file: ws.paths.store })
+        const targetRev = Number(dao.getEntryBySid(mergeDb, target.data.sid).current_rev)
+        const noBaseRev = await call(plugin, ws, 'wb_write', {
+          action: 'merge',
+          target: { sid: target.data.sid },
+          sources: [{ sid: source.data.sid }],
+          reason: '没带 baseRev',
+        })
+        t.eq(noBaseRev.code, 'REV_CONFLICT', 'W-06 合并不带 baseRev → REV_CONFLICT')
+
         const merged = await call(plugin, ws, 'wb_write', {
           action: 'merge',
           target: { sid: target.data.sid },
           sources: [{ sid: source.data.sid }],
+          baseRev: targetRev,
           reason: '两条重复，合并进「天使」',
         })
         t.eq(merged.ok, true, 'W-06 合并成功')
