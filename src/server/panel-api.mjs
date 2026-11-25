@@ -28,6 +28,7 @@
 // 25 个动作名、并期待 2.0 的载荷形状。这一层把 13 个可对齐的动作名翻译到上面这 10 个上，
 // 另外 12 个回 `ACTION_RETIRED`（面板上已灰掉）。**它只翻译形状**，能力仍然全部来自 core。
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { layoutPaths, ensureWorkspaceLayout, relativeToWorkspace } from '../workspace-layout.mjs'
 import { openStoreCached } from '../store/open.mjs'
@@ -168,7 +169,12 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
   const remembered = rememberedWorkspace(config)
   const live = liveSessionCwds(sessions)
   diagnosis.liveSessions = live.length
-  diagnosis.candidates = uniqueDirs([...live.map((item) => item.cwd), config?.knownWorkspaces ?? [], remembered?.cwd ?? null])
+  diagnosis.candidates = uniqueDirs([
+    ...live.map((item) => item.cwd),
+    config?.knownWorkspaces ?? [],
+    remembered?.cwd ?? null,
+    ...candidateWorkspacesFromDisk(config),
+  ])
 
   if (remembered && remembered.explicit === true) {
     config?.log?.('warn', `[worldbook] 工作区解析：会话没给 cwd，沿用上次手选的 ${remembered.cwd}（${JSON.stringify(diagnosis)}）`)
@@ -233,6 +239,53 @@ function uniqueDirs(list) {
     out.push(dir)
   }
   return out
+}
+
+/**
+ * DSH 把每个工作区的会话放在 `~/.dsh/sessions/--<编码过的 cwd>--/` 下。
+ *
+ * 这个编码是可逆的（`D:\a\世界` → `--D-a-~4E16~754C--`：`\` 和 `:` 都变 `-`，
+ * 非 ASCII 变 `~UTF16HEX~`），所以"这台机器用过哪些工作区"是现成的候选来源 ——
+ * 面板拿不到会话 cwd 时，至少能把这些列出来让人一键选，而不是逼用户手打绝对路径。
+ */
+function candidateWorkspacesFromDisk(config) {
+  const out = []
+  try {
+    const base = path.join(os.homedir(), '.dsh', 'sessions')
+    if (!fs.existsSync(base)) return out
+    for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith('--')) continue
+      const dir = decodeSessionDirName(entry.name)
+      if (!dir) continue
+      if (!fs.existsSync(dir)) continue
+      // 只收"看起来是世界书工作区"的（有仓库或工作室目录），避免候选里全是无关目录
+      if (!fs.existsSync(path.join(dir, config.repoDir ?? '大肥鱼仓库')) && !fs.existsSync(path.join(dir, config.studioDir ?? '大肥鱼工作室'))) continue
+      out.push(dir)
+    }
+  } catch {
+    /* 读不到就算了，候选为空不影响主流程 */
+  }
+  return out
+}
+
+/** `--D-deepseek-~4E16~754C--` → `D:\\deepseek\\世界`；解不出来返回 null。 */
+export function decodeSessionDirName(name) {
+  try {
+    let body = String(name)
+    if (!body.startsWith('--')) return null
+    body = body.slice(2)
+    if (body.endsWith('--')) body = body.slice(0, -2)
+    const parts = body.split('-').filter(Boolean)
+    if (parts.length === 0) return null
+    const drive = parts[0]
+    if (!/^[A-Za-z]$/.test(drive)) return null
+    // 编码规则：`~` 既是每个码元的**前缀**也是上一个的**收尾**（`~4E16~754C` = 世界），
+    // 所以正则只吃「~ + 4 位 hex」，不要把后面那个 `~` 一起吃掉。
+    const segments = parts.slice(1).map((segment) => segment.replace(/~([0-9A-Fa-f]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16))))
+    return `${drive}:\\${segments.join('\\')}`
+  } catch {
+    return null
+  }
 }
 
 /** 「上一次成功解析到的工作区」存在 profile 的数据目录（不写工作区）。 */
@@ -353,7 +406,8 @@ async function runAction(context, action, body, config) {
       return {
         workspace: paths.cwd,
         group: { gid: group.gid, name: group.name },
-        candidates: config.knownWorkspaces ?? [],
+        // 候选 = 配置里登记的 + 这台机器上真正用过的工作区（从 ~/.dsh/sessions 的目录名解出来）
+        candidates: uniqueDirs([config.knownWorkspaces ?? [], rememberedWorkspace(config)?.cwd ?? null, ...candidateWorkspacesFromDisk(config)]),
         bound: context.sessionId ?? null,
         bindings: listBindings(config.dataDir),
       }

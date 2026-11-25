@@ -11,7 +11,7 @@ import { makeWorkspace, docText } from '../support/workspace.mjs'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).href)
 
-const { handlePanelRequest, PANEL_ACTIONS } = await load('src/server/panel-api.mjs')
+const { handlePanelRequest, PANEL_ACTIONS, decodeSessionDirName } = await load('src/server/panel-api.mjs')
 
 function panelConfig(ws) {
   return {
@@ -491,6 +491,11 @@ export const suite = {
         t.eq(afterPick.body.ok, true, '手选过之后：会话解析失效也能站起来（2026-11-25 那个 bug 的回归守门）')
         t.eq(afterPick.body.data.workspaceSource, 'remembered', '来源标注为 remembered（不是乱猜）')
         t.ok((afterPick.body.warnings ?? []).some((warning) => warning.code === 'WORKSPACE_INFERRED'), '回执带 WORKSPACE_INFERRED 告警（说清是按上次手选推的）')
+
+        /* 候选目录：把 ~/.dsh/sessions 的目录名解回路径（面板拿不到会话时的兜底入口） */
+        const decoded = decodeSessionDirName('--D-deepseek-~4E16~754C~4E66~63D2~4EF6~5F00~53D1--')
+        t.eq(decoded, 'D:\\deepseek\\世界书插件开发', '会话目录名的编码可逆（\\ 与 : 都是 -，非 ASCII 是 ~XXXX~）')
+        t.eq(decodeSessionDirName('not-a-session-dir'), null, '不是会话目录就回 null（不瞎解）')
       } finally {
         ws.cleanup()
       }
