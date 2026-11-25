@@ -560,6 +560,17 @@ export const suite = {
       // 面板只经由 api/worldbook，不直连 core
       t.includes(source, "const ROUTE = 'api/worldbook'", '面板走 api/worldbook（文档相对形式）')
       t.eq(/from 'node:/.test(source), false, '客户端不 import node 内置（浏览器半包）')
+
+      /**
+       * 工作区**只由 Host 解析**（2026-11-26 用户裁决：删掉手选卡片）。
+       * 三条守门防止「选工作区」这类入口再被加回来：
+       *   ① 客户端不再有任何手选/写盘的实现；② 不再自报 `cwdExplicit`；③ 刷新按钮仍在。
+       */
+      t.eq(source.includes('applyWorkspace('), false, '不再有手选工作区的实现（applyWorkspace 已删）')
+      t.eq(source.includes('cwdExplicit: true'), false, '客户端不再自报 cwdExplicit（工作区只由 Host 解析）')
+      t.eq(source.includes('wb-headWrap'), false, '不再有工作区选择条（wb-headWrap 已删）')
+      t.eq(/localStorage\?\.setItem|localStorage\.setItem/.test(source), false, '客户端不再往 localStorage 写工作区')
+      t.includes(source, 'void refresh() }, \'刷新\')', '「刷新」仍是重新对齐工作区的入口（2.0 手感）')
     }
 
     /* ── 渲染烟雾：empty / populated × flow / settings / book / map ──

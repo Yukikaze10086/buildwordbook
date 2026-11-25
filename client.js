@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.23'
+    const CLIENT_BUILD = '2026-11-25.24'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -533,56 +533,14 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
     let SESSION_ID = null
 
     /**
-     * 手动选过的工作区记在本地（`localStorage`），刷新/重启面板后还在。
+     * ⚠️ 这里**故意不再存任何"手选工作区"**（2026-11-26 用户裁决）。
      *
-     * 为什么需要：`resolveWorkspace()` 前三级（显式 cwd / 会话 cwd / 面板缓存）全落空时，
-     * 面板会整块死掉 —— 用户只看到「定位不到工作区」，没有任何补救入口。
-     * 手动选一次之后，这个值会以 `cwdExplicit:true` 发出去（优先级最高），
-     * 于是"会话拿不到工作区"这件事不再影响面板可用性。
+     * 之前有一张「选工作区」卡片 + localStorage 持久化，用户判定完全无用：
+     * 2.0 的用法就是「朝会话对齐 + 点刷新重新读 cwd」。所以现在：
+     *   · 工作区只来自 Host 的解析（会话 → 会话登记表 → 上次对齐的目录，四级兜底在服务端）；
+     *   · 客户端只记住**Host 刚回的**那个 cwd（内存，不落盘、不跨会话），
+     *     点「刷新」会重新问一次 Host —— 这就是"手动刷新 cwd"。
      */
-    const WORKSPACE_KEY = 'dsh-worldbook.workspace'
-
-    /**
-     * **按会话**存工作区（`dsh-worldbook.workspace.<sessionId>`）。
-     *
-     * 为什么不能只存一个全局键：右侧栏是 keepMounted 的，两个会话各有一个 pane。
-     * 在 pane A 里手选的工作区若只写全局键，pane B（另一条会话）也会读到它 ——
-     * 于是 B 的请求带着 A 的工作区出去；反过来，早就挂载好的 pane B 又读不到新值，
-     * 表现成"同一个面板里有的请求成功、有的报定位不到"（2026-11-26 实测就是这个错位）。
-     */
-    const WORKSPACE_KEY_PREFIX = 'dsh-worldbook.workspace.'
-
-    function loadStoredWorkspace(sessionId = null) {
-      try {
-        const scoped = sessionId ? globalThis.localStorage?.getItem(`${WORKSPACE_KEY_PREFIX}${sessionId}`) : null
-        const value = typeof scoped === 'string' && scoped.trim() ? scoped.trim() : globalThis.localStorage?.getItem(WORKSPACE_KEY)
-        return typeof value === 'string' && value.trim() ? value.trim() : null
-      } catch {
-        return null
-      }
-    }
-
-    function storeWorkspace(dir, sessionId = null) {
-      try {
-        if (sessionId) {
-          if (dir) globalThis.localStorage?.setItem(`${WORKSPACE_KEY_PREFIX}${sessionId}`, dir)
-          else globalThis.localStorage?.removeItem(`${WORKSPACE_KEY_PREFIX}${sessionId}`)
-        }
-        if (dir) globalThis.localStorage?.setItem(WORKSPACE_KEY, dir)
-        else globalThis.localStorage?.removeItem(WORKSPACE_KEY)
-      } catch {
-        /* 存不了就只在本次会话里用 */
-      }
-    }
-
-    /** 工作区"按哪一级定下来的"（面板把 Host 回的 workspaceSource 翻成人话）。 */
-    const WS_SOURCE_LABEL = {
-      explicit: '手选',
-      session: '会话',
-      'session-memo': '会话登记表',
-      'client-cache': '面板缓存',
-      'last-built': '上次对齐（2.0 兜底）',
-    }
 
     /** 上一次观察到的会话 id：用来检测「切了工作区」。 */
     let SEEN_SESSION = null
@@ -1132,60 +1090,30 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
       const sidOf = () => domSessionId(elRef.current) ?? SESSION_ID
 
       /**
-       * 已确认的工作区（从 Host 的响应里学到的）。
+       * 已确认的工作区（**只来自 Host 的响应**，不落盘、不跨会话、不可手选）。
        *
-       * **为什么需要**：Host 解析工作区靠 `sessionId → ctx.sessions.get(id).header.cwd`。
-       * 这条路一旦失效（面板根节点被换掉、`closest()` 找不到容器、会话表里没有这个 id），
-       * `status` 会整条失败 —— 于是 `result` 变空、`phase` 回落 `idle`，
-       * 界面上所有数值都变成占位，连「重新估算」都会被禁用（因为 phase 说还没确认）。
-       * 实测症状就是这个：**提交确认后所有值都是「—」**。
-       *
-       * 对策：Host 每次响应都会回传 `workspace`（它解析出来的 cwd），学到之后
-       * 后续请求都带上 `cwd` —— `resolveWorkspace` 的优先级里**显式 cwd 最高**，
-       * 于是这条链路不再依赖会话查询是否成功。
+       * `resolveWorkspace` 的等级仍然是「会话 → 会话登记表 → 上次对齐的目录」。
+       * 这里学到的 cwd 只是**回带**给 Host 当第三条（面板缓存）用；
+       * 点「刷新」= 重新问一次 Host（status），会话换了 cwd 就跟过去 —— 2.0 的手感。
        */
-      const [workspaceRef] = React.useState(() => ({ current: loadStoredWorkspace() }))
-      /**
-       * 这个工作区是**人手选的**（要带 cwdExplicit:true，优先级高于会话解析）。
-       *
-       * 从 localStorage 恢复出来的值**不算**手选：它只当"面板缓存 cwd"用（第三级），
-       * 会话解析仍然优先 —— 否则用户在 DSH 里换了工作区，面板还会往旧目录写（历史坑）。
-       */
-      const [wsExplicitRef] = React.useState(() => ({ current: false }))
-      /** 工作区输入框草稿 + Host 回的错误诊断（含 candidates）。 */
-      const [wsDraft, setWsDraft] = React.useState('')
-      const [wsOpen, setWsOpen] = React.useState(false)
-      const [wsInfo, setWsInfo] = React.useState(null)
-      /** 这个工作区是按哪一级定下来的（explicit / session / session-memo / client-cache / last-built） */
-      const [wsSource, setWsSource] = React.useState(null)
+      const [workspaceRef] = React.useState(() => ({ current: null }))
 
       /**
-       * 统一出口：**每个请求都带上当前工作区**（并且是"面板自己认准的那个"）。
+       * 统一出口：带上已知的工作区（**不带 `cwdExplicit`**）。
        *
-       * 这是 2.0 的做法（`resolveWorkspace` 第 1 级：显式 cwd 立刻返回）：一旦面板对齐过
-       * 某个工作区，后续所有动作都以它为准，不再依赖宿主每次都能解析会话 ——
-       * 2026-11-26 用户实测「指定了工作区，检查工作区/生成清单还是说定位不到」，
-       * 就是因为不带 `cwdExplicit` 时这个值要排在会话解析**之后**，会话一解析失败就整片死。
-       *
-       * 换会话时 `workspaceRef` 会被清掉（见下面的 session 变化 effect），
-       * 所以"跟着会话换工作区"仍然成立，只是**同一条会话内**不再来回抖。
+       * 不带显式标记是有意的：Host 侧优先级仍是"会话 > 登记表 > 面板缓存"，
+       * 这样用户在 DSH 里换工作区、点一下刷新就跟过去了；
+       * 而"会话解析不到"由服务端的四级兜底负责，不需要面板自己指定目录。
        */
-      const send = (action, extra = {}) => {
-        // 现读一次（跨 pane：这条 pane 挂载时，别的 pane 可能还没选过工作区）
-        if (!workspaceRef.current) {
-          const stored = loadStoredWorkspace(sidOf())
-          if (stored) workspaceRef.current = stored
-        }
-        return callAction(
+      const send = (action, extra = {}) =>
+        callAction(
           action,
           {
             cwd: workspaceRef.current ?? undefined,
-            ...(workspaceRef.current ? { cwdExplicit: true } : {}),
             ...extra,
           },
           sidOf(),
         )
-      }
 
       /**
        * 渲染期现读的会话 id（只为「变化检测」用，DOM 拿不到就是 null）。
@@ -1347,12 +1275,10 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         setWbGid(null)
         setRunGroup(null)
         /**
-         * 也把**面板认准的工作区**清掉：会话变了要重新按新会话解析一次
-         * （否则带着旧的 cwdExplicit 会把新会话的请求按到旧工作区上）。
-         * 清掉之后 refresh() 会重新学：会话解析 → 登记表 → 上次对齐的目录，逐级兜底。
+         * 也把**面板记住的工作区**清掉：会话变了要重新按新会话解析一次。
+         * 清掉之后 refresh() 会重新问 Host（会话 → 登记表 → 上次对齐的目录，逐级兜底）。
          */
         workspaceRef.current = null
-        wsExplicitRef.current = false
         // 切会话/切工作区：立刻按新工作区回读清单（否则 3 秒内可能拿着上一个工作区的清单）
         void loadPipeline()
         setWorldbook(null)
@@ -1383,19 +1309,10 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
       const applyResult = React.useCallback((data) => {
         if (!data) return
         const p = pickPayload(data)
-        // 学到工作区就记下来：后续请求带上它，解析工作区不再依赖会话查询
+        // 学到工作区就记下来（只记 Host 回的，不落盘）：后续请求回带它当"面板缓存"
         const learned = data.workspace ?? p?.workspace
         if (typeof learned === 'string' && learned !== '') workspaceRef.current = learned
-        if (typeof data?.data?.workspaceSource === 'string') setWsSource(data.data.workspaceSource)
-        // 定位不到工作区时，把 Host 的**诊断数据**收下来（候选目录、会话有没有拿到…），
-        // 面板据此显示「工作区」选择条，而不是只甩一句"定位不到工作区"。
-        if (data.ok === false && data?.data && (data.data.candidates || data.data.sessionId !== undefined)) {
-          setWsInfo({ ...data.data, message: data.message ?? '定位不到工作区。', hint: data.hint ?? '' })
-          setWsOpen(true)
-        } else if (data.ok !== false) {
-          setWsInfo(null)
-        }
-        // 工作区是"按上次手选推出来的"——必须说出来，否则用户以为它在按会话走
+        // 工作区是"按上次对齐的目录沿用"时说出来（否则用户以为它在按会话走）
         const inferred = Array.isArray(data.warnings) ? data.warnings.find((warning) => warning?.code === 'WORKSPACE_INFERRED') : null
         if (inferred) setNotice(inferred.message ?? String(inferred))
         setState((s) => ({
@@ -1451,20 +1368,12 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         const p = pickPayload(data)
         const learned = data?.workspace ?? p?.workspace
         if (typeof learned === 'string' && learned !== '') workspaceRef.current = learned
-        if (typeof data?.data?.workspaceSource === 'string') setWsSource(data.data.workspaceSource)
-        // 定位不到工作区：把 Host 的诊断摆到「工作区」选择条里（不再只是顶部一条红字）
-        if (data?.ok === false && data?.code === 'WORKSPACE_UNRESOLVED') {
-          setWsInfo({ ...(data.data ?? {}), message: data.message ?? '定位不到工作区。', hint: data.hint ?? '' })
-          setWsOpen(true)
-        } else if (data?.ok !== false) {
-          setWsInfo(null)
-        }
         setState((s) => ({
           ...s,
           phase: p?.phase ?? 'idle',
           // status 不带 task：合并保留，避免刷新抹掉刚生成的启动指令
           result: mergeResult(s.result, p),
-          error: data.ok === false ? data.error : null,
+          error: data.ok === false ? data.message ?? data.error : null,
         }))
         const entries = p?.inventory?.entries
         if (Array.isArray(entries)) {
@@ -1505,16 +1414,9 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           // 带上**现读的会话 id**：Host 靠它解析出工作区，成品文件通道才算得出来。
           // （以前这里什么都不带，Host 只能回退内存快照 —— 宿主重启后两个「查看」永远是空的。）
           const sid = sidOf()
-          if (!workspaceRef.current) {
-            const stored = loadStoredWorkspace(sid)
-            if (stored) workspaceRef.current = stored
-          }
           const parts = [`sessionId=${encodeURIComponent(sid ?? '')}`]
-          if (workspaceRef.current) {
-            parts.push(`cwd=${encodeURIComponent(workspaceRef.current)}`)
-            // 与 POST 同一套优先级：面板认准的工作区直接算"显式"，不等会话解析
-            parts.push('cwdExplicit=1')
-          }
+          // 回带 Host 上次给的工作区（不带 cwdExplicit：优先级仍是"会话优先"，换工作区点到刷新就跟过去）
+          if (workspaceRef.current) parts.push(`cwd=${encodeURIComponent(workspaceRef.current)}`)
           const target = `${ROUTE}?${parts.join('&')}`
           const res = await fetch(target, { headers: { accept: 'application/json' } })
           const data = await res.json()
@@ -2017,21 +1919,9 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         // 左对齐：标题。右对齐：刷新 · 世界书 · 思维导图 · 设置（按用户给的顺序）。
         h('span', { className: 'wb-title' }, h('span', { className: 'wb-dot' }), displayName(hostVersion)),
         h('span', { style: { flex: 1 } }),
-        h(
-          'button',
-          {
-            className: `wb-btn${wsOpen ? ' primary' : ''}`,
-            title: workspaceRef.current
-              ? `当前工作区：${workspaceRef.current}（点这里可以改；改过的记在本 profile，优先于会话解析）`
-              : '还没确定工作区 —— 点这里手动选一个目录（绝对路径）',
-            onClick: () => {
-              setWsDraft(workspaceRef.current ?? '')
-              setWsOpen((v) => !v)
-            },
-          },
-          workspaceRef.current ? '工作区' : '选工作区',
-        ),
-        h('button', { className: 'wb-btn', disabled: busy !== null, title: '重查工作区状态与成品', onClick: () => void refresh() }, '刷新'),
+        // 工作区不在这里选（2026-11-26 用户裁决：删掉手选卡片）——
+        // 「刷新」就是 2.0 的手感：重新问 Host 要一次工作区（会话变了会跟过去）。
+        h('button', { className: 'wb-btn', disabled: busy !== null, title: '重查工作区状态与成品（工作区变了点这个）', onClick: () => void refresh() }, '刷新'),
         h(
           'button',
           {
@@ -2053,100 +1943,6 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           '设置',
         ),
       )
-
-      /**
-       * 工作区选择条（2026-11-25 修「设置没保存：定位不到工作区」）。
-       *
-       * 前三级解析（显式 cwd / 会话 cwd / 面板缓存）全落空时，面板原先**整块死掉**：
-       * 用户只看到一句"定位不到工作区"，没有任何补救入口，连'检查工作区'也点不动。
-       * 现在把 Host 回的错误诊断（message/hint/candidates）摆出来，并允许手填一次目录 ——
-       * 手选之后以 `cwdExplicit:true` 发出（优先级最高），并记进 localStorage。
-       */
-      const applyWorkspace = (raw) => {
-        // 手填路径容错：去空白、剥一层成对引号（从资源管理器复制常带引号）
-        let dir = String(raw ?? '').trim()
-        if (dir.length >= 2 && ((dir.startsWith('"') && dir.endsWith('"')) || (dir.startsWith("'") && dir.endsWith("'")))) {
-          dir = dir.slice(1, -1).trim()
-        }
-        if (!dir) {
-          setNotice('先把工作区路径填上（要绝对路径，例如 D:\\某处\\世界书工作区）。')
-          return
-        }
-        workspaceRef.current = dir
-        wsExplicitRef.current = true
-        storeWorkspace(dir, sidOf())
-        setWsOpen(false)
-        setNotice(`工作区已设为 ${dir}`)
-        void refresh()
-      }
-
-      const wsBar = wsOpen
-        ? h(
-            'div',
-            { className: 'wb-warn', key: 'wsbar', style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
-            h(
-              'div',
-              { className: 'wb-hint', style: { margin: 0 } },
-              wsInfo?.message
-                ? `${wsInfo.message}${wsInfo.hint ? ` —— ${wsInfo.hint}` : ''}`
-                : '工作区正常由会话决定；这里手动改一次会记在本 profile，并优先于会话解析。',
-            ),
-            h(
-              'div',
-              { className: 'wb-meta' },
-              `当前：${workspaceRef.current ?? '（未确定）'}` +
-                (wsSource ? ` · 来源 ${WS_SOURCE_LABEL[wsSource] ?? wsSource}` : '') +
-                (wsInfo ? ` · 会话 ${wsInfo.sessionId ?? '（无）'} · sessions 服务 ${wsInfo.sessionsService ? '有' : '无'} · 该会话 cwd ${wsInfo.sessionCwd ?? '（无）'}` : ''),
-            ),
-            h(
-              'div',
-              { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
-              h('input', {
-                className: 'wb-input',
-                style: { flex: '1 1 320px' },
-                placeholder: 'D:\\某处\\世界书工作区（绝对路径）',
-                value: wsDraft,
-                onChange: (ev) => setWsDraft(ev.target.value),
-                onKeyDown: (ev) => {
-                  if (ev.key === 'Enter') applyWorkspace(wsDraft)
-                },
-              }),
-              h('button', { className: 'wb-btn primary', onClick: () => applyWorkspace(wsDraft) }, '使用这个目录'),
-              h(
-                'button',
-                {
-                  className: 'wb-btn',
-                  title: '清掉手动工作区，回到"按会话解析"',
-                  onClick: () => {
-                    storeWorkspace(null, sidOf())
-                    wsExplicitRef.current = false
-                    workspaceRef.current = null
-                    setWsInfo(null)
-                    setWsOpen(false)
-                    setNotice('已清掉手动工作区：之后按会话解析。')
-                    void refresh()
-                  },
-                },
-                '改回自动',
-              ),
-            ),
-            ...((wsInfo?.candidates ?? []).length > 0
-              ? [
-                  h('div', { className: 'wb-meta', key: 'cand' }, '候选目录（点一下就切过去）：'),
-                  ...(wsInfo.candidates ?? []).slice(0, 8).map((dir, i) =>
-                    h(
-                      'button',
-                      { className: 'wb-btn', key: `cand-${i}`, style: { textAlign: 'left' }, onClick: () => applyWorkspace(dir) },
-                      dir,
-                    ),
-                  ),
-                ]
-              : []),
-          )
-        : null
-
-      // 不用 React.Fragment：渲染烟雾的迷你渲染器只认真实元素（Fragment 会渲染成 type=undefined）
-      const headerWithWs = h('div', { className: 'wb-headWrap' }, header, wsBar)
 
       /**
        * 顶部**不再有状态条**。
@@ -2580,7 +2376,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           'div',
           { className: 'wb-root', ref: rootRef },
           h('style', null, CSS),
-          headerWithWs,
+          header,
           h(
             'div',
             { className: 'wb-tabs', key: 'tabs' },
@@ -2621,8 +2417,6 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
             const why = p.message ?? p.error ?? '未知原因'
             const hint = p.hint ?? data?.hint ?? ''
             setNotice(`设置没保存：${why}${hint ? ` —— ${hint}` : ''}`)
-            if (data?.ok === false && data?.data) setWsInfo({ ...data.data, message: why, hint })
-            if (data?.code === 'WORKSPACE_UNRESOLVED') setWsOpen(true)
             return
           }
           if (Array.isArray(p.rejected) && p.rejected.length > 0) {
@@ -2943,7 +2737,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           'div',
           { className: 'wb-root', ref: rootRef },
           h('style', null, CSS),
-          headerWithWs,
+          header,
           h(
             'div',
             { className: 'wb-body' },
@@ -2973,10 +2767,6 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
           const why = r.message ?? r.error ?? data?.message ?? '未知原因'
           const hint = r.hint ?? data?.hint ?? ''
           setNotice(`检查工作区失败：${why}${hint ? ` —— ${hint}` : ''}`)
-          if (data?.code === 'WORKSPACE_UNRESOLVED') {
-            setWsInfo({ ...(data.data ?? {}), message: why, hint })
-            setWsOpen(true)
-          }
           return
         }
         const ready = r.ready === true
@@ -4034,7 +3824,7 @@ input[type="checkbox"],input[type="radio"]{ accent-color:#3f74d6 }
         'div',
         { className: 'wb-root', ref: rootRef },
         h('style', null, CSS),
-        headerWithWs,
+        header,
         h('div', { className: 'wb-body' }, notice ? h('div', { className: 'wb-warn', key: 'notice' }, notice) : null, zones),
         importModal,
       )
