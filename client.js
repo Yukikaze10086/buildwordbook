@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.31'
+    const CLIENT_BUILD = '2026-11-25.32'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -277,18 +277,14 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
    · 中间「轨道 + 滑块」：关=灰轨滑块在左，开=主色轨滑块在右
    · 右侧标题 + 一句说明；危险项（放开限制）开启时灯与轨道变红
    ───────────────────────────────────────────────────────────────── */
-.wb-led{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:var(--dsw-radius-sm);
+.wb-led{position:relative;display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:var(--dsw-radius-sm);
   border:.5px solid var(--dsw-alias-border-l3);background-color:var(--dsw-alias-bg-layer-1);
   color:var(--dsw-alias-label-secondary);cursor:pointer;transition:border-color .12s,background-color .12s}
 .wb-led+.wb-led{margin-top:6px}
 .wb-led:hover{border-color:var(--dsw-alias-state-business-primary)}
 .wb-led:focus-within{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
-/* 真勾选框藏起来（保留键盘与读屏），视觉用下面两个自绘件 */
-.wb-led>input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
-.wb-ledLamp{flex:none;width:10px;height:10px;border-radius:50%;background:transparent;
-  border:1px solid var(--dsw-alias-label-quaternary);box-shadow:none;transition:all .14s ease}
-.wb-led.on .wb-ledLamp{background:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary);
-  color:var(--dsw-alias-state-success-primary);box-shadow:0 0 6px currentColor}
+/* 真勾选框**铺满整行**（透明但可点）：不再依赖 label 转发，点哪儿都能切 */
+.wb-led>input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}
 .wb-ledTrack{flex:none;position:relative;width:30px;height:16px;border-radius:999px;
   background-color:var(--dsw-alias-bg-layer-3);border:.5px solid var(--dsw-alias-border-l2);transition:all .14s ease}
 .wb-ledKnob{position:absolute;top:1px;left:1px;width:12px;height:12px;border-radius:50%;
@@ -301,9 +297,8 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-ledDesc{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);line-height:1.65}
 /* 危险项：开=红（与普通开区分） */
 .wb-led.danger.on{border-color:var(--dsw-alias-state-error-primary)}
-.wb-led.danger.on .wb-ledLamp{background:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary);
-  color:var(--dsw-alias-state-error-primary)}
 .wb-led.danger.on .wb-ledTrack{background-color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}
+.wb-led.danger.on .wb-ledTitle{color:var(--dsw-alias-state-error-primary)}
 .wb-led.on .wb-ledDesc{color:var(--dsw-alias-label-secondary)}
 .wb-led.disabled{opacity:.5;cursor:not-allowed}
 /* 引用组：父开关 + 下拉展开的两个子项 */
@@ -1071,9 +1066,9 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
     /**
      * 指示灯开关（2026-11-26 用户指定设计）。
      *
-     * 一行 = 指示灯 + 轨道滑块 + 标题/说明；点击整行切换。
-     * 开/关的差异是三重的：灯亮/灯灭、滑块右/左、轨道主色/灰 —— 不是只换个文字颜色。
-     * 真正的 `<input type=checkbox>` 仍然在（藏起来），键盘 Tab + 空格照样能切。
+     * 一行 = 轨道滑块 + 标题/说明；点击整行切换（输入框铺满整行）。
+     * 开/关的差异：滑块右移 + 轨道主色 + 标题加粗；不是只换个文字颜色。
+     * 用户 2026-11-26 明确：加了滑块之后指示灯是多余的，删掉。
      */
     function LedSwitch(props) {
       const { label, desc, checked, onChange, danger = false, disabled = false } = props
@@ -1093,7 +1088,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             onChange(ev.target.checked)
           },
         }),
-        h('span', { className: 'wb-ledLamp' }),
         h('span', { className: 'wb-ledTrack' }, h('span', { className: 'wb-ledKnob' })),
         h(
           'span',
@@ -1128,7 +1122,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             'label',
             { className: `wb-led${checked ? ' on' : ''}`, style: { flex: 1, margin: 0 }, title: desc },
             h('input', { type: 'checkbox', checked, onChange: (ev) => onChange(ev.target.checked) }),
-            h('span', { className: 'wb-ledLamp' }),
             h('span', { className: 'wb-ledTrack' }, h('span', { className: 'wb-ledKnob' })),
             h('span', { className: 'wb-ledMain' }, h('span', { className: 'wb-ledTitle' }, label), desc ? h('span', { className: 'wb-ledDesc' }, desc) : null),
           ),
@@ -2658,17 +2651,20 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         const sectionHead = (key, text) => h('div', { className: 'wb-ddGroupLabel', key, style: { marginTop: '10px', marginBottom: '2px' } }, text)
 
         const panelSettings = result.settings ?? {}
-        const savePanelSetting = async (patch) => {
+        const savePanelSetting = async (patch, revert = null) => {
           const data = await send('settings', { patch })
           const p = pickPayload(data) ?? data ?? {}
           if (data?.ok === false || p?.ok === false) {
             // 把 hint 一起显示：只给"定位不到工作区"一句，用户不知道该做什么
             const why = p.message ?? p.error ?? '未知原因'
             const hint = p.hint ?? data?.hint ?? ''
+            // 乐观更新必须回滚：否则界面上是"已打开"，盘上其实没存
+            if (typeof revert === 'function') revert()
             setNotice(`设置没保存：${why}${hint ? ` —— ${hint}` : ''}`)
             return
           }
           if (Array.isArray(p.rejected) && p.rejected.length > 0) {
+            if (typeof revert === 'function') revert()
             setNotice(`这几项没生效：${p.rejected.join('、')}`)
             return
           }
@@ -2680,8 +2676,19 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           setNotice(`已保存：${(p.changed ?? []).join('、') || '无变化'}`)
         }
 
-        /** 存一个布尔开关（默认按"开关打开=字段为 true"处理） */
-        const setBool = (key, value) => void savePanelSetting({ [key]: value })
+        /**
+         * 翻转一个开关（2026-11-26 修「点了没反应」）：
+         *   1) **先**把界面改掉 → 用户立刻看到滑块动；
+         *   2) 再落盘；失败/被拒就翻回去并提示（不然是"假状态"）。
+         */
+        const flip = (field, next) => {
+          const apply = (value) =>
+            setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), [field]: value } } }))
+          apply(next)
+          void savePanelSetting({ [field]: next }, () => apply(!next))
+        }
+        /** 兼容旧写法：存一个布尔开关 */
+        const setBool = (key, value) => flip(key, value)
 
         /**
          * 面板设置 →「版本迁移」。
@@ -2719,10 +2726,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             checked: reverse ? panelSettings[field] !== false : panelSettings[field] === true,
             onChange: (next) => {
               if (confirm && next) {
+                // 危险项：先问，再改（不先翻开关，避免"看起来已打开"）
                 setAsk({ title: confirm.title, body: confirm.body, onOk: () => setBool(field, true) })
                 return
               }
-              setBool(field, reverse ? next : next)
+              setBool(field, next)
             },
           })
 
@@ -2782,6 +2790,13 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 tag.label,
               ),
             ),
+            (promptLib.tags ?? []).length === 0
+              ? h(
+                  'span',
+                  { className: 'wb-hint', key: 'noTags' },
+                  '提示词库还没加载到（面板数据为空时就是这样）—— 先点右上角「刷新」再来。',
+                )
+              : null,
           ),
         ),
         // ③ 三个动作：保存 / 恢复（回填默认）/ 清空（空框）
@@ -2834,11 +2849,20 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           `当前注入：${String(panelSettings.prompt ?? '').trim() ? '你的文本' : '默认提示词'}` +
             `${promptTags.length ? ` + ${promptTags.length} 个注入片段（${promptTags.map((k) => promptLib.tags.find((t) => t.key === k)?.label ?? k).join('、')}）` : '（未选注入片段）'}`,
         ),
-        // 预览：实际会写进任务书的那段（勾选/输入都会立刻反映到这里）
+        /**
+         * 预览（2026-11-26 修「这个控件已经无效了」）：
+         * 不再折叠 —— 折叠块在设置页里既难点、又看不出它在跟谁同步。
+         * 现在是一个**常态可见**的小窗，内容随输入/勾选实时变。
+         */
         h(
-          Fold,
-          { key: 'preview', summary: '预览：任务书里会写成什么' },
-          h('pre', { className: 'wb-code', style: { marginTop: '6px', whiteSpace: 'pre-wrap' } }, composedPrompt || '（空）'),
+          'div',
+          { className: 'wb-field', key: 'preview' },
+          h('span', { className: 'wb-fieldLabel' }, '预览：任务书里会写成什么'),
+          h(
+            'pre',
+            { className: 'wb-code', style: { marginTop: '4px', maxHeight: '160px', overflow: 'auto', whiteSpace: 'pre-wrap' } },
+            composedPrompt || '（空 = 用默认提示词 + 契约）',
+          ),
         ),
       )
         /* ══ 二、普通设置：路径与维护 / 索引与台账 / 结果（校验并渲染） ══ */
@@ -3176,6 +3200,18 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           h(
             'div',
             { className: 'wb-body' },
+            /**
+             * 数据没加载到时的明确横幅（2026-11-26）。
+             * 以前这种情况页面照样画出来：开关全是关的、注入片段一个没有、预览是空的，
+             * 用户只会觉得"设置页坏了"。现在直接说清楚"改动不会生效、先刷新"。
+             */
+            !result?.ok && result?.phase === undefined
+              ? h(
+                  'div',
+                  { className: 'wb-warn', key: 'stale' },
+                  `面板数据还没加载到，这里的改动**不会生效**。先点右上角「刷新」。${stateRef.current?.error ? `原因：${stateRef.current.error}` : ''}`,
+                )
+              : null,
             notice ? h('div', { className: 'wb-warn', key: 'notice' }, notice) : null,
             cards,
           ),

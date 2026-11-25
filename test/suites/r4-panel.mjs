@@ -860,16 +860,10 @@ export const suite = {
       t.includes(css, 'background-color:var(--dsw-alias-bg-layer-2)', '卡片有填充底色（不再是透明）')
       t.includes(css, 'color:var(--dsw-alias-label-primary)', '卡片正文用主文案色（可读性）')
 
-      /* ③ 勾选项统一是「指示灯 + 轨道滑块」，开/关差异是双重的 */
-      const lamps = []
-      ;(function walk(node) {
-        if (!node || typeof node !== 'object') return
-        if (Array.isArray(node)) return node.forEach(walk)
-        if (/(^|\s)wb-ledLamp(\s|$)/.test(cls(node))) lamps.push(node)
-        kidsOf(node).forEach(walk)
-      })({ children: cards })
-      t.ok(lamps.length >= 10, `设置页有 ≥10 个指示灯（实际 ${lamps.length}）`)
-      // 每个灯的父级 .wb-led 里必须有轨道滑块
+      /* ③ 勾选项统一是「轨道滑块」，开/关差异是双重的 */
+      // 指示灯按用户要求删掉了：现在只靠"轨道 + 滑块"表达开关状态
+      t.eq(/wb-ledLamp/.test(source), false, '指示灯已删除（加了滑块之后它多余）')
+
       const ledRows = []
       ;(function walk(node) {
         if (!node || typeof node !== 'object') return
@@ -880,12 +874,13 @@ export const suite = {
       t.ok(ledRows.length >= 10, `开关行都用 .wb-led（实际 ${ledRows.length}）`)
       for (const row of ledRows) {
         const kids = (row.children ?? []).filter(Boolean)
-        t.ok(kids.some((kid) => /wb-ledLamp/.test(cls(kid))), '每行有指示灯')
         t.ok(kids.some((kid) => /wb-ledTrack/.test(cls(kid))), '每行有轨道滑块')
         t.ok(kids.some((kid) => kid.type === 'input'), '每行仍保留真实 checkbox（键盘可操作）')
       }
-      t.includes(css, '.wb-led.on .wb-ledLamp', '开：指示灯亮（CSS 有开态）')
       t.includes(css, '.wb-led.on .wb-ledKnob', '开：滑块右移（CSS 有开态）')
+      t.includes(css, '.wb-led.on .wb-ledTrack', '开：轨道变主色（CSS 有开态）')
+      // 真 input 铺满整行：点哪儿都能切（不再依赖 label 转发）
+      t.includes(css, '.wb-led>input{position:absolute;inset:0;width:100%;height:100%', '勾选框铺满整行（可点）')
       t.includes(css, '.wb-led.danger.on', '危险项开态有独立配色')
       t.ok(ledRows.some((row) => /\bon\b/.test(cls(row))), '默认开启的项渲染出 .on 态')
 
@@ -942,6 +937,18 @@ export const suite = {
       t.includes(source, 'setPeakAsk(', '复制执行指令时会弹高峰期提醒')
       t.includes(source, 'warningsOn && peakTone', '只在"高峰期"且「高峰期警告」开着时弹')
       t.includes(source, "h('button', { className: 'wb-btn', title: '关闭', onClick: () => setPeakAsk(null) }, '✕')", '弹窗有可点的 X')
+
+      /* ⑪ 2026-11-26 三处修复的守门 */
+      // 预览不再是折叠控件（用户说它"已经无效了"）：改成常态可见的小窗
+      t.eq(/summary: '预览：任务书里会写成什么'/.test(source), false, '预览不再是折叠块')
+      t.includes(source, '预览：任务书里会写成什么', '预览仍在（常态可见）')
+      // 开关：乐观翻转 + 失败回滚
+      t.includes(source, 'savePanelSetting({ [field]: next }, () => apply(!next))', '开关先改界面再落盘，失败翻回去')
+      t.includes(source, 'if (typeof revert === \'function\') revert()', '保存失败会回滚界面状态')
+      // 数据没加载到 → 明说"改动不会生效"
+      t.includes(source, '面板数据还没加载到', '数据为空时给出明确横幅（不再假装一切正常）')
+      // 注入片段缺失时给出原因，而不是空一片
+      t.includes(source, '提示词库还没加载到', '提示词库为空时说明原因')
     }
   },
 }
