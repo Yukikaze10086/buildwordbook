@@ -794,17 +794,23 @@ export const suite = {
         t.ok(Boolean(chev), '卡片头带统一箭头')
       }
 
-      /* 设置行：触发头里只许「开关 + 箭头」两件，不能有第三层盒子（那就是变形来源） */
-      const rows = details.filter((node) => /(^|\s)setRow(\s|$)/.test(cls(node)))
-      t.ok(rows.length >= 10, `设置行数量对（基础 4 + 高级 3 + 面板行为 3，实际 ${rows.length}）`)
-      for (const row of rows) {
-        const head = (row.children ?? []).filter(Boolean).find((kid) => kid.type === 'summary')
-        const kids = (head?.children ?? []).filter(Boolean)
-        t.eq(kids.length, 2, `设置行触发头只有两件（开关 + 箭头），实际 ${kids.length}`)
-        t.ok(/wb-switch/.test(cls(kids[0])), '第一件是开关')
-        t.ok(/wb-ddChev/.test(cls(kids[1])), '第二件是箭头')
-        const body = (row.children ?? []).filter(Boolean).find((kid) => /wb-ddBody/.test(cls(kid)))
-        t.ok(Boolean(body), '设置行说明在 .wb-ddBody 里（收起时不占高度）')
+      /* 设置项的开关：**没有可展开内容的一律不做折叠控件**（用户第二次反馈）
+         —— 它是普通 .wb-switch 行（勾选框 + 标题 + 说明），不是 details */
+      const switchInputs = inputs.filter((node) => String(node?.props?.type ?? '') === 'checkbox')
+      t.eq(switchInputs.length >= 10, true, `设置页有 10 个开关（实际 ${switchInputs.length}）`)
+      const settingsRows = details.filter((node) => /(^|\s)setRow(\s|$)/.test(cls(node)))
+      t.eq(settingsRows.length, 0, '设置项不再是折叠控件（没有 .wb-dd.setRow）')
+      const switchLabels = []
+      ;(function walk(node) {
+        if (!node || typeof node !== 'object') return
+        if (Array.isArray(node)) return node.forEach(walk)
+        if (node.type === 'label' && /(^|\s)wb-switch(\s|$)/.test(cls(node))) switchLabels.push(node)
+        ;(node.children ?? []).forEach(walk)
+      })({ children: details })
+      t.eq(switchLabels.length >= 10, true, `开关行用统一的 .wb-switch（实际 ${switchLabels.length} 行）`)
+      for (const row of switchLabels) {
+        const titles = (row.children ?? []).filter((kid) => kid && /wb-switchMain/.test(cls(kid)))
+        t.ok(titles.length === 1, '每个开关行都有标题+说明（.wb-switchMain）')
       }
 
       /* 文本控件：统一 .wb-input；文本域只允许 minHeight，不许写死 height（否则被压扁） */
@@ -823,8 +829,8 @@ export const suite = {
       /* 静态：卡片不再用 section + wb-card 那套旧结构 */
       t.eq(/className: 'wb-card'/.test(source), false, '旧的 .wb-card（section）结构已不存在')
       t.includes(source, "className: 'wb-dd card'", '卡片改为 .wb-dd.card')
-      // 触发头里的开关必须是"裸"的（框套框才会变形）
-      t.includes(source, '.wb-dd.setRow>.wb-ddHead>.wb-switch{border:0;padding:0;background:transparent', '触发头里的开关去掉了自带边框/内边距')
+      // 嵌套 details 的 toggle 会冒泡：父面板必须只认"事件源就是自己"
+      t.eq((source.match(/if \(ev\.target !== ev\.currentTarget\) return/g) ?? []).length >= 3, true, '每个受控 details 都挡住了冒泡的 toggle（卡片/下拉/清单）')
     }
   },
 }

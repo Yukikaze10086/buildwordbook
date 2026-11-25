@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.28'
+    const CLIENT_BUILD = '2026-11-25.29'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -244,11 +244,9 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-pathRow>.wb-btn{height:22px;padding:0 8px;font:var(--dsw-font-xxxs-11);min-width:64px}
 .wb-pathName{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--dsw-font-xxs-12)}
 .wb-pathRel{color:var(--dsw-alias-label-quaternary);font:var(--dsw-font-xxxs-11);word-break:break-all;text-align:right;max-width:150px}.wb-inlineNum{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxxs-11)}
-/* 设置项一行：勾选框在左，标题占满，箭头在右；展开体是 .wb-ddBody。
-   2026-11-26：只留布局，外观全部继承 .wb-dd / .wb-ddHead。 */
-.wb-setRowSw{flex:1;min-width:0}
-/* 行内说明：与标题左对齐，不贴边 */
-.wb-dd.setRow>.wb-ddBody{padding:4px 6px 6px 8px}
+/* 设置项一行 = 普通开关（2026-11-26 第二次修正）：
+   这些项没有"可展开的内容"，一句说明而已，所以不再是折叠控件。
+   样式就用 .wb-switch（勾选框 + 标题 + 说明），与其它开关完全一致。 */
 .wb-numInput{width:90px} /* 尺寸与字号由 CSS 末尾的控件规范统一 */
 @media (max-width:560px){.wb-actions.wb-four{grid-template-columns:repeat(2,1fr)}}
 /* 勾选清单**并入**「扫描并生成清单」控件：用左侧竖线表示它挂在上面那排控件下，
@@ -545,13 +543,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
 .wb-ddGroupLabel{padding:4px 8px 2px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxxs-11)}
 /* 卡片 / 设置行沿用同一套触发头（它们本来就是 details，只是换了头）。
    卡片的外观定义在上面的 .wb-dd.card，这里不再重复（重复会互相覆盖）。 */
-/* 设置行：只有一行间距，边框/内边距全部来自 .wb-dd */
-.wb-dd.setRow{margin-top:6px}
-/* ⚠️ 触发头里的开关**必须是"裸"的**（2026-11-26）：.wb-switch 自带边框+内边距，
-   嵌在 .wb-ddHead 里就变成"框套框"、箭头被挤走、行高被撑歪 —— 这就是用户看到的控件变形。
-   这里把内层盒子的边框/内边距/底色全部去掉，只剩勾选框 + 标题；反馈交给 .wb-ddHead:hover。 */
-.wb-dd.setRow>.wb-ddHead>.wb-switch{border:0;padding:0;background:transparent;flex:1;min-width:0}
-.wb-dd.setRow>.wb-ddHead>.wb-switch:hover{background:transparent}
+/* 设置行已改为普通开关（无展开），.wb-dd.setRow 不再存在 */
 `
 
     /* ------------------------------ 通信 ------------------------------ */
@@ -1046,7 +1038,15 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           style: typeof props.order === 'number' ? { order: props.order } : undefined,
           'data-order': typeof props.order === 'number' ? String(props.order) : undefined,
           open,
-          onToggle: (ev) => setOpen(Boolean(ev.target.open)),
+          /**
+           * ⚠️ `toggle` 在 React 里是会**冒泡**的：卡片里如果再嵌一个 `<details>`，
+           * 收里面那个时这里也会收到事件，于是父卡片跟着一起收（用户实测到的问题）。
+           * 只处理"事件源就是自己"的情况。
+           */
+          onToggle: (ev) => {
+            if (ev.target !== ev.currentTarget) return
+            setOpen(Boolean(ev.target.open))
+          },
         },
         h('summary', { className: 'wb-ddHead' }, h('span', { className: 'wb-ddValue' }, props.title ?? ''), h('span', { className: 'wb-ddChev' })),
         h(
@@ -1153,7 +1153,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           ref: (el) => {
             box.current = el
           },
-          onToggle: (ev) => setOpen(Boolean(ev.target.open)),
+          onToggle: (ev) => {
+            // 只认自己的 toggle（嵌套 details 的 toggle 会冒泡上来，用户实测把父面板一起收了）
+            if (ev.target !== ev.currentTarget) return
+            setOpen(Boolean(ev.target.open))
+          },
         },
         h(
           'summary',
@@ -2577,29 +2581,24 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         }
 
         /**
-         * 一行开关 + 展开说明（设置页的基础/高级/面板行为全是它）。
+         * 一行开关（设置页的基础/高级/面板行为全是它）。
          *
-         * 2026-11-26 重写：
-         *   · 形态与下拉/清单**完全同构**（`.wb-dd` + `summary.wb-ddHead` + `.wb-ddChev` + `.wb-ddBody`）；
-         *   · 触发头里的开关是"裸"的（没有自己的边框/内边距），否则框套框会变形；
-         *   · 说明文字放在 `.wb-ddBody` 里，展开才出现 —— 收起时整行就是一行控件高度。
+         * 2026-11-26 第二次修正（用户反馈）：
+         *   · 这些项**没有额外内容可展开** —— 一句说明而已，做成折叠控件等于让用户多点一次；
+         *   · 而且折叠行嵌在可折叠卡片里时，`toggle` 事件会往上冒泡，收子项把父卡片也收了。
+         * 现在它就是一行普通开关：勾选框 + 标题 + 一句说明，不再有 `.wb-dd` / 箭头 / 展开体。
          */
         const switchRow = ({ label, desc, checked, onToggle }) =>
           h(
-            'details',
-            { className: 'wb-dd wb-details setRow', key: label },
+            'label',
+            { className: 'wb-switch', key: label, title: desc },
+            h('input', { type: 'checkbox', checked, onChange: (ev) => onToggle(ev.target.checked) }),
             h(
-              'summary',
-              { className: 'wb-ddHead' },
-              h(
-                'label',
-                { className: 'wb-switch wb-setRowSw', onClick: (ev) => ev.preventDefault() },
-                h('input', { type: 'checkbox', checked, onChange: (ev) => onToggle(ev.target.checked) }),
-                h('span', { className: 'wb-switchMain' }, h('span', { className: 'wb-switchTitle' }, label)),
-              ),
-              h('span', { className: 'wb-ddChev' }),
+              'span',
+              { className: 'wb-switchMain' },
+              h('span', { className: 'wb-switchTitle' }, label),
+              desc ? h('span', { className: 'wb-switchDesc' }, desc) : null,
             ),
-            h('div', { className: 'wb-ddBody' }, h('p', { className: 'wb-switchDesc', style: { margin: 0 } }, desc)),
           )
       /* ══ 一、提示词（世界书提示词：注入任务书；空=默认提示词+契约） ══ */
       const promptLib = result.promptLibrary ?? { defaultPrompt: '', tags: [] }
@@ -3240,7 +3239,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               className: 'wb-dd',
               key: 'invPanel',
               open: listOpen,
-              onToggle: (ev) => setInventoryOpen(Boolean(ev.target.open)),
+              onToggle: (ev) => {
+                // 同上：清单里还嵌着按组的 .wb-dd，别让内层的 toggle 把外层也收了
+                if (ev.target !== ev.currentTarget) return
+                setInventoryOpen(Boolean(ev.target.open))
+              },
             },
             h(
               'summary',
