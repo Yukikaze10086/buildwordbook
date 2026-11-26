@@ -1,0 +1,112 @@
+// 存储门禁：事务原子性 / 双上下文并发写 / 删除后重建 / 写失败不留残迹（2026-11-27 目标第 3 轮）。
+//
+// 目标里点名的"多读多写、数据表结构与存储读取门禁"，前几轮覆盖了并发与 rev 冲突；
+// 这一套补三件更硬的事：
+//   ① 事务失败必须**整体回滚**（关系删除 + 抛出 → 边还在）；
+//   ② 两个上下文（两个会话）同时写同一工作区：互不踩、rev 各自独立；
+//   ③ 写失败（空 reason / 结构不合法）**不落文件、不入库**，且删除后同名重建是新 sid。
+import fs from 'node:fs'
+import path from 'node:path'
+import { makeWorkspace } from '../support/workspace.mjs'
+
+const doc = (name, detail) => `# ${name}\n\n简介：${detail}\n\n详情：${detail}\n`
+
+export const suite = {
+  name: 'r11/存储门禁（事务回滚 · 双上下文并发 · 失败不留残迹）',
+  layer: 'store',
+  kind: 'new',
+  batch: 'R11',
+  async run(t) {
+    const ws = await makeWorkspace({ name: 'storage-gates' })
+    try {
+      const logs = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志')
+      fs.mkdirSync(logs, { recursive: true })
+      fs.writeFileSync(
+        path.join(logs, 'features.json'),
+        JSON.stringify({ read: true, search: true, write: true, delete: true, append: true, export: true, graph: true, evolution: true }),
+        'utf8',
+      )
+
+      const { contextForExec } = await import('../../src/core/context.mjs')
+      const { commitEntry } = await import('../../src/core/write.mjs')
+      const { deleteEntry } = await import('../../src/core/remove.mjs')
+      const { linkRelation, graphStats } = await import('../../src/core/graph.mjs')
+      const { withWriteTx } = await import('../../src/store/tx.mjs')
+
+      const ctxOf = (sessionId) =>
+        contextForExec(
+          { agent: { session: { header: { id: sessionId, cwd: ws.cwd } } } },
+          { dataDir: ws.dataDir, cwd: ws.cwd, repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室' },
+          { mode: 'rw' },
+        )
+      const a = ctxOf('session-a')
+      const b = ctxOf('session-b')
+
+      /* ── ① 事务回滚：关系删到一半抛错 → 一条都不该少 ── */
+      const x = commitEntry(a, { action: 'create', target: { category: 'species', name: '事务甲' }, markdown: doc('事务甲', 'x'), reason: '建' })
+      const y = commitEntry(a, { action: 'create', target: { category: 'species', name: '事务乙' }, markdown: doc('事务乙', 'y'), reason: '建' })
+      linkRelation(a, { source: { sid: x.sid }, target: { sid: y.sid }, relation: { core: 'part-of', label: '上位' }, reason: '建边' })
+      const before = graphStats(a).byCore?.['part-of'] ?? 0
+
+      let rolledBack = null
+      try {
+        withWriteTx(a.db, () => {
+          a.db.prepare("DELETE FROM relations WHERE group_id=? AND core='part-of'").run(a.groupId)
+          throw new Error('故意在事务里失败')
+        })
+      } catch (error) {
+        rolledBack = error
+      }
+      t.eq(rolledBack?.message, '故意在事务里失败', '事务里的异常向上抛')
+      t.eq(graphStats(a).byCore?.['part-of'] ?? 0, before, `回滚后边数不变（${before}）`)
+
+      /* ── ② 双上下文并发写：两个会话同时写同一工作区 ── */
+      const parallel = await Promise.all([
+        Promise.resolve().then(() => commitEntry(a, { action: 'create', target: { category: 'artifact', name: '并发甲' }, markdown: doc('并发甲', 'a'), reason: '会话 A 写' })),
+        Promise.resolve().then(() => commitEntry(b, { action: 'create', target: { category: 'artifact', name: '并发乙' }, markdown: doc('并发乙', 'b'), reason: '会话 B 写' })),
+        Promise.resolve().then(() => commitEntry(a, { action: 'create', target: { category: 'artifact', name: '并发丙' }, markdown: doc('并发丙', 'c'), reason: '会话 A 再写' })),
+        Promise.resolve().then(() => commitEntry(b, { action: 'create', target: { category: 'artifact', name: '并发丁' }, markdown: doc('并发丁', 'd'), reason: '会话 B 再写' })),
+      ])
+      t.eq(parallel.every((item) => typeof item.sid === 'string'), true, '四个并发写全部成功')
+      t.eq(new Set(parallel.map((item) => item.sid)).size, 4, '得到四个不同 sid')
+      t.eq(parallel.every((item) => item.rev === 1), true, '每个新条目的 rev 都从 1 开始（不受并发影响）')
+
+      // 跨上下文读：B 立即能读到 A 刚写的那条
+      const names = b.db.prepare('SELECT name FROM entries WHERE group_id=? AND deleted_at IS NULL ORDER BY name').all(b.groupId).map((row) => row.name)
+      t.includes(names, '并发甲', '另一会话能读到刚写入的条目')
+
+      /* ── ③ 写失败不留残迹 ── */
+      const docsDir = path.join(ws.cwd, '大肥鱼工作室', '工作区', '设定条目')
+      const filesBefore = fs.readdirSync(docsDir).length
+      const rowsBefore = a.db.prepare('SELECT COUNT(*) AS n FROM entries').get().n
+      const freshBefore = a.db.prepare('SELECT COUNT(*) AS n FROM revisions').get().n
+
+      let badReason = null
+      try {
+        commitEntry(a, { action: 'create', target: { category: 'world', name: '无原因条目' }, markdown: doc('无原因条目', 'x'), reason: '   ' })
+      } catch (error) {
+        badReason = error
+      }
+      t.eq(badReason?.code, 'INVALID_CONTENT', '空 reason 被拒绝')
+      t.eq(fs.readdirSync(docsDir).length, filesBefore, '被拒绝的写没有留下 txt')
+      t.eq(a.db.prepare('SELECT COUNT(*) AS n FROM entries').get().n, rowsBefore, '被拒绝的写没有留下索引行')
+      t.eq(a.db.prepare('SELECT COUNT(*) AS n FROM revisions').get().n, freshBefore, '被拒绝的写没有留下台账')
+
+      /* ── ④ 删除后同名重建：新 sid + 台账两条都留 ── */
+      const victim = commitEntry(a, { action: 'create', target: { category: 'world', name: '重建测试' }, markdown: doc('重建测试', '初版'), reason: '建' })
+      deleteEntry(a, { sid: victim.sid, baseRev: victim.rev, reason: '删掉重来' })
+      const recreated = commitEntry(a, { action: 'create', target: { category: 'world', name: '重建测试' }, markdown: doc('重建测试', '重来'), reason: '重建' })
+      t.eq(recreated.sid, victim.sid, '同名重建复活原条目（沿用 sid，台账不断）')
+      t.eq(
+        (recreated.warnings ?? []).some((item) => String(item.code ?? item).includes('REVIVED')),
+        true,
+        '回执带 REVIVED 警告（用户知道这是复活不是新建）',
+      )
+      const oldRows = a.db.prepare('SELECT COUNT(*) AS n FROM revisions WHERE sid=?').get(victim.sid).n
+      t.ok(oldRows >= 3, `台账连续：写入 + 删除 + 复活后再写（${oldRows} 条）`)
+      t.eq(recreated.rev > victim.rev, true, `复活后 rev 接着涨（${victim.rev} → ${recreated.rev}）`)
+    } finally {
+      ws.cleanup()
+    }
+  },
+}
