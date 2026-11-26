@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.35'
+    const CLIENT_BUILD = '2026-11-27.36'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -640,6 +640,24 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
      *     点「刷新」会重新问一次 Host —— 这就是"手动刷新 cwd"。
      */
 
+    /**
+     * 把"为什么没加载到"翻译成一句可执行的话。
+     * 2026-11-27：用户在面板上只看到"还没加载到 + 刷新"，无法判断是登录、路由还是宿主没重启。
+     */
+    function staleReasonText(result, state) {
+      const code = result?.code ?? state?.errorCode ?? ''
+      const http = result?.httpStatus ?? 0
+      const detail = result?.message ?? state?.error ?? ''
+      if (http === 401 || code === 'UNAUTHORIZED') return '原因：未登录/会话失效 —— 先在本窗口重新登录，再刷新。'
+      if (http === 404 || code === 'NOT_FOUND' || code === 'INVALID_ACTION') {
+        return '原因：宿主还没加载新版插件（路由 404）—— 重启 DSH 后再刷新。'
+      }
+      if (code === 'WORKSPACE_UNRESOLVED') return '原因：没定位到工作区 —— 把这个会话开在世界书工作区目录里，或点「检查工作区」。'
+      if (code === 'FEATURE_DISABLED') return '原因：相关能力被关掉了 —— 去「设置 → 高级功能」里打开。'
+      if (detail) return `原因：${detail}${code ? `（${code}）` : ''}`
+      return '原因：服务端没有返回可用的数据（可在浏览器控制台看 /api/worldbook 的响应）。'
+    }
+
     /** 上一次观察到的会话 id：用来检测「切了工作区」。 */
     let SEEN_SESSION = null
 
@@ -649,19 +667,41 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
      * 不要在函数内部去读某个"最后一个挂载的面板"的模块级变量：面板可能有多个挂载点
      * （keepMounted + 每个会话一个 pane），那个变量会在两个会话之间来回跳。
      */
+    /**
+     * 发请求：失败自动重试两次（面板首次挂载、宿主刚重启时最常见的"还没加载到"）。
+     *
+     * 2026-11-27 故障复盘：原来只发一次，遇到宿主正在重启/路由还没挂上就直接判定失败，
+     * 面板顶部只留一句"数据还没加载到"，用户完全不知道是 401、404 还是宿主没加载新代码。
+     * 现在：① 失败重试（400ms / 1200ms）；② 回包含 httpStatus 与 code，提示条据此说话。
+     */
     async function callAction(action, extra = {}, sessionId) {
-      try {
-        const res = await fetch(ROUTE, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ action, sessionId: sessionId ?? SESSION_ID, ...extra }),
-        })
-        const data = await res.json().catch(() => null)
-        if (!data) return { ok: false, error: `HTTP ${res.status}（响应不是 JSON）` }
-        return data
-      } catch (error) {
-        return { ok: false, error: error?.message ?? String(error) }
+      const delays = [0, 400, 1200]
+      let last = null
+      for (const delay of delays) {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+        try {
+          const res = await fetch(ROUTE, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action, sessionId: sessionId ?? SESSION_ID, ...extra }),
+          })
+          const data = await res.json().catch(() => null)
+          if (!data) {
+            last = { ok: false, httpStatus: res.status, error: `HTTP ${res.status}（响应不是 JSON）` }
+            // 4xx 不重试（重试也不会变），5xx/网络错误才重试
+            if (res.status < 500) return last
+            continue
+          }
+          // 服务端明确说鉴权失败/路由不存在：重试无意义，直接回
+          if (data.ok === false && ['UNAUTHORIZED', 'NOT_FOUND', 'INVALID_ACTION'].includes(data.code)) {
+            return { ...data, httpStatus: res.status }
+          }
+          return { ...data, httpStatus: res.status }
+        } catch (error) {
+          last = { ok: false, httpStatus: 0, error: error?.message ?? String(error) }
+        }
       }
+      return last ?? { ok: false, httpStatus: 0, error: '请求失败（没有可用响应）' }
     }
 
     /**
@@ -3318,7 +3358,15 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               ? h(
                   'div',
                   { className: 'wb-warn', key: 'stale' },
-                  `面板数据还没加载到，这里的改动**不会生效**。先点右上角「刷新」。${stateRef.current?.error ? `原因：${stateRef.current.error}` : ''}`,
+                  // 诊断信息进控制台：面板上只给一句人话，细节（码/HTTP/原错误）留给排查
+                  (console.warn('[worldbook] 面板数据未加载', {
+                    code: result?.code,
+                    httpStatus: result?.httpStatus,
+                    message: result?.message,
+                    error: stateRef.current?.error,
+                  }),
+                  null),
+                  `面板数据还没加载到，这里的改动**不会生效**。先点右上角「刷新」。${staleReasonText(result, stateRef.current)}`,
                 )
               : null,
             notice ? h('div', { className: 'wb-warn', key: 'notice' }, notice) : null,
