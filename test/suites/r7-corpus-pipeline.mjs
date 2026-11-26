@@ -129,6 +129,15 @@ export const suite = {
       t.eq(report.deterministic?.structural, 0, '结构错误 0')
       t.eq(report.deterministic?.reference, 0, '引用错误 0')
 
+      /**
+       * ⑦′ 增量运行的真实语义：产物已经存在时，incremental 必须**不退化**。
+       * 以前只测了"没有产物 → 按全量执行"这一半，另一半（有产物 → 真增量）没测。
+       */
+      const incrementalAfter = pipeline.buildTask(ctx, { mode: 'incremental', group: null })
+      t.eq(incrementalAfter?.degraded !== true, true, '有产物后 incremental 不再退化为全量')
+      const taskAfter = fs.readFileSync(path.join(ws.cwd, '大肥鱼工作室', '任务书.md'), 'utf8')
+      t.includes(taskAfter, '增量', '任务书标的是增量运行')
+
       // ⑧ 多写门禁：同一条不带 baseRev 再写 → REV_CONFLICT
       let conflict = null
       try {
