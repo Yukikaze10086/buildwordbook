@@ -38,7 +38,7 @@ dsh plugin add /path/to/dsh-worldbook
 
 装好后在**新会话**里生效。插件不含任何 CLI、不跑安装脚本、**零运行时依赖**。
 
-## 十个工具
+## 十三个工具
 
 | 工具 | 干什么 |
 |---|---|
@@ -134,7 +134,7 @@ WB_SAMPLE_WORKSPACE=<2.0 工作区> node test/run.mjs --suite 迁移
 ## 目录
 
 ```
-index.js            只做注册与转发（10 个工具 + 技能 provider）
+index.js            只做注册与转发（13 个工具 + 技能 provider）
 src/core/           唯一允许碰 fs/db 的地方：identity → resolve → read → write → reconcile
 src/store/          纯 DAO：schema v4 / 台账 / 事务 / 唯一连接工厂
 src/                移植的纯函数：shortdoc / render / mindmap / adapters / share-split

@@ -12,19 +12,21 @@ import { contextForExec } from './src/core/context.mjs'
 import { readEntry } from './src/core/read.mjs'
 import { searchEntries, escalationFor, resetEscalation } from './src/core/search.mjs'
 import { commitEntry, moveEntry, moveEntries, mergeEntries } from './src/core/write.mjs'
-import { deleteEntry } from './src/core/remove.mjs'
+import { deleteEntry, restoreEntry } from './src/core/remove.mjs'
 import { appendText } from './src/core/append.mjs'
 import { exportWorldbook, exportMindmap, exportGraphHtml } from './src/core/export.mjs'
 import { queryGraph, linkRelation, unlinkRelation, graphStats, recomputeMentions } from './src/core/graph.mjs'
 import { evolutionTimeline, exportEvolutionMarkdown, revisionHistory, revisionDetail } from './src/core/evolution.mjs'
 import { validateWorldbook } from './src/core/validate.mjs'
 import { assertFeature } from './src/core/features.mjs'
+import { groupOptions, createGroup, renameGroup, archiveGroupWithEntries, ensureGroupDirsFor, DEFAULT_GROUP } from './src/core/groups.mjs'
+import { listSources, checkSource } from './src/core/sources.mjs'
 import { ok, toReceipt, warn, CODES, wbError } from './src/core/envelope.mjs'
 import { handlePanelRequest } from './src/server/panel-api.mjs'
 import { setSettingsStore } from './src/panel/settings.mjs'
 import * as dao from './src/store/dao.mjs'
 import { makeBundledSkillProvider } from './src/skill-provider.mjs'
-import { READ, SEARCH, WRITE, DELETE, APPEND, EXPORT, MINDMAP, GRAPH, EVOLUTION, VALIDATE } from './src/tool-schemas.mjs'
+import { READ, SEARCH, WRITE, DELETE, RESTORE, GROUPS, SOURCES, APPEND, EXPORT, MINDMAP, GRAPH, EVOLUTION, VALIDATE } from './src/tool-schemas.mjs'
 
 export const name = 'worldbook'
 export const inject = ['tools']
@@ -124,7 +126,7 @@ function currentConfig() {
   return CONFIG
 }
 
-/* ------------------------------ 十个工具 ------------------------------ */
+/* ------------------------------ 工具实现（13 个） ------------------------------ */
 
 // schema 在 src/tool-schemas.mjs（给模型看的契约单独成文件）
 /* ------------------------------ 工具实现 ------------------------------ */
@@ -223,6 +225,63 @@ async function toolWrite(context, args) {
 
 async function toolDelete(context, args) {
   return deleteEntry(context, args)
+}
+
+async function toolRestore(context, args) {
+  return restoreEntry(context, args)
+}
+
+/**
+ * 卷（组）管理（2026-11-26）：agent 能开卷 / 改名 / 归档，但**不能改变"当前写哪组"** ——
+ * 绑定只由面板写（D-25：不猜、不替用户切组）。`list` 是只读的。
+ */
+async function toolGroups(context, args) {
+  const db = context.db
+  const action = String(args?.action ?? '').trim()
+  const countOf = (gid) => db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL').get(gid)?.n ?? 0
+  const snapshot = () => groupOptions(db, { includeArchived: true }).map((row) => ({ ...row, entries: countOf(row.gid) }))
+
+  if (action === 'list') return { ok: true, groups: snapshot(), total: snapshot().length, current: context.groupId }
+
+  if (action === 'create') {
+    const name = String(args?.name ?? '').trim()
+    if (!name) throw wbError(CODES.INVALID_CONTENT, '建组要带 name。', { hint: '例如 {"action":"create","name":"第二卷"}。' })
+    const created = createGroup({ db, name, dir: args?.dir ?? null })
+    ensureGroupDirsFor(context.paths, created)
+    return {
+      ok: true,
+      created,
+      groups: snapshot(),
+      note: '组已建好，目录骨架也建了。要写这一组，请用户在面板里把这条会话绑过去 —— 工具不改绑定。',
+    }
+  }
+
+  if (action === 'rename') {
+    const gid = String(args?.gid ?? '').trim()
+    const name = String(args?.name ?? '').trim()
+    if (!gid || !name) throw wbError(CODES.INVALID_CONTENT, '改名要带 gid 与 name。')
+    renameGroup({ db, gid, name })
+    return { ok: true, groups: snapshot() }
+  }
+
+  if (action === 'archive') {
+    const gid = String(args?.gid ?? '').trim()
+    const reason = String(args?.reason ?? '').trim()
+    if (!gid) throw wbError(CODES.INVALID_CONTENT, '归档要带 gid。')
+    if (gid === DEFAULT_GROUP) throw wbError(CODES.INVALID_CONTENT, '默认组 00 不能归档。', { hint: '它承载未分组的条目。' })
+    if (!reason) throw wbError(CODES.INVALID_CONTENT, '归档必须带 reason。', { hint: '例如「这一卷不写了」。' })
+    const archived = archiveGroupWithEntries({ db, gid })
+    return { ok: true, archived, groups: snapshot(), note: '条目是软删（进回收站，可 wb_restore 恢复），文件没有物理删除。' }
+  }
+
+  throw wbError(CODES.INVALID_CONTENT, '未知的 groups 动作：' + action, { hint: '可用：list / create / rename / archive' })
+}
+
+/** 来源清单 + 引用台账（只读）：写「用户原文：」前先查一遍，别猜路径。 */
+async function toolSources(context, args) {
+  const action = String(args?.action ?? 'list')
+  if (action === 'check') return checkSource(context, { path: args?.path ?? null })
+  return listSources(context, { limit: args?.limit })
 }
 
 async function toolAppend(context, args) {
@@ -324,6 +383,27 @@ export function apply(ctx, config) {
       handler: toolDelete,
     }),
     defineTool({
+      tool: 'wb_restore',
+      description: '恢复软删的条目：从 草稿/.已删/<组>/ 搬回 设定条目/ 原位，清掉 deleted_at、rev+1、台账记 restore。reason 必填；目标位置已有文件就报错（绝不覆盖）。',
+      parameters: RESTORE,
+      feature: 'write',
+      handler: toolRestore,
+    }),
+    defineTool({
+      tool: 'wb_groups',
+      description: '卷（组）管理：list 列组与条目数；create 建组（顺手建好该组目录骨架）；rename 改名；archive 归档（条目软删可恢复，00 不可归档）。**不改变当前写哪组** —— 绑定只由面板写。',
+      parameters: GROUPS,
+      feature: 'write',
+      handler: toolGroups,
+    }),
+    defineTool({
+      tool: 'wb_sources',
+      description: '来源与台账（只读）：list 列出已确认来源（路径 / 角色 / 新增还是历史 / 被引用几次）；check 查某个路径是不是已确认来源。写「用户原文：」之前先查，别猜路径。',
+      parameters: SOURCES,
+      feature: 'read',
+      handler: toolSources,
+    }),
+    defineTool({
       tool: 'wb_append',
       description: '分片追加正文（单片 ≤2000 字，抗截断）。追加到条目末尾或某个子条目末尾，然后走同一条写序。',
       parameters: APPEND,
@@ -420,5 +500,5 @@ export function apply(ctx, config) {
     })
   }
 
-  logLine(ctx, 'info', `[worldbook] 2.1.0 已注册 10 个工具 + 面板通道；组绑定在 ${CONFIG.dataDir}`)
+  logLine(ctx, 'info', `[worldbook] 2.1.0 已注册 13 个工具 + 面板通道；组绑定在 ${CONFIG.dataDir}`)
 }

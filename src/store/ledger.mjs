@@ -9,7 +9,7 @@ import { insertRevision, listRevisions, countRevisions, getRevision } from './da
 import { wbError, CODES } from '../core/envelope.mjs'
 import { nowIso } from '../core/fault.mjs'
 
-const ACTIONS = new Set(['write', 'append', 'delete', 'move', 'merge', 'import', 'repair', 'relink', 'variant'])
+const ACTIONS = new Set(['write', 'append', 'delete', 'restore', 'move', 'merge', 'import', 'repair', 'relink', 'variant'])
 const ACTORS = new Set(['agent', 'user', 'import', 'external', 'repair', 'merge'])
 
 /**

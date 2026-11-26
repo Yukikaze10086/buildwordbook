@@ -1,4 +1,4 @@
-// 十个工具的 parameters（标准 JSON Schema）。
+// 各工具的 parameters（标准 JSON Schema）。2026-11-26 起 13 个。
 //
 // 单独成文件的两个理由：① index.js 回到"只做注册与转发"（施工 §4：≤300 行）；
 // ② schema 是给模型看的契约，改它比改逻辑频繁，分开 diff 更清楚。
@@ -182,8 +182,45 @@ export const VALIDATE = {
     sid: { type: 'string' },
     name: { type: 'string' },
     category: { type: 'string' },
-    text: { type: 'string', description: '给一段候选正文一起校验' },
+    text: { type: 'string', description: '给一段候选正文一起校验（**不写盘**，用来"先验再写"）' },
     strictness: { type: 'string', enum: ['normal', 'strict'] },
   },
   required: ['scope'],
+}
+
+/** 2026-11-26 新增：恢复软删。`delete` 说"可恢复"，但以前没有任何工具能恢复。 */
+export const RESTORE = {
+  type: 'object',
+  properties: {
+    reason: { type: 'string' },
+    sid: { type: 'string', description: '要恢复的条目 sid（优先）' },
+    name: { type: 'string', description: '或按名称找回收站里的条目' },
+    category: { type: 'string' },
+    trashFile: { type: 'string', description: '回收站里的具体文件（相对 草稿/），一般不填' },
+  },
+  required: ['reason'],
+}
+
+/** 2026-11-26 新增：卷（组）管理。绑定仍只由面板写（D-25），这里只建/改名/归档。 */
+export const GROUPS = {
+  type: 'object',
+  properties: {
+    action: { type: 'string', enum: ['list', 'create', 'rename', 'archive'] },
+    gid: { type: 'string' },
+    name: { type: 'string' },
+    dir: { type: 'string', description: '组目录名（省略=用组名）' },
+    reason: { type: 'string', description: 'archive 必填' },
+  },
+  required: ['action'],
+}
+
+/** 2026-11-26 新增：来源清单 + 引用台账（只读）。 */
+export const SOURCES = {
+  type: 'object',
+  properties: {
+    action: { type: 'string', enum: ['list', 'check'], description: 'list=列出已确认来源；check=查某个路径' },
+    path: { type: 'string', description: 'action=check 时必填' },
+    limit: { type: 'integer', description: 'list 最多返回多少条（默认 200）' },
+  },
+  required: ['action'],
 }

@@ -77,14 +77,41 @@ wb_append{sid, markdown_text:"这一段（≤2000 字）", anchor:"生理结构"
 - 并行想法用 `action:"variant"`：`{target:{sid}, variant:{label:"另一种设定", rationale:"为什么"}}`；
   推进变体状态用 `{action:"variant", variantId, variant:{status:"adopted"|"rejected"}}`。
 
-## 四、删
+## 四、删与恢复
 
 ```
 wb_delete{reason:"与东境重复，已合并", sid, baseRev:9}
 wb_delete{reason:"整块不要了", sid, baseRev:9, force:true}   # 有子条目时
+wb_restore{reason:"误删，恢复", sid}                          # 从回收站搬回来
 ```
 
 软删：文件进 `工作区/草稿/.已删/`，同名重建会**沿用原 sid**。
+
+删错了不用慌：`wb_restore` 会把文件搬回原位、清掉删除标记、`rev+1` 并记台账。
+目标位置已经有同名文件时它会**拒绝**（不覆盖别人的东西）。
+
+## 四之二、卷（组）
+
+```
+wb_groups{action:"list"}                            # 有哪些卷、各多少条
+wb_groups{action:"create", name:"第二卷"}            # 开新卷（目录骨架一起建）
+wb_groups{action:"rename", gid:"01", name:"北境卷"}
+wb_groups{action:"archive", gid:"01", reason:"这一卷不写了"}
+```
+
+- 工具只能**建/改名/归档**，**不能改"当前写哪一组"** —— 绑定由面板决定（用户说了算，别猜）。
+  要写新卷，先 `create`，再请用户在面板里把会话绑过去。
+- `00` 默认组不能归档；归档只软删条目，文件不物理删除（可 `wb_restore`）。
+
+## 四之三、先查来源，再写「用户原文：」
+
+```
+wb_sources{action:"list"}                                  # 已确认来源：路径 / 角色 / 新增还是历史 / 引用次数
+wb_sources{action:"check", path:"大肥鱼仓库/投递/世界泡1.txt"}
+```
+
+写「用户原文：」之前先 `check` 这个路径：不在清单里就别写（那是假溯源）。
+`status:"new"` 表示这次第一次用，`"historical"` 表示以前引用过、可走增量。
 
 ## 五、导出（只回路径，不回正文）
 
@@ -114,10 +141,14 @@ wb_evolution{sid}                                          # 萌发 / 扩充 / �
 
 ```
 wb_validate{scope:"chapter", strictness:"strict"}
+wb_validate{scope:"entry", sid, text:"# 候选正文\n简介：…"}   # 先验再写：不落盘
 ```
 
 确定性半边：结构、引用、同名、空字段、未归类；语义判断归你。
 `workOrder` 就是待办清单。
+
+`text` 是**预检**：只验你手上这段候选正文，不写文件、不动台账。
+长条目分片写之前，先拿第一片验一次，比写完再报错省一轮。
 
 ## 八、错误怎么读（都会带下一步）
 

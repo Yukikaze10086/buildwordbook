@@ -84,3 +84,94 @@ export function deleteEntry(context, { sid = null, name = null, category = null,
   }
   return { sid: row.sid, displayId: displayId(row), rev: result.rev, movedTo, hard, warnings }
 }
+
+/**
+ * 恢复软删（`wb_restore`）—— `deleteEntry` 的逆操作。
+ *
+ * 为什么必须有：2.1 一直说"软删可恢复"，但工具面只有删、没有恢复，误删一次就得
+ * 人工去 `草稿/.已删/` 搬文件 + 改库。这里把它做成一个动作：
+ *   · 文件：`.已删/<组>/<时间戳>-<原文件名>` → 搬回 `设定条目/<原路径>`（同名多份取最新）；
+ *   · 库：`deleted_at` 清空、`current_rev + 1`；
+ *   · 台账：`action: "restore"`，before/after 写清从哪搬回哪。
+ * 安全边界：只在当前组找；目标文件已存在就报错，**绝不覆盖**别人的文件。
+ */
+export function restoreEntry(context, { sid = null, name = null, category = null, subPath = null, trashFile = null, reason, actor = {} } = {}) {
+  if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '恢复也必须带 reason。', { hint: '例如「误删，按台账 rev 7 恢复」。' })
+  const db = context.db
+  if (!db) throw wbError(CODES.INTERNAL_ERROR, '恢复需要库：请以读写模式打开工作区。')
+  const groupId = context.groupId
+
+  let row = null
+  if (sid) row = dao.getEntryBySid(db, sid)
+  if (!row && name) {
+    const rows = dao.listEntries(db, { groupId, includeDeleted: true })
+    row = rows.find((item) => item.deleted_at && item.name === String(name).trim() && (!category || item.category_code === category)) ?? null
+  }
+  if (!row) {
+    const deleted = dao.listEntries(db, { groupId, includeDeleted: true }).filter((item) => item.deleted_at)
+    throw wbError(CODES.NOT_FOUND, `回收站里没有这条：${sid ?? name ?? '(未指定)'}`, {
+      hint: '用 wb_delete 删过的条目才在回收站；硬删(id)不可恢复。',
+      data: { candidates: deleted.slice(0, 20).map((item) => ({ sid: item.sid, name: item.name, deletedAt: item.deleted_at })) },
+    })
+  }
+  if (row.group_id !== groupId) {
+    throw wbError(CODES.GROUP_FORBIDDEN, `「${row.name}」属于组 ${row.group_id}，当前组是 ${groupId}。`, { hint: '恢复要在它所属的组里做。' })
+  }
+  if (!row.deleted_at) {
+    throw wbError(CODES.INVALID_CONTENT, `「${row.name}」没被删过，不需要恢复。`, { hint: '它现在就在设定条目里。' })
+  }
+
+  const abs = assertInside(context.paths.docs, row.file)
+  if (fs.existsSync(abs)) {
+    throw wbError(CODES.INVALID_CONTENT, `目标位置已经有文件：${row.file}`, {
+      hint: '不覆盖别人的文件。要么先挪开它，要么用 wb_read 看现在的正文再决定。',
+    })
+  }
+
+  const trashDir = path.join(context.dirs.tempDocs, '.已删', context.group.dir || '')
+  const baseName = path.basename(row.file)
+  const pool = []
+  if (trashFile) pool.push(assertInside(context.dirs.tempDocs, trashFile))
+  if (fs.existsSync(trashDir)) {
+    for (const entry of fs.readdirSync(trashDir)) {
+      if (entry === baseName || entry.endsWith(`-${baseName}`)) pool.push(path.join(trashDir, entry))
+    }
+  }
+  const found = pool.filter((file) => fs.existsSync(file)).sort().pop() ?? null
+  if (!found) {
+    throw wbError(CODES.NOT_FOUND, `回收站里找不到「${row.name}」的文件。`, {
+      hint: `去 ${path.join(context.dirs.tempDocs, '.已删', context.group.dir || '')} 看一眼：可能被手工清理过，那就只能按台账重建。`,
+    })
+  }
+  fs.mkdirSync(path.dirname(abs), { recursive: true })
+  fs.renameSync(found, abs)
+
+  const at = nowIso()
+  const currentRev = Number(row.current_rev ?? 0)
+  const result = withWriteTx(db, () => {
+    dao.updateEntry(db, row.sid, { deleted_at: null, current_rev: currentRev + 1, updated_at: at })
+    const revision = appendRevision(db, {
+      action: 'restore',
+      sid: row.sid,
+      entry_key: row.entry_key,
+      group_id: groupId,
+      field: 'deleted_at',
+      before: relPath(context, found),
+      after: row.file,
+      reason,
+      actor: actor.actor ?? 'agent',
+      session_id: actor.sessionId ?? null,
+      at,
+    })
+    return { rev: Number(revision.rev ?? currentRev + 1) }
+  })
+
+  return {
+    sid: row.sid,
+    displayId: displayId(row),
+    rev: result.rev,
+    restoredFrom: relPath(context, found),
+    file: row.file,
+    warnings: [],
+  }
+}
