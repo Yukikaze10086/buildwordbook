@@ -38,7 +38,19 @@ dsh plugin add /path/to/dsh-worldbook
 
 装好后在**新会话**里生效。插件不含任何 CLI、不跑安装脚本、**零运行时依赖**。
 
-## 十三个工具
+## 工具矩阵 v2（四分类 · 18 个主名 + 5 个旧名别名）
+
+| 类 | 工具 |
+|---|---|
+| **认知与探索**（读） | `wb_list` `wb_search` `wb_read` `wb_lineage` `wb_sources` |
+| **创作**（写 txt） | `wb_draft_write` `wb_draft_read` `wb_write` |
+| **维护**（库与结构） | `wb_move` `wb_delete` `wb_restore` `wb_groups` `wb_graph_link` |
+| **输出与体检**（生成） | `wb_export_book` `wb_export_mindmap` `wb_export_graph` `wb_status` `wb_validate` |
+
+旧名（`wb_append` `wb_export` `wb_mindmap` `wb_graph` `wb_evolution`）保留为别名，迁移期不断人。
+
+> 面板**不另写实现**：`/api/worldbook` 的动作直接调同一批工具（`src/tools/impl.mjs` 的 `invokeTool`）。
+> 分类表在 `src/tool-catalog.mjs`（单一事实源，工具注册 / 面板 / 文档 / 测试都从它派生）。
 
 | 工具 | 干什么 |
 |---|---|
@@ -134,7 +146,7 @@ WB_SAMPLE_WORKSPACE=<2.0 工作区> node test/run.mjs --suite 迁移
 ## 目录
 
 ```
-index.js            只做注册与转发（13 个工具 + 技能 provider）
+index.js            只做注册与转发（23 个工具 = 18 主名 + 5 别名 + 技能 provider）
 src/core/           唯一允许碰 fs/db 的地方：identity → resolve → read → write → reconcile
 src/store/          纯 DAO：schema v4 / 台账 / 事务 / 唯一连接工厂
 src/                移植的纯函数：shortdoc / render / mindmap / adapters / share-split

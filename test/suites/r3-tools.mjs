@@ -21,11 +21,22 @@ export const suite = {
         // 假 ctx 故意让 ctx.dataDir / ctx.skills 裸读即抛（Cordis 语义）；
         // 这里能 boot 成功，本身就是“没有裸读未声明服务”的回归保护。
         const plugin = await bootPlugin({ dataDir: ws.dataDir })
-        t.eq(
-        plugin.order.slice().sort(),
-        ['wb_append', 'wb_delete', 'wb_evolution', 'wb_export', 'wb_graph', 'wb_groups', 'wb_mindmap', 'wb_read', 'wb_restore', 'wb_search', 'wb_sources', 'wb_validate', 'wb_write'],
-        '13 个 wb_* 全部注册且名字正确（2026-11-26 补 restore / groups / sources）',
-      )
+        /**
+       * 矩阵 v2（2026-11-27）：18 个新名 + 5 个旧名别名 = 23。
+       * 断言"新名一个不少、旧名仍在（迁移期不断人）"。
+       */
+      const registered = plugin.order.slice().sort()
+      const PRIMARY = [
+        'wb_list', 'wb_search', 'wb_read', 'wb_sources', 'wb_lineage',
+        'wb_draft_write', 'wb_draft_read', 'wb_write',
+        'wb_move', 'wb_delete', 'wb_restore', 'wb_groups', 'wb_graph_link',
+        'wb_export_book', 'wb_export_mindmap', 'wb_export_graph', 'wb_status', 'wb_validate',
+      ].sort()
+      for (const name of PRIMARY) t.includes(registered, name, `新名注册：${name}`)
+      for (const legacy of ['wb_append', 'wb_export', 'wb_mindmap', 'wb_graph', 'wb_evolution']) {
+        t.includes(registered, legacy, `旧名别名仍在：${legacy}`)
+      }
+      t.eq(registered.length, 23, `共 23 个工具（18 新名 + 5 别名；实际 ${registered.length}）`)
         t.eq(plugin.factories.length, 1, '技能 provider 注册了 1 次')
         t.eq(typeof plugin.factories[0], 'function', 'registerProvider 收到的是**工厂函数**（宿主契约）')
         t.eq(plugin.providers.length, 1, '工厂被调用后产出了 provider')
@@ -41,12 +52,12 @@ export const suite = {
 
         // skills 服务缺席时插件仍须激活（工具照旧），这是可选服务该有的降级
         const withoutSkills = await bootPlugin({ dataDir: ws.dataDir, withSkills: false })
-        t.eq(withoutSkills.tools.size, 13, 'skills 服务缺席时 13 个工具照样注册（可选服务降级）')
+        t.eq(withoutSkills.tools.size, 23, 'skills 服务缺席时 23 个工具照样注册（可选服务降级）')
         t.eq(withoutSkills.factories.length, 0, 'skills 缺席时不会尝试注册 provider')
 
         // 宿主提供 dataDir 服务（通过 inject 正常拿到）时也不炸
         const withService = await bootPlugin({ dataDir: ws.dataDir, withDataDirService: true })
-        t.eq(withService.tools.size, 13, 'ctx.dataDir 通过 inject 提供时也能正常激活')
+        t.eq(withService.tools.size, 23, 'ctx.dataDir 通过 inject 提供时也能正常激活')
       } finally {
         ws.cleanup()
       }

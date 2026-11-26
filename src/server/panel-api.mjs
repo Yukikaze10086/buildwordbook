@@ -57,7 +57,8 @@ import {
 } from './panel-legacy.mjs'
 import { scanSources, confirmSelection, buildTask, pipelineStatus, importSources, saveChecked, progressOf } from '../panel/pipeline.mjs'
 import { loadPanelSettings, savePanelSettings } from '../panel/settings.mjs'
-import { catalogByCategory, CATEGORIES, PANEL_REUSE } from '../tool-catalog.mjs'
+import { catalogByCategory, CATEGORIES, PANEL_TOOL, TOOL_CATALOG } from '../tool-catalog.mjs'
+import { invokeTool } from '../tools/impl.mjs'
 
 export const PANEL_ACTIONS = Object.freeze([
   'status',
@@ -585,13 +586,21 @@ async function runAction(context, action, body, config) {
       }
     }
 
-    case 'list': {
-      const result = searchEntries(context, { mode: 'index', q: body.q ?? null, category: body.category ?? null, limit: body.limit ?? 200 })
-      return result
-    }
+    /**
+     * 面板「列表」= wb_list（2026-11-27：面板直接调工具，不另写一份）。
+     * 面板要的是"结构清单"，所以走 list 而不是 search{index}。
+     */
+    case 'list':
+      // 面板列表沿用 2.0 的扁平行形状 → 走 wb_search{index}（同一个出口，不另写实现）
+      return invokeTool(context, PANEL_TOOL.list, {
+        mode: 'index',
+        q: body.q ?? null,
+        category: body.category ?? null,
+        limit: body.limit ?? 200,
+      })
 
-    case 'read': {
-      const result = readEntry(context, {
+    case 'read':
+      return invokeTool(context, PANEL_TOOL.read, {
         sid: body.sid ?? null,
         name: body.name ?? null,
         category: body.category ?? null,
@@ -599,11 +608,9 @@ async function runAction(context, action, body, config) {
         detail: body.detail ?? 'full',
         maxChars: body.maxChars ?? 20000,
       })
-      return result
-    }
 
-    case 'write': {
-      const result = commitEntry(context, {
+    case 'write':
+      return invokeTool(context, PANEL_TOOL.write, {
         action: body.mode === 'create' ? 'create' : 'update',
         target: body.target ?? { sid: body.sid, name: body.name, category: body.category, subPath: body.subPath },
         markdown: body.markdown,
@@ -613,11 +620,9 @@ async function runAction(context, action, body, config) {
         reason: body.reason,
         actor: { actor: 'user', sessionId: context.sessionId ?? null, origin: 'refine' },
       })
-      return result
-    }
 
-    case 'delete': {
-      return deleteEntry(context, {
+    case 'delete':
+      return invokeTool(context, PANEL_TOOL.delete, {
         sid: body.sid ?? null,
         name: body.name ?? null,
         category: body.category ?? null,
@@ -627,18 +632,17 @@ async function runAction(context, action, body, config) {
         reason: body.reason,
         actor: { actor: 'user', sessionId: context.sessionId ?? null },
       })
-    }
 
+    /** 产出区三格 = wb_export_book / wb_export_mindmap / wb_export_graph（同一出口） */
     case 'export': {
       const outDir = body.outDir ?? relativeToWorkspace(context.paths, context.dirs.results)
-      if (body.kind === 'mindmap') return exportMindmap(context, { format: body.format ?? 'html', out: outDir })
-      // ③ 产出区的「知识图谱」格（2.1 的 wb_graph action=export 同一个 core）
-      if (body.kind === 'graph') return exportGraphHtml(context, { out: outDir })
-      return exportWorldbook(context, { format: body.format ?? 'html', outDir, exclude: body.exclude ?? [] })
+      if (body.kind === 'mindmap') return invokeTool(context, PANEL_TOOL.mindmap, { format: body.format ?? 'html', out: outDir })
+      if (body.kind === 'graph') return invokeTool(context, PANEL_TOOL.graph, { action: 'export', out: outDir })
+      return invokeTool(context, PANEL_TOOL.export, { format: body.format ?? 'html', outDir, exclude: body.exclude ?? [] })
     }
 
     case 'validate':
-      return validateWorldbook(context, { scope: body.scope ?? 'chapter', sid: body.sid ?? null, name: body.name ?? null, strictness: body.strictness ?? 'normal' })
+      return invokeTool(context, PANEL_TOOL.validate, { scope: body.scope ?? 'chapter', sid: body.sid ?? null, name: body.name ?? null, strictness: body.strictness ?? 'normal' })
 
     /**
      * 面板设置 → 「版本迁移」一键升级（2026-11-26）。
@@ -665,7 +669,7 @@ async function runAction(context, action, body, config) {
      * 面板按「写 / 读 / 维护 / 生成」分组展示；要新增面板功能时先看 PANEL_REUSE 能不能直接复用工具。
      */
     case 'catalog':
-      return { ok: true, categories: catalogByCategory(), order: CATEGORIES.map((item) => item.id), panelReuse: PANEL_REUSE }
+      return { ok: true, categories: catalogByCategory(), order: CATEGORIES.map((item) => item.id), panelTool: PANEL_TOOL, tools: TOOL_CATALOG.map((entry) => ({ tool: entry.tool, category: entry.category, actions: entry.actions, feature: entry.feature })) }
 
     case 'features': {
       if (body.patch && typeof body.patch === 'object') {

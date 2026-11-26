@@ -111,7 +111,95 @@
 
 ---
 
-## 八、四类划分（2026-11-27 定版）
+## 八、工具矩阵 v2（2026-11-27 定版，四分类）
+
+> 这一版把工具**系统性重排**成 18 个新名 + 5 个旧名别名，并按"读 / 写 / 维护 / 生成"四类归位；
+> 面板不再另写实现，**直接调同一批 wb 工具**（`invokeTool` 单一出口）。
+
+### 8.1 矩阵
+
+| 类 | 工具 | 干什么 |
+|---|---|---|
+| **认知与探索（读）** | `wb_list` | 查目录：按分类列条目（rev/字数/子条目数） |
+| | `wb_search` | 模糊找：搜正文 / 浏览主表 |
+| | `wb_read` | 精准切片：按行区间读一条（水印/rev/nextRange） |
+| | `wb_lineage` | 看演变：修订历史 / 某一版全文 / 时间线 |
+| | `wb_sources` | 来源台账：已确认来源 / 某路径在不在 |
+| **创作（写 txt 内容）** | `wb_draft_write` | 写拆解草稿（`草稿/拆解/<组>/`，不污染设定条目） |
+| | `wb_draft_read` | 列/读拆解草稿 |
+| | `wb_write` | 写终稿：create / update / section / **append** / variant |
+| **维护（库与文件结构）** | `wb_move` | 改名换分类 / 批量搬家 / 合并重复 |
+| | `wb_delete` | 软删除（回收站） |
+| | `wb_restore` | 数据复原：从回收站恢复 |
+| | `wb_groups` | 卷（组）：列表 / 建卷 / 改名 / 归档 |
+| | `wb_graph_link` | 连关系：建边 / 删边 / 重算提及 / 查邻居 / 统计 |
+| **输出与体检（生成）** | `wb_export_book` | 出世界书（html/json/markdown） |
+| | `wb_export_mindmap` | 出思维导图（5 种格式） |
+| | `wb_export_graph` | 出知识图谱（export / query / stats） |
+| | `wb_status` | 报状态：条目/组/产物/清单/能力/下一步 |
+| | `wb_validate` | 查错：结构/引用/同名/空字段 + workOrder（带 text 只预检） |
+
+### 8.2 归类硬标准（用户特别指出）
+
+**`wb_write` 只写 txt 内容**；凡是对库/文件发起的连带操作（改名、换分类、批量搬、合并、连边、删除），
+一律归 **维护**。所以 v1 里 `wb_write{action:move/move-batch/merge}` 被**拆出**成 `wb_move`：
+
+| v1 写法 | v2 写法 | 备注 |
+|---|---|---|
+| `wb_write{action:"move"}` | `wb_move{action:"move"}` | 名字/分类变了 |
+| `wb_write{action:"move-batch"}` | `wb_move{action:"move-batch"}` | 同上 |
+| `wb_write{action:"merge"}` | `wb_move{action:"merge"}` | 同上 |
+| `wb_write{action:"append"}` | 仍可用 | 旧名 `wb_append` 也保留 |
+
+> 现在对 `wb_write` 传 `move`/`merge` 会回 `INVALID_CONTENT` 并在 hint 里指向 `wb_move` —— **不静默兼容**，
+> 因为"写内容"和"动结构"混在一个工具里正是上一版的病根。
+
+### 8.3 新旧对照（13 → 18 主名 + 5 别名）
+
+| v1（13 个） | v2 | 变化 |
+|---|---|---|
+| `wb_read` | `wb_read` | 保留 |
+| `wb_search` | `wb_search` | 保留 |
+| — | `wb_list` | **新增**：目录视图（与 search 分工：它给结构，search 给内容） |
+| — | `wb_sources` | 由 v1.1 的 sources 归位到"读" |
+| `wb_evolution` | `wb_lineage` | 改名（保留旧名别名），并支持 action=history/revision |
+| `wb_append` | `wb_write{action:"append"}` | 合并（旧名别名） |
+| `wb_write` | `wb_write` | **收窄**：只写内容；move/merge 拆出 |
+| — | `wb_move` | **新增/拆出**：move / move-batch / merge |
+| `wb_delete` | `wb_delete` | 保留 |
+| `wb_restore` | `wb_restore` | 保留 |
+| `wb_groups` | `wb_groups` | 保留 |
+| `wb_graph`（5 动作） | `wb_graph_link` + `wb_export_graph` | **拆分**：建边入库维护、视图归生成 |
+| `wb_export` | `wb_export_book` | 改名（旧名别名） |
+| `wb_mindmap` | `wb_export_mindmap` | 改名（旧名别名） |
+| — | `wb_draft_write` / `wb_draft_read` | **新增**：草稿流转（工作流 B 的"细碎临时文件"） |
+| — | `wb_status` | **新增**：全自动托管时 agent 自己判断"下一步" |
+| `wb_validate` | `wb_validate` | 保留（text 预检） |
+
+**注册总数 23**（18 主名 + 5 别名）。别名只为迁移期不断人，SKILL 已全面改用新名。
+
+### 8.4 面板 = 工具（同一出口）
+
+面板 `/api/worldbook` 的动作现在**直接调工具**（`src/tools/impl.mjs` 的 `invokeTool`），
+映射在 `PANEL_TOOL`：`status→wb_status`、`read→wb_read`、`list→wb_search{index}`、`write→wb_write`、
+`delete→wb_delete`、`move→wb_move`、`restore→wb_restore`、`groups→wb_groups`、`export→wb_export_book`、
+`mindmap→wb_export_mindmap`、`graph→wb_export_graph`、`validate→wb_validate`、`revisions→wb_lineage`、
+`sources→wb_sources`。
+
+守门测试直接断言面板源码里出现 `invokeTool(context, PANEL_TOOL.…)`，并验证：
+
+- 面板 `read` 与 `wb_read` 回**同一份正文与 rev**；
+- 面板 `export` 与工具导出**落到同一路径**；
+- 面板 `write` 与工具写**都强制 baseRev**（同一套纪律）。
+
+### 8.5 为什么这样分（给后来者）
+
+- **读**：agent 上手第一步永远是"看清有什么"；list/search/read 三种粒度 + 来源台账 + 演变，够了。
+- **创作**：只有"写 txt"一件事；草稿独立，是因为拆解产物是**证据**不是设定，混进去会被对账当新条目。
+- **维护**：动库的操作集中在一类，好处是"想改结构"时不会误用写工具、也不会漏台账。
+- **生成**：产物必须由脚本派生；体检（validate）与状态（status）放这里，因为它回答的是"能不能交付"。
+
+
 
 用户要求把工具分成四类；分类的**唯一来源**是 `src/tool-catalog.mjs`，
 工具注册（元信息 `category`）、面板（`catalog` 动作）、本文档、SKILL.md、测试都从它派生。

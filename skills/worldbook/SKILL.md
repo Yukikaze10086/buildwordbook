@@ -13,13 +13,14 @@ whenToUse: 用户要把对话/资料整理成世界观设定（人物、种族�
 
 | 类 | 工具 | 什么时候用 |
 |---|---|---|
-| **读** | `wb_read` `wb_search` `wb_sources` | 先看清有什么、来源到底在哪 |
-| **写** | `wb_write{action:create/update/section/variant}` `wb_append` | 往条目里写内容 |
-| **维护** | `wb_write{action:move/move-batch/merge}` `wb_delete` `wb_restore` `wb_groups` | 改名/换分类/搬组/合并/删除/恢复/开卷 |
-| **生成** | `wb_export` `wb_mindmap` `wb_graph` `wb_evolution` `wb_validate` | 由条目派生产物；导出前的校验也在这类 |
+| **认知与探索** | `wb_list` `wb_search` `wb_read` `wb_lineage` `wb_sources` | 先看清有什么、改过几版、来源在哪 |
+| **创作** | `wb_draft_write` `wb_draft_read` `wb_write`（create/update/section/append/variant） | 写草稿、写终稿——只写 txt 内容 |
+| **维护** | `wb_move` `wb_delete` `wb_restore` `wb_groups` `wb_graph_link` | 改名换分类/搬组/合并/删除/恢复/开卷/连边——动的是库结构 |
+| **输出与体检** | `wb_export_book` `wb_export_mindmap` `wb_export_graph` `wb_status` `wb_validate` | 派生文件；导出前体检 |
 
-> 一个工具可能横跨两类：`wb_write` 的 `move/move-batch/merge` 属于**维护**（改的是结构不是内容）。
-> 判定标准：**改的是"内容"→写；改的是"结构/生命周期"→维护；产出文件→生成。**
+> 判定标准（**别再混**）：**写的是"内容"→创作；动的是"结构/生命周期"→维护；产出文件→生成；只读→认知。**
+> 所以改名/换分类/批量搬/合并**不在** `wb_write` 里，用 `wb_move`。
+> 旧名（`wb_append` `wb_export` `wb_mindmap` `wb_graph` `wb_evolution`）仍能用，但新代码请用新名。
 
 ## 一、先看全景，再动手
 ```
@@ -76,11 +77,11 @@ wb_write{action:"create", target:{category:"species", name:"天使", subPath:["�
          markdown:"# 天使\n简介：…", reason:"从稿子 12-20 行提炼"}
 wb_write{action:"update", target:{sid}, baseRev:7, markdown:"…", reason:"补上换羽假"}
 wb_write{action:"section", target:{sid}, baseRev:7, anchor:"详情", markdown:"新的一整段", reason:"重写详情"}
-wb_append{sid, markdown_text:"这一段（≤2000 字）", anchor:"生理结构", reason:"补一句"}
+wb_write{action:"append", sid, markdown_text:"这一段（≤2000 字）", anchor:"生理结构", reason:"补一句"}
 ```
 
 - `reason` 必填且要写人话（"更新"这种等于没说）。
-- 长内容分片：每次 `wb_append` ≤2000 字，回执里有 `rev` 与行区间，接着往上加。
+- 长内容分片：每次 `wb_write{action:"append"}` ≤2000 字，回执里有 `rev` 与行区间，接着往上加。
 - 改名 / 换分类用 `action:"move"`（**不要**用 create 重写一遍）：`sid` 不变，`display_id` 改名不变、换分类只变前缀。
 - 批量改名/换分类用 `action:"move-batch"`：`{targets:[{sid,baseRev,…}], reason}`，一次调用共用一个 `batch_id`，单条失败进 `failed[]` 不中断其余。
 - 两条重复设定合并成一条用 `action:"merge"`：`{target:{sid}, sources:[{sid}], baseRev, reason}` ——
@@ -127,9 +128,9 @@ wb_sources{action:"check", path:"大肥鱼仓库/投递/世界泡1.txt"}
 ## 五、导出（只回路径，不回正文）
 
 ```
-wb_export{format:"html", outDir:"大肥鱼工作室/成品"}
-wb_mindmap{format:"html"}
-wb_graph{action:"export"}
+wb_export_book{format:"html", outDir:"大肥鱼工作室/成品"}
+wb_export_mindmap{format:"html"}
+wb_export_graph{action:"export"}
 ```
 
 - `outDir` 必填，且解析后必须落在 `成品/` 之内；校验不过**不动已有成品**。
@@ -138,10 +139,10 @@ wb_graph{action:"export"}
 ## 六、图谱与时间线（默认关闭）
 
 ```
-wb_graph{action:"query", sid, depth:2}                    # 邻居（默认不含 mentions）
-wb_graph{action:"link", source:{sid}, target:{sid}, relation:{core:"part-of", label:"体制"}, reason:"…"}
-wb_graph{action:"stats"}
-wb_evolution{sid}                                          # 萌发 / 扩充 / 定型
+wb_graph_link{action:"query", sid, depth:2}                # 邻居（默认不含 mentions）
+wb_graph_link{action:"link", source:{sid}, target:{sid}, relation:{core:"part-of", label:"体制"}, reason:"…"}
+wb_export_graph{action:"stats"}
+wb_lineage{sid}                                            # 萌发 / 扩充 / 定型
 ```
 
 16 条上位关系：`part-of` `kind-of` `instance-of` `derives-from` `depends-on` `causes`
@@ -174,7 +175,7 @@ wb_validate{scope:"entry", sid, text:"# 候选正文\n简介：…"}   # 先验�
 | `DUPLICATE_NAME` | 同组同分类同名已存在：改用 `action:"update"` 或换名字 |
 | `GROUP_REQUIRED` / `GROUP_FORBIDDEN` | 本会话没绑组 / 绑的是别的组：让用户在面板里选组 |
 | `FEATURE_DISABLED` | 该能力默认关闭：让用户改 `工作区/工作日志/features.json` |
-| `TOO_LARGE` | 分片：`wb_append` 或拆多次 `wb_write` |
+| `TOO_LARGE` | 分片：`wb_write{action:"append"}` 或拆多次 `wb_write` |
 
 ## 九、边界（别做这些）
 

@@ -54,7 +54,7 @@ export const suite = {
         t.eq(target.ok, true, 'W-06 目标条目建好')
         t.eq(source.ok, true, 'W-06 待合并条目建好')
 
-        const missingReason = await call(plugin, ws, 'wb_write', {
+        const missingReason = await call(plugin, ws, 'wb_move', {
           action: 'merge',
           target: { sid: target.data.sid },
           sources: [{ sid: source.data.sid }],
@@ -64,7 +64,7 @@ export const suite = {
         // target 的 baseRev 必填（2026-11-26 自查修正：以前省略就偷偷用当前 rev，冲突检测形同虚设）
         const mergeDb = openStoreCached({ file: ws.paths.store })
         const targetRev = Number(dao.getEntryBySid(mergeDb, target.data.sid).current_rev)
-        const noBaseRev = await call(plugin, ws, 'wb_write', {
+        const noBaseRev = await call(plugin, ws, 'wb_move', {
           action: 'merge',
           target: { sid: target.data.sid },
           sources: [{ sid: source.data.sid }],
@@ -72,7 +72,7 @@ export const suite = {
         })
         t.eq(noBaseRev.code, 'REV_CONFLICT', 'W-06 合并不带 baseRev → REV_CONFLICT')
 
-        const merged = await call(plugin, ws, 'wb_write', {
+        const merged = await call(plugin, ws, 'wb_move', {
           action: 'merge',
           target: { sid: target.data.sid },
           sources: [{ sid: source.data.sid }],
@@ -119,7 +119,7 @@ export const suite = {
         }
         const bulkDb = openStoreCached({ file: ws.paths.store })
         const revOf = (sid) => Number(dao.getEntryBySid(bulkDb, sid).current_rev)
-        const bulk = await call(plugin, ws, 'wb_write', {
+        const bulk = await call(plugin, ws, 'wb_move', {
           action: 'move-batch',
           targets: [
             { sid: created[0].data.sid, baseRev: revOf(created[0].data.sid) },

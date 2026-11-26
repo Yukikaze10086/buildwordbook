@@ -35,7 +35,7 @@ export const SEARCH = {
 export const WRITE = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['create', 'update', 'section', 'move', 'move-batch', 'merge', 'variant'], description: 'create/update/section 写正文；move 改名或换分类；move-batch 批量搬家（共用 batch_id）；merge 把 sources 合并进 target；variant 记并行想法或推进状态' },
+    action: { type: 'string', enum: ['create', 'update', 'section', 'append', 'variant'], description: 'create/update/section 写正文；append 分片追加（≤2000 字）；variant 记并行想法。改名/换分类/批量搬/合并请用 wb_move（库操作归维护）。' },
     markdown: { type: 'string', description: '条目文档正文（第一行必须是「# 条目名」）' },
     reason: { type: 'string', description: '为什么改（必填，会进台账）' },
     sources: {
@@ -223,4 +223,96 @@ export const SOURCES = {
     limit: { type: 'integer', description: 'list 最多返回多少条（默认 200）' },
   },
   required: ['action'],
+}
+
+/* ───────── 2026-11-27 矩阵 v2 新增的 schema ───────── */
+
+export const LIST = {
+  type: 'object',
+  properties: {
+    group: { type: 'string', description: '组 gid（省略=当前组）' },
+    category: { type: 'string', description: '只看某个分类（category_code）' },
+    includeDeleted: { type: 'boolean', description: '连回收站里的一起列（默认否）' },
+    limit: { type: 'integer', description: '每个分类最多列多少条（默认 500）' },
+  },
+}
+
+export const STATUS = { type: 'object', properties: {} }
+
+export const DRAFT_WRITE = {
+  type: 'object',
+  properties: {
+    name: { type: 'string', description: '草稿名（会变成 草稿/拆解/<组>/<名字>.md）' },
+    text: { type: 'string', description: '草稿正文（≤512KB）' },
+    mode: { type: 'string', enum: ['create', 'append', 'replace'], description: '默认 create：已存在就报错' },
+    reason: { type: 'string', description: '为什么写这份草稿（可选）' },
+  },
+  required: ['name', 'text'],
+}
+
+export const DRAFT_READ = {
+  type: 'object',
+  properties: {
+    name: { type: 'string', description: '省略=列清单；给了就读这一份' },
+    range: { type: 'string', description: '行区间，如 "1-80"' },
+    maxChars: { type: 'integer', description: '最多回多少字（默认 6000）' },
+  },
+}
+
+export const MOVE = {
+  type: 'object',
+  properties: {
+    action: { type: 'string', enum: ['move', 'move-batch', 'merge'], description: 'move=改名/换分类；move-batch=批量；merge=合并两条' },
+    sid: { type: 'string' },
+    name: { type: 'string' },
+    category: { type: 'string' },
+    subPath: { type: 'array', items: { type: 'string' } },
+    newName: { type: 'string', description: '改名后的名字' },
+    newCategory: { type: 'string', description: '换到哪个分类' },
+    newSubPath: { type: 'array', items: { type: 'string' } },
+    baseRev: { type: 'integer' },
+    targets: { type: 'array', description: 'move-batch 的批量目标', items: { type: 'object' } },
+    sources: { type: 'array', description: 'merge 的源条目', items: { type: 'object' } },
+    reason: { type: 'string' },
+  },
+  required: ['reason'],
+}
+
+export const GRAPH_LINK = {
+  type: 'object',
+  properties: {
+    action: { type: 'string', enum: ['link', 'unlink', 'rebuild-mentions', 'query', 'stats'] },
+    source: { type: 'object', description: '{sid|name|category}' },
+    target: { type: 'object', description: '{sid|name|category}' },
+    relation: { type: 'object', description: '{core, label}' },
+    sid: { type: 'string', description: 'query 用' },
+    depth: { type: 'integer', description: 'query 深度 1/2' },
+    reason: { type: 'string' },
+  },
+  required: ['action'],
+}
+
+/** 生成类：统一带 action，便于「导出/查看」共用一个工具。 */
+export const GRAPH_EXPORT = {
+  type: 'object',
+  properties: {
+    action: { type: 'string', enum: ['export', 'query', 'stats'] },
+    sid: { type: 'string' },
+    depth: { type: 'integer' },
+    out: { type: 'string', description: '导出路径（必须落在 成品/ 内）' },
+  },
+}
+
+/** 演变/血统（原 wb_evolution）。 */
+export const LINEAGE = {
+  type: 'object',
+  properties: {
+    action: { type: 'string', enum: ['history', 'revision', 'all'], description: 'history=修订列表；revision=某一版全文；all=时间线' },
+    sid: { type: 'string' },
+    name: { type: 'string' },
+    category: { type: 'string' },
+    fileName: { type: 'string', description: '面板传来的文件名（=sid）' },
+    rev: { type: 'integer', description: 'action=revision：第几版' },
+    limit: { type: 'integer' },
+  },
 }
