@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-27.38'
+    const CLIENT_BUILD = '2026-11-27.39'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -181,6 +181,9 @@ function readLocalSettings() {
 .wb-btn{flex:none;height:26px;padding:0 9px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);cursor:pointer}
 .wb-btn:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
 .wb-btn:disabled{cursor:default;color:var(--dsw-alias-label-quaternary)}
+/* 「条件没满足」但仍可点：视觉上压低，点下去会说明原因（2026-11-27 用户反馈按钮"无效"） */
+.wb-btn.is-blocked{color:var(--dsw-alias-label-quaternary)}
+.wb-btn.is-blocked:hover:not(:disabled){color:var(--dsw-alias-label-secondary);background:transparent}
 /* 键盘可达：焦点必须看得见（控件类——输入/下拉——的焦点环在 CSS 末尾的控件规范里，不在这里重复） */
 .wb-btn:focus-visible{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
 .wb-btn.primary{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}
@@ -4138,19 +4141,45 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           h(
             'button',
             {
-              className: 'wb-btn primary',
-              disabled: busy !== null || confirmedCount === 0,
-              title: '按所选方案与目标组写一份任务书（大肥鱼工作室/任务书.md）并给出可复制指令',
-              onClick: () => void generateInstruction(runMode),
+              className: `wb-btn primary${confirmedCount === 0 ? ' is-blocked' : ''}`,
+              /**
+               * **只按 busy 真禁用**（2026-11-27 用户反馈"生成指令无效"）。
+               * 以前这里 `disabled: confirmedCount === 0` —— 按钮灰着、点不动、也不说为什么，
+               * 用户只能得到"没反应"。现在让它可点：拦下来时把原因说出来（服务端 buildTask
+               * 本来就会拒：没有确认来源时生成任务书等于让 agent 凭空发挥）。
+               */
+              disabled: busy !== null,
+              'aria-disabled': confirmedCount === 0,
+              title:
+                confirmedCount === 0
+                  ? '还没有确认过的来源：先在「载入」里扫描 → 勾选 → 提交确认，再生成任务书'
+                  : '按所选方案与目标组写一份任务书（大肥鱼工作室/任务书.md）并给出可复制指令',
+              onClick: () => {
+                if (confirmedCount === 0) {
+                  setNotice('还没有确认过的来源：先在「载入」里扫描 → 勾选 → 提交确认，再生成任务书。')
+                  return
+                }
+                void generateInstruction(runMode)
+              },
             },
             busy === 'task' ? '生成中…' : '生成指令',
           ),
           h(
             'button',
             {
-              className: 'wb-btn',
-              disabled: busy !== null || instruction === '',
+              className: `wb-btn${instruction === '' ? ' is-blocked' : ''}`,
+              /**
+               * 同上：`instruction === ''` 时不再把按钮打死，而是点一下就说清"先点生成指令"。
+               * 「无效」的另一半来自这里 —— 用户看到按钮却不明白为什么点不动。
+               */
+              disabled: busy !== null,
+              'aria-disabled': instruction === '',
+              title: instruction === '' ? '先点左边的「生成指令」：产出任务书之后这里才有可复制的指令' : '复制这段启动指令',
               onClick: () => {
+                if (instruction === '') {
+                  setNotice('还没有可复制的指令：先点「生成指令」产出任务书（需要先确认来源）。')
+                  return
+                }
                 void copy(COPY_LAUNCH, instruction)
                 /**
                  * 高峰期警告（2026-11-26 用户要求）：**复制**执行指令时弹一次，

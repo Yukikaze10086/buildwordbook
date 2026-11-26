@@ -110,10 +110,12 @@ export function buildDist({ quiet = false } = {}) {
     })
     if (/^export\s+\*|^export\s*\{[^}]*\}\s*from/m.test(body)) throw new Error(`${rel}: 含 re-export，打包器不支持`)
 
-    body = body.split('import.meta.url').join('__PLUGIN_URL')
+    // 按模块重放"原 URL"（保留目录层级），见文件头注释
+    body = body.replace(/import\.meta\.url/g, `__moduleUrl(${JSON.stringify(rel)})`)
+    // 动态 import 的相对路径 → 同样基于该模块的伪 URL 解析
     body = body.replace(/import\(\s*'(\.[^']+)'\s*\)/g, (m, spec) => {
       const fromRoot = moduleIdOf(rel, spec)
-      return `import(new URL(${JSON.stringify(`../${fromRoot}`)}, __PLUGIN_URL).href)`
+      return `import(__moduleUrl(${JSON.stringify(fromRoot)}))`
     })
 
     const exportsCode = [...exportMap.entries()].map(([exported, local]) => `    ${JSON.stringify(exported)}: ${local},`).join('\n')
@@ -133,7 +135,10 @@ export function buildDist({ quiet = false } = {}) {
     ...[...externals.entries()].map(([spec, alias]) => `import * as ${alias} from ${JSON.stringify(spec)}`),
     '',
     '// 包根 = 本文件上一级（dist/index.mjs → 包根）',
-    'const __PLUGIN_URL = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "index.js")).href',
+    'const __BUNDLE_DIR = path.dirname(fileURLToPath(import.meta.url))',
+    '/** 把一个"包内相对路径"还原成它**在源码树里本来该在**的 URL（保留层级，dirname×N 才不跑偏） */',
+    'const __moduleUrl = (rel) => pathToFileURL(path.join(__BUNDLE_DIR, "..", rel)).href',
+    'const __PLUGIN_URL = __moduleUrl("index.js")',
     'const __FACTORIES = new Map()',
     'const __CACHE = new Map()',
     'function __require(id) {',
