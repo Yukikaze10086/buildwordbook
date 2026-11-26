@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-27.40'
+    const CLIENT_BUILD = '2026-11-27.41'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -346,9 +346,11 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
  */
 .wb-searchRow{display:flex;gap:6px;align-items:center;margin-top:6px}
 .wb-searchRow>.wb-searchBox{flex:0 0 75%;min-width:0;display:flex;align-items:center;gap:6px}
-.wb-searchRow>.wb-searchBox input{flex:1 1 auto;min-width:0;height:26px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12)}
+.wb-searchRow>.wb-searchBox input{flex:1 1 auto;min-width:0;box-sizing:border-box;height:var(--wb-ctl-h);padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12)}
 .wb-searchRow>.wb-searchBox input:focus-visible{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
-.wb-searchRow>.wb-searchGroup{flex:1 1 auto;min-width:0}
+/* 组下拉吃满剩下那一列，高度与搜索框对齐（都用 --wb-ctl-h） */
+.wb-searchRow>.wb-searchGroup{flex:1 1 auto;min-width:0;display:flex;align-items:center}
+.wb-searchRow>.wb-searchGroup>.wb-dd{flex:1 1 auto;width:100%;min-width:0}
 .wb-bar>.wb-btn{flex:1 1 0;min-width:0;text-align:center}
 .wb-tabs>.wb-btn{flex:1 1 0;min-width:0}
 /* 页内搜索命中：给个看得见的框，滚动到中间后一眼能找到 */
