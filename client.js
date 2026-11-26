@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-27.37'
+    const CLIENT_BUILD = '2026-11-27.38'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -683,6 +683,14 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
     async function callAction(action, extra = {}, sessionId) {
       const delays = [0, 400, 1200]
       const TIMEOUT_MS = 8000
+      // 相对 + 绝对两条路径轮换：绝对路径在子路由页面上才解析得对
+      const targets = [ROUTE]
+      try {
+        const abs = new URL('/api/worldbook', window.location.origin).toString()
+        if (!targets.includes(abs)) targets.push(abs)
+      } catch {
+        /* 没有 location（测试环境）就只用相对路径 */
+      }
       let last = null
       for (const delay of delays) {
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
@@ -694,8 +702,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         const controller = typeof AbortController === 'function' ? new AbortController() : null
         const timer = controller ? setTimeout(() => controller.abort(), TIMEOUT_MS) : null
         const startedAt = Date.now()
+        // 每次尝试按顺序试所有目标路径；返回 JSON 就用，非 JSON 继续下一个
+        let sawNonJson = null
+        for (const target of targets) {
         try {
-          const res = await fetch(ROUTE, {
+          const res = await fetch(target, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ action, sessionId: sessionId ?? SESSION_ID, ...extra }),
@@ -711,15 +722,13 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             data = null
           }
           if (!data) {
-            last = {
+            sawNonJson = {
               ok: false,
               httpStatus: res.status,
               ms,
               body: String(text).slice(0, 200),
               error: `HTTP ${res.status}（响应不是 JSON：${String(text).slice(0, 80) || '空'}）`,
             }
-            // 4xx 不重试（重试也不会变），5xx/网络错误才重试
-            if (res.status < 500) return last
             continue
           }
           // 服务端明确说鉴权失败/路由不存在：重试无意义，直接回
@@ -736,6 +745,13 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             ms: Date.now() - startedAt,
             error: aborted ? `请求超时（${TIMEOUT_MS}ms 没有响应）` : (error?.message ?? String(error)),
           }
+        }
+        }
+        // 两个路径都不是 JSON：把最后一次的非 JSON 结果带回去（含 HTTP 与原始响应）
+        if (sawNonJson) {
+          last = sawNonJson
+          // 4xx 不重试（重试也不会变），5xx 才继续下一轮
+          if (sawNonJson.httpStatus && sawNonJson.httpStatus < 500) return last
         }
       }
       return last ?? { ok: false, httpStatus: 0, error: '请求失败（没有可用响应）' }
