@@ -108,3 +108,42 @@
 - 组：建组后 `list` 能看到、目录骨架已建；`00` 不可归档；归档不删条目文件；
 - 来源：`list` 的条目数与 `来源清单.json` 一致；`check` 对已知/未知路径分别给正/负结果；
 - 预检：`validate{text}` 对坏结构回 `ok:false` 且不落盘（盘上文件数不变）。
+
+---
+
+## 八、四类划分（2026-11-27 定版）
+
+用户要求把工具分成四类；分类的**唯一来源**是 `src/tool-catalog.mjs`，
+工具注册（元信息 `category`）、面板（`catalog` 动作）、本文档、SKILL.md、测试都从它派生。
+
+| 类 | 承什么活 | 工具（× 动作） | 计数 |
+|---|---|---|---|
+| **写动作** | 往设定条目里写**内容** | `wb_write`（create / update / section / variant）、`wb_append` | 2 |
+| **读动作** | 只读：精确读、搜索、来源台账 | `wb_read`、`wb_search`、`wb_sources` | 3 |
+| **维护动作** | 库与 txt 的**结构 / 生命周期**：增删改查 + 复原 | `wb_write`（move / move-batch / merge）、`wb_delete`、`wb_restore`、`wb_groups` | 4 |
+| **生成动作** | 由条目派生**产物**（含产出前的质量门） | `wb_export`、`wb_mindmap`、`wb_graph`、`wb_evolution`、`wb_validate` | 5 |
+
+**判定标准（避免以后再争）**：改的是"内容" → 写；改的是"结构 / 生命周期" → 维护；产出文件 → 生成；只读 → 读。
+
+`wb_write` 故意横跨"写"与"维护"两类：它一个工具承载两种语义，分类落在 **action** 上，
+写清楚比硬塞进一个抽屉更接近事实（也避免为了分类去拆工具、破坏 agent 的既有习惯）。
+
+### 面板复用（面板不另写一份实现）
+
+面板的 `/api/worldbook` 动作与 `wb_*` 工具**同源**：都调 `src/core/*` 里同一个函数。
+映射表在 `tool-catalog.mjs` 的 `PANEL_REUSE`，并通过面板 `catalog` 动作对外暴露：
+
+| 面板动作 | 对应工具 | 同一入口 |
+|---|---|---|
+| `export` | `wb_export` | `exportWorldbook` |
+| `validate` | `wb_validate` | `validateWorldbook` |
+| `read` | `wb_read` | `readEntry` |
+| `list` | `wb_search` | `searchEntries` |
+| `write` | `wb_write` | `commitEntry / moveEntries / mergeEntries` |
+| `delete` | `wb_delete` | `deleteEntry` |
+| `groups` | `wb_groups` | `groupOptions / archiveGroupWithEntries` |
+| `revisions` | `wb_evolution` | `revisionHistory / revisionDetail` |
+| `features` | —（工具面没有对应物：能力开关是面板职责） | `readFeatures / writeFeatures` |
+
+新增面板功能时的规矩：**先看这张表能不能直接复用工具**；不能复用时，新增的 core 函数必须两边同时可用，
+不许出现"面板能删、工具不能删"这种两套实现。

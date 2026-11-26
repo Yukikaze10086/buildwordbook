@@ -104,6 +104,8 @@ const NATIVE = new Set([
   'revisions',
   /** 2026-11-26：面板设置里的「版本迁移」 */
   'migrate',
+  /** 2026-11-27：工具分类表（写 / 读 / 维护 / 生成） */
+  'catalog',
 ])
 
 export function isRetired(name) {

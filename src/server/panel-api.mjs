@@ -57,6 +57,7 @@ import {
 } from './panel-legacy.mjs'
 import { scanSources, confirmSelection, buildTask, pipelineStatus, importSources, saveChecked, progressOf } from '../panel/pipeline.mjs'
 import { loadPanelSettings, savePanelSettings } from '../panel/settings.mjs'
+import { catalogByCategory, CATEGORIES, PANEL_REUSE } from '../tool-catalog.mjs'
 
 export const PANEL_ACTIONS = Object.freeze([
   'status',
@@ -73,9 +74,11 @@ export const PANEL_ACTIONS = Object.freeze([
   'revisions',
   /** 2026-11-26：面板设置里的「版本迁移」一键升级（跑 scripts/migrate-2.1.0.mjs） */
   'migrate',
+  /** 2026-11-27：工具分类表（写/读/维护/生成）+ 面板复用映射，供面板按同一套分组展示 */
+  'catalog',
 ])
 
-const READONLY = new Set(['status', 'list', 'read', 'locate', 'features:get', 'validate', 'groups:list', 'revisions'])
+const READONLY = new Set(['status', 'list', 'read', 'locate', 'features:get', 'validate', 'groups:list', 'revisions', 'catalog'])
 
 /**
  * 工作区解析（三级，顺序不可换）。
@@ -656,6 +659,13 @@ async function runAction(context, action, body, config) {
       }
       return { ok: code === 0, code, lines, dryRun: Boolean(body.dryRun) }
     }
+
+    /**
+     * 工具分类表（2026-11-27）：面板与文档共用同一份来源。
+     * 面板按「写 / 读 / 维护 / 生成」分组展示；要新增面板功能时先看 PANEL_REUSE 能不能直接复用工具。
+     */
+    case 'catalog':
+      return { ok: true, categories: catalogByCategory(), order: CATEGORIES.map((item) => item.id), panelReuse: PANEL_REUSE }
 
     case 'features': {
       if (body.patch && typeof body.patch === 'object') {

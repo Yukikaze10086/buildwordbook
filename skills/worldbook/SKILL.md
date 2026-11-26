@@ -9,8 +9,19 @@ whenToUse: 用户要把对话/资料整理成世界观设定（人物、种族�
 一句话：**`设定条目/` 里的纯文本条目是唯一真相**，索引只是"哪个文件、第几行"的目录；
 你只写条目文档，成品（HTML / JSON / 导图 / 图谱 / 时间线）全部由工具派生，**不要自己拼 HTML**。
 
-## 一、先看全景，再动手
+## 〇、工具分四类（先认清自己在做哪一类事）
 
+| 类 | 工具 | 什么时候用 |
+|---|---|---|
+| **读** | `wb_read` `wb_search` `wb_sources` | 先看清有什么、来源到底在哪 |
+| **写** | `wb_write{action:create/update/section/variant}` `wb_append` | 往条目里写内容 |
+| **维护** | `wb_write{action:move/move-batch/merge}` `wb_delete` `wb_restore` `wb_groups` | 改名/换分类/搬组/合并/删除/恢复/开卷 |
+| **生成** | `wb_export` `wb_mindmap` `wb_graph` `wb_evolution` `wb_validate` | 由条目派生产物；导出前的校验也在这类 |
+
+> 一个工具可能横跨两类：`wb_write` 的 `move/move-batch/merge` 属于**维护**（改的是结构不是内容）。
+> 判定标准：**改的是"内容"→写；改的是"结构/生命周期"→维护；产出文件→生成。**
+
+## 一、先看全景，再动手
 ```
 wb_search{mode:"index"}                    # 主表：有哪些条目（没有正文、没有行号）
 wb_read{detail:"brief", name, category}    # 一条：只要简介，先确认是不是它

@@ -127,6 +127,71 @@ export const suite = {
       }
     }
 
+    /* ── 四类划分（2026-11-27）：分类表覆盖全部工具与动作，面板吃同一份 ── */
+    {
+      const ws = await makeWorkspace({ name: 'tools-catalog' })
+      try {
+        const plugin = await bootPlugin({ dataDir: ws.dataDir })
+        const { CATEGORIES: cats, TOOL_CATALOG: catalog, catalogByCategory, PANEL_REUSE } = await import('../../src/tool-catalog.mjs')
+
+        t.eq(cats.map((c) => c.id), ['write', 'read', 'maintain', 'generate'], '四类顺序固定：写 / 读 / 维护 / 生成')
+        t.eq(cats.map((c) => c.label), ['写动作', '读动作', '维护动作', '生成动作'], '四类中文名正确')
+
+        // 每个注册的工具都必须出现在分类表里
+        const registered = plugin.order.slice().sort()
+        const covered = [...new Set(catalog.map((entry) => entry.tool))].sort()
+        t.eq(covered, registered, '分类表覆盖全部已注册工具（不多不少）')
+
+        // 分组计数
+        const grouped = catalogByCategory()
+        t.eq(grouped.map((g) => g.tools.length), [2, 3, 4, 5], '四类工具数量：写 2 / 读 3 / 维护 4 / 生成 5')
+
+        // wb_write 横跨两类：write 与 maintain 的 action 必须写清且不重叠
+        const writeEntry = catalog.find((entry) => entry.tool === 'wb_write' && entry.category === 'write')
+        const maintainEntry = catalog.find((entry) => entry.tool === 'wb_write' && entry.category === 'maintain')
+        t.ok(Boolean(writeEntry) && Boolean(maintainEntry), 'wb_write 同时出现在写与维护两类')
+        t.eq(writeEntry.actions, ['create', 'update', 'section', 'variant'], '写的动作：create/update/section/variant')
+        t.eq(maintainEntry.actions, ['move', 'move-batch', 'merge'], '维护的动作：move/move-batch/merge')
+        t.eq(writeEntry.actions.filter((a) => maintainEntry.actions.includes(a)), [], '两类的 action 不重叠')
+
+        // 每个工具的主分类都得是四类之一
+        const { primaryCategoryOf } = await import('../../src/tool-catalog.mjs')
+        for (const name of registered) t.includes(['write', 'read', 'maintain', 'generate'], primaryCategoryOf(name), `${name} 的主分类合法`)
+
+        // 工具元信息真的挂上了分类
+        for (const [name, definition] of plugin.tools) {
+          t.includes(['write', 'read', 'maintain', 'generate'], definition.category, `${name} 的元信息带 category（面板据此分组）`)
+        }
+
+        // 面板复用映射：每条都要有"同一入口"，且工具名要么为空要么在注册表里
+        t.ok(PANEL_REUSE.length >= 8, `面板复用映射 ${PANEL_REUSE.length} 条`)
+        for (const row of PANEL_REUSE) {
+          t.ok(typeof row.same === 'string' && row.same.length > 0, `${row.panel} 写明同一入口`)
+          if (row.tool) t.includes(registered, row.tool, `${row.panel} → ${row.tool} 是真实工具`)
+        }
+
+        /**
+         * 复用不能只是嘴上说：面板通道的源码里必须真的出现这些 core 函数名
+         * （同一个入口 = 同一个函数，不是面板另写一份）。
+         */
+        const apiSrc = fs.readFileSync(new URL('../../src/server/panel-api.mjs', import.meta.url), 'utf8')
+        for (const fn of ['exportWorldbook', 'validateWorldbook', 'readEntry', 'searchEntries', 'commitEntry', 'deleteEntry', 'archiveGroupWithEntries', 'revisionHistory']) {
+          t.includes(apiSrc, fn, `面板通道确实调用 ${fn}（与工具同一入口）`)
+        }
+
+        // 面板 `catalog` 动作回同一份（面板与文档不各写一份）
+        const { handlePanelRequest } = await import('../../src/server/panel-api.mjs')
+        const config = { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', dataDir: ws.dataDir }
+        const res = await handlePanelRequest({ method: 'POST', body: { action: 'catalog', cwd: ws.cwd, sessionId: ws.sessionId }, config })
+        const data = res.body.result ?? res.body.data ?? {}
+        t.eq(res.body.ok, true, '面板 catalog 动作可用')
+        t.eq(data.categories?.map((g) => g.tools.length), [2, 3, 4, 5], '面板拿到的分组与分类表一致')
+        t.eq(data.panelReuse?.length, PANEL_REUSE.length, '面板拿到的复用映射与表一致')
+      } finally {
+        ws.cleanup()
+      }
+    }
+
     /* ── 候选正文预检：坏结构报错但**不落盘** ── */
     {
       const ws = await makeWorkspace({ name: 'tools-precheck' })

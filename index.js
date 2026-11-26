@@ -27,6 +27,7 @@ import { setSettingsStore } from './src/panel/settings.mjs'
 import * as dao from './src/store/dao.mjs'
 import { makeBundledSkillProvider } from './src/skill-provider.mjs'
 import { READ, SEARCH, WRITE, DELETE, RESTORE, GROUPS, SOURCES, APPEND, EXPORT, MINDMAP, GRAPH, EVOLUTION, VALIDATE } from './src/tool-schemas.mjs'
+import { primaryCategoryOf, CATEGORIES, catalogByCategory } from './src/tool-catalog.mjs'
 
 export const name = 'worldbook'
 export const inject = ['tools']
@@ -103,6 +104,11 @@ function defineTool({ tool, description, parameters, feature = null, handler, re
     name: tool,
     description,
     parameters,
+    /**
+     * 分类（写 / 读 / 维护 / 生成）：来自 `src/tool-catalog.mjs` 这一处，
+     * 面板与文档都从同一份表派生，避免三处各写一遍必然漂。
+     */
+    category: primaryCategoryOf(tool),
     output: { schema: PERMISSIVE, render: (_args, value) => [{ type: 'text', text: render ? render(value) : textOf(value) }] },
     async execute(args = {}, exec) {
       const action = tool
@@ -500,5 +506,5 @@ export function apply(ctx, config) {
     })
   }
 
-  logLine(ctx, 'info', `[worldbook] 2.1.0 已注册 13 个工具 + 面板通道；组绑定在 ${CONFIG.dataDir}`)
+  logLine(ctx, 'info', `[worldbook] 2.1.0 已注册 13 个工具（4 类：${CATEGORIES.map((c) => `${c.label} ${catalogByCategory().find((g) => g.id === c.id).tools.length}`).join(' / ')}）+ 面板通道；组绑定在 ${CONFIG.dataDir}`)
 }

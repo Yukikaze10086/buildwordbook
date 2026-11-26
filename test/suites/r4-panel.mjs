@@ -445,7 +445,7 @@ export const suite = {
         const post = (body) => handlePanelRequest({ method: 'POST', body: { ...body, cwd: ws.cwd, sessionId: ws.sessionId }, config })
 
         t.eq((await post({ action: 'nope' })).body.code, 'INVALID_CONTENT', '未知动作 → INVALID_CONTENT')
-        t.eq(PANEL_ACTIONS.length, 12, '动作表 12 条（revisions + 版本迁移 migrate）')
+        t.eq(PANEL_ACTIONS.length, 13, '动作表 13 条（revisions + migrate + catalog）')
     t.includes(PANEL_ACTIONS, 'revisions', '修订时间线是面板动作之一')
     t.includes(PANEL_ACTIONS, 'migrate', '「版本迁移」是面板动作之一')
 
