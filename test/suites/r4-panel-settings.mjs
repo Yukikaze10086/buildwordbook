@@ -11,9 +11,9 @@ import { makeWorkspace } from '../support/workspace.mjs'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).href)
 
-const { handlePanelRequest } = await load('src/server/panel-api.mjs')
-const { composePrompt, DEFAULT_TASK_PROMPT, PROMPT_TAGS } = await load('src/panel/prompt.mjs')
-const { DEFAULT_PANEL_SETTINGS, setSettingsStore } = await load('src/panel/settings.mjs')
+const { handlePanelRequest } = await load('src/server/index.mjs')
+const { composePrompt, DEFAULT_TASK_PROMPT, PROMPT_TAGS } = await load('src/panel-settings.mjs')
+const { DEFAULT_PANEL_SETTINGS, setSettingsStore } = await load('src/panel-settings.mjs')
 
 function panelConfig(ws) {
   return { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', title: '世界观设定书', dataDir: ws.dataDir, packageDir: ROOT, version: '2.1.0' }
@@ -205,7 +205,7 @@ export const suite = {
 
         // ④ 提示词会真的进任务书（选中的那份文本 → 任务书）
         t.includes(
-          fs.readFileSync(path.join(ROOT, 'src/panel/prompt.mjs'), 'utf8'),
+          fs.readFileSync(path.join(ROOT, 'src/panel-settings.mjs'), 'utf8'),
           'settings.prompt',
           '任务书注入口径读的是 settings.prompt（选中即写入）',
         )

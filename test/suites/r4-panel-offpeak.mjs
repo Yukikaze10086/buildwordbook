@@ -1,4 +1,4 @@
-// R4-3：峰谷时段与计费窗口（2.1 从 2.0 搬回的 `src/panel/offpeak.mjs`）。
+// R4-3：峰谷时段与计费窗口（2.1 从 2.0 搬回的 `src/panel-settings.mjs`）。
 //
 // 面板区域2 要回答三件事：现在是不是高峰 / 还剩多久变价 / 高峰期有多贵。
 // 这支套件验前两件的**确定性部分**；第三件（`peakMultiplier`）在 `src/estimate.mjs`，
@@ -10,7 +10,7 @@
 //    （这条正是「不依赖机器时区」的验法：用例的期望值与 TZ 环境变量无关）。
 const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).href)
 
-const offpeak = await load('src/panel/offpeak.mjs')
+const offpeak = await load('src/panel-settings.mjs')
 
 const {
   BEIJING_OFFSET_HOURS,

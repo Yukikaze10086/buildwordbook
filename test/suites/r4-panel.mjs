@@ -11,9 +11,9 @@ import { makeWorkspace, docText } from '../support/workspace.mjs'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).href)
 
-const { handlePanelRequest, PANEL_ACTIONS, decodeSessionDirName } = await load('src/server/panel-api.mjs')
+const { handlePanelRequest, PANEL_ACTIONS, decodeSessionDirName } = await load('src/server/index.mjs')
 // 任务书口径：设置页的开关改了，这段文字必须跟着变（否则就是"只换了 UI"）
-const { settingsContract } = await load('src/panel/prompt.mjs')
+const { settingsContract } = await load('src/panel-settings.mjs')
 
 function panelConfig(ws) {
   return {

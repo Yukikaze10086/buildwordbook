@@ -1,4 +1,4 @@
-// R4-2：2.0 面板兼容层（`src/server/panel-legacy.mjs`）。
+// R4-2：2.0 面板兼容层（`src/server/index.mjs`）。
 //
 // 面板 UI 是 2.0 面板的逐字副本：它 POST 2.0 的 25 个动作名、并按 2.0 的载荷形状取值
 // （`result.tree`、`result.text`、`result.next`、`result.changed`…）。这一层只做**形状翻译**，
@@ -16,8 +16,8 @@ import { makeWorkspace, docText } from '../support/workspace.mjs'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).href)
 
-const { handlePanelRequest } = await load('src/server/panel-api.mjs')
-const { RETIRED_ACTIONS, LEGACY_TO_CORE, PIPELINE_ALIASES, coreActionOf } = await load('src/server/panel-legacy.mjs')
+const { handlePanelRequest } = await load('src/server/index.mjs')
+const { RETIRED_ACTIONS, LEGACY_TO_CORE, PIPELINE_ALIASES, coreActionOf } = await load('src/server/index.mjs')
 
 const RESULTS_HTML = path.join('大肥鱼工作室', '成品', '世界书.html')
 const RESULTS_JSON = path.join('大肥鱼工作室', '成品', '世界书.json')

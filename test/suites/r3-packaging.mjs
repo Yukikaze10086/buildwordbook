@@ -27,7 +27,7 @@ export const suite = {
 
     /* ── 发布物边界 ────────────────────────────────────── */
     const files = pkg.files ?? []
-    for (const required of ['index.js', 'src', 'templates', 'locale', 'skills', 'docs', 'cordis.patch.yml', 'icon.svg', 'README.md', 'LICENSE']) {
+    for (const required of ['dist', 'index.js', 'templates', 'locale', 'skills', 'docs', 'cordis.patch.yml', 'icon.svg', 'README.md', 'LICENSE']) {
       t.includes(files, required, `files 含 ${required}`)
     }
     t.eq(files.includes('tools'), false, '禁止 tools/ 进发布包')

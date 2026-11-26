@@ -18,7 +18,7 @@ import { discoverCorpus } from '../workspace-corpus.mjs'
 import { groupOptions, createGroup, groupDirsOf } from '../core/groups.mjs'
 import { bindSession } from '../core/subject.mjs'
 import { wbError, CODES } from '../core/envelope.mjs'
-import { profileFile } from './inventory.mjs'
+import { profileFile } from '../panel-settings.mjs'
 import {
   HISTORY_FILE,
   HISTORY_MD_FILE,
@@ -28,15 +28,15 @@ import {
   mergeIntoHistory,
   renderHistoryMarkdown,
   findHistoryMatch,
-} from './history.mjs'
-import { countEntryRefs } from './refs.mjs'
+} from '../panel-settings.mjs'
+import { countEntryRefs } from '../panel-settings.mjs'
 import { estimateSources } from '../estimate.mjs'
-import { statusForPanel } from './offpeak.mjs'
-import { loadPanelSettings, effectiveWindows } from './settings.mjs'
-import { composePrompt, settingsContract, promptLibrary } from './prompt.mjs'
+import { statusForPanel } from '../panel-settings.mjs'
+import { loadPanelSettings, effectiveWindows } from '../panel-settings.mjs'
+import { composePrompt, settingsContract, promptLibrary } from '../panel-settings.mjs'
 import { ingestShare } from '../adapters/deepseek-share.mjs'
 import { SHARE_URL_RE, findSplitFiles, writeShareSession } from '../share-split.mjs'
-import { draftAdviceLine, scanDrafts } from './drafts.mjs'
+import { draftAdviceLine, scanDrafts } from '../panel-settings.mjs'
 
 /** 状态文件名（都在 `工作日志/` 下）。 */
 export const INVENTORY_FILE = '清单.json'

@@ -19,7 +19,7 @@ const { createContext } = await load('src/core/context.mjs')
 const dao = await load('src/store/dao.mjs')
 const { writeShareSession, findSplitFiles } = await load('src/share-split.mjs')
 const { checkedKeyOf, saveChecked, scanSources } = await load('src/panel/pipeline.mjs')
-const { scanDrafts, draftAdviceLine, OVERSIZE_BYTES } = await load('src/panel/drafts.mjs')
+const { scanDrafts, draftAdviceLine, OVERSIZE_BYTES } = await load('src/panel-settings.mjs')
 
 const call = (plugin, ws, name, args) => plugin.call(name, args, { cwd: ws.cwd, sessionId: ws.sessionId })
 const NOW = () => new Date().toISOString()

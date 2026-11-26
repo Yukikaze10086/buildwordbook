@@ -15,9 +15,9 @@ import { makeWorkspace, docText } from '../support/workspace.mjs'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).href)
 
-const inventory = await load('src/panel/inventory.mjs')
-const historyMod = await load('src/panel/history.mjs')
-const { countEntryRefs } = await load('src/panel/refs.mjs')
+const inventory = await load('src/panel-settings.mjs')
+const historyMod = await load('src/panel-settings.mjs')
+const { countEntryRefs } = await load('src/panel-settings.mjs')
 
 const { SUSPECT, profileFile, fingerprintOf, inventorize, renderInventoryMarkdown } = inventory
 const { HISTORY_FILE, HISTORY_MD_FILE, loadHistory, saveHistory, classifySelection, mergeIntoHistory, renderHistoryMarkdown } = historyMod
@@ -94,10 +94,10 @@ export const suite = {
         t.includes(md, '疑似角色', '渲染出「疑似角色」列（结论标为疑似）')
 
         // 大文件口径不能悄悄被改掉：只取前 64MB + 文件大小
-        const inventorySource = fs.readFileSync(path.join(ROOT, 'src/panel/inventory.mjs'), 'utf8')
+        const inventorySource = fs.readFileSync(path.join(ROOT, 'src/panel-settings.mjs'), 'utf8')
         t.includes(inventorySource, 'const FINGERPRINT_LIMIT = 64 * 1024 * 1024', 'FINGERPRINT_LIMIT 仍是 64MB')
         t.includes(inventorySource, 'stat.size <= FINGERPRINT_LIMIT', '小文件整读、大文件截断的两条路径都在')
-        t.eq(/from '\.\/adapters\//.test(inventorySource), false, '2.1 的 import 是 ../adapters（不是 2.0 的 ./adapters）')
+        t.eq(/\.\.\/adapters\//.test(inventorySource), false, '合并到 src/ 根后不会再出现 ../adapters（那是 src/panel/ 时期的写法）')
       } finally {
         ws.cleanup()
       }

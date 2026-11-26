@@ -181,14 +181,14 @@ export const suite = {
          * 复用不是嘴上说：面板通道里必须**真的调** wb 工具（invokeTool + PANEL_TOOL），
          * 而不是各自再调一遍 core。
          */
-        const apiSrc = fs.readFileSync(new URL('../../src/server/panel-api.mjs', import.meta.url), 'utf8')
+        const apiSrc = fs.readFileSync(new URL('../../src/server/index.mjs', import.meta.url), 'utf8')
         t.includes(apiSrc, 'invokeTool(context, PANEL_TOOL.', '面板动作通过 invokeTool 调工具')
         for (const key of ['read', 'write', 'delete', 'export', 'validate']) {
           t.includes(apiSrc, `PANEL_TOOL.${key}`, `面板 ${key} 走工具映射（PANEL_TOOL.${key}）`)
         }
 
         // 面板 catalog 动作回同一份表
-        const { handlePanelRequest } = await import('../../src/server/panel-api.mjs')
+        const { handlePanelRequest } = await import('../../src/server/index.mjs')
         const config = { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', dataDir: ws.dataDir }
         const res = await handlePanelRequest({ method: 'POST', body: { action: 'catalog', cwd: ws.cwd, sessionId: ws.sessionId }, config })
         const data = res.body.result ?? res.body.data ?? {}
@@ -253,7 +253,7 @@ export const suite = {
       try {
         const plugin = await bootPlugin({ dataDir: ws.dataDir })
         const at = { cwd: ws.cwd, sessionId: ws.sessionId }
-        const { handlePanelRequest } = await import('../../src/server/panel-api.mjs')
+        const { handlePanelRequest } = await import('../../src/server/index.mjs')
         const config = { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', dataDir: ws.dataDir }
         const panel = (body) => handlePanelRequest({ method: 'POST', body: { ...body, cwd: ws.cwd, sessionId: ws.sessionId }, config })
 

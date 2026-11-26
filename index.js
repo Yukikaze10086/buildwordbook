@@ -11,8 +11,8 @@ import { fileURLToPath } from 'node:url'
 import { contextForExec } from './src/core/context.mjs'
 import { assertFeature } from './src/core/features.mjs'
 import { ok, toReceipt, warn, CODES, wbError } from './src/core/envelope.mjs'
-import { handlePanelRequest } from './src/server/panel-api.mjs'
-import { setSettingsStore } from './src/panel/settings.mjs'
+import { handlePanelRequest } from './src/server/index.mjs'
+import { setSettingsStore } from './src/panel-settings.mjs'
 import { makeBundledSkillProvider } from './src/skill-provider.mjs'
 import {
   READ,

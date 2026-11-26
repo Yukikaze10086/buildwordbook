@@ -12,8 +12,8 @@ import { bootPlugin } from '../support/plugin.mjs'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).href)
 
-const { handlePanelRequest } = await load('src/server/panel-api.mjs')
-const { phaseOf, REAL_PHASES } = await load('src/server/panel-legacy.mjs')
+const { handlePanelRequest } = await load('src/server/index.mjs')
+const { phaseOf, REAL_PHASES } = await load('src/server/index.mjs')
 const { createContext } = await load('src/core/context.mjs')
 const { openStoreCached, closeAllStores } = await load('src/store/open.mjs')
 const dao = await load('src/store/dao.mjs')

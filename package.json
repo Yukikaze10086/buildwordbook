@@ -1,18 +1,23 @@
 {
   "name": "dsh-worldbook",
   "version": "2.1.0",
-  "description": "DeepSeek Harness plugin: a traceable worldbook workspace where plain-text setting entries are the only source of truth, with ten independent wb_* tools, a revision ledger, groups, a knowledge graph and an evolution timeline.",
+  "description": "DeepSeek Harness plugin: a traceable worldbook workspace where plain-text setting entries are the only source of truth — 19 wb_* tools in four families (read / write / maintain / generate), a revision ledger, groups, a knowledge graph, on-demand brief injection, and a single-file publish bundle.",
   "type": "module",
   "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/Yukikaze10086/dsh-worldbook.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Yukikaze10086/dsh-worldbook.git"
+  },
   "homepage": "https://github.com/Yukikaze10086/dsh-worldbook#readme",
-  "bugs": { "url": "https://github.com/Yukikaze10086/dsh-worldbook/issues" },
+  "bugs": {
+    "url": "https://github.com/Yukikaze10086/dsh-worldbook/issues"
+  },
   "engines": {
     "node": ">=22.5.0",
     "dsh": ">=0.2.0"
   },
   "exports": {
-    ".": "./index.js",
+    ".": "./dist/index.mjs",
     "./client": "./client.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
@@ -20,9 +25,9 @@
   },
   "icon": "./icon.svg",
   "files": [
+    "dist",
     "index.js",
     "client.js",
-    "src",
     "templates",
     "locale",
     "skills",
@@ -45,8 +50,11 @@
     "sqlite"
   ],
   "scripts": {
+    "build": "node scripts/build-dist.mjs",
+    "pretest": "node scripts/build-dist.mjs",
     "test": "node test/run.mjs",
-    "migrate": "node scripts/migrate-2.1.0.mjs"
+    "migrate": "node scripts/migrate-2.1.0.mjs",
+    "prepack": "node scripts/build-dist.mjs"
   },
   "dsh": {
     "bundle": {
@@ -59,5 +67,6 @@
         "@deepseek-ai/dsh-client-ui-sidebar-right"
       ]
     }
-  }
+  },
+  "main": "./dist/index.mjs"
 }
