@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-27.39'
+    const CLIENT_BUILD = '2026-11-27.40'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -338,6 +338,21 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 /* 按钮工具条：等分一行，窄屏自动换行 */
 .wb-toolbar{display:flex;flex-wrap:wrap;gap:6px}
 .wb-toolbar>.wb-btn{flex:1 1 88px;min-width:0}
+/**
+ * 世界书页统一布局（2026-11-27 用户指定）：
+ *   · 每格第一行：左 **75% 搜索框**（在当前页里找关键词并跳过去）+ 右 **25% 组下拉**；
+ *   · 设定条目这种"有自己的目录"的，目录控件**独占一整行**；
+ *   · 顶部控件（刷新/世界书/设置）与四页签**平分整行**。
+ */
+.wb-searchRow{display:flex;gap:6px;align-items:center;margin-top:6px}
+.wb-searchRow>.wb-searchBox{flex:0 0 75%;min-width:0;display:flex;align-items:center;gap:6px}
+.wb-searchRow>.wb-searchBox input{flex:1 1 auto;min-width:0;height:26px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12)}
+.wb-searchRow>.wb-searchBox input:focus-visible{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.wb-searchRow>.wb-searchGroup{flex:1 1 auto;min-width:0}
+.wb-bar>.wb-btn{flex:1 1 0;min-width:0;text-align:center}
+.wb-tabs>.wb-btn{flex:1 1 0;min-width:0}
+/* 页内搜索命中：给个看得见的框，滚动到中间后一眼能找到 */
+.wb-hit{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-interactive-bg-hover)}
 /* 开关式选项行：整行可点，标题 + 一句说明 */
 /* 旧的行开关样式已退役：勾选项统一用 .wb-led（指示灯 + 轨道滑块） */
 /* 键值表：设置里的路径与口径 */
@@ -1536,6 +1551,13 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const [wbTab, setWbTab] = React.useState('book')
       const [wbGid, setWbGid] = React.useState(null)
       /**
+       * 页内搜索（2026-11-27 用户指定：世界书页统一布局，左 75% 搜索框、右 25% 组下拉）。
+       * 只搜**当前这一格**已经渲染出来的内容，命中处滚动到屏幕中间并加高亮框；
+       * 回车在多个命中之间循环（不打断用户输入）。
+       */
+      const [pageQuery, setPageQuery] = React.useState('')
+      const pageHitRef = React.useRef(-1)
+      /**
        * ⚠️ 这两个 ref 必须在**所有视图分支之前**声明。
        *
        * 它们原先写在悬浮导入面板那一段（流程视图里），而 book / settings 视图会提前 return ——
@@ -2316,7 +2338,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
          * 号不对就是缓存（硬刷新即可），别再猜代码。
          */
         h('span', { className: 'wb-meta', title: '面板客户端构建号；硬刷新后应变为最新', style: { opacity: '0.6', fontSize: '10px' } }, `build ${CLIENT_BUILD}`),
-        h('span', { style: { flex: 1 } }),
+        // 顶部控件平分整行（2026-11-27 用户指定）：去掉中间那个占位 span，让三个按钮 flex:1 均分
         // 工作区不在这里选（2026-11-26 用户裁决：删掉手选卡片）——
         // 「刷新」就是 2.0 的手感：重新问 Host 要一次工作区（会话变了会跟过去）。
         h('button', { className: 'wb-btn', disabled: busy !== null, title: '重查工作区状态与成品（工作区变了点这个）', onClick: () => void refresh() }, '刷新'),
@@ -2543,15 +2565,72 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             label,
           )
 
-        const bookPane = h(
-          'div',
-          null,
+        /**
+         * 页内搜索：只在**当前激活的这一格**里找（`[data-wb-pane]`），命中处高亮 + 滚到中间。
+         * 输入即搜索；回车在命中之间循环。清空时把高亮全部撤掉。
+         */
+        const runPageSearch = (query, next = false) => {
+          const root = elRef.current
+          if (!root) return
+          const pane = root.querySelector('[data-wb-pane]')
+          if (!pane) return
+          const items = Array.from(pane.querySelectorAll('[data-wb-key]'))
+          for (const item of items) item.classList.remove('wb-hit')
+          const q = String(query ?? '').trim()
+          pageHitRef.current = -1
+          if (!q) {
+            setNotice(null)
+            return
+          }
+          const hits = items.filter((item) => (item.textContent ?? '').includes(q))
+          if (hits.length === 0) {
+            setNotice(`当前页没有匹配「${q}」的内容`)
+            return
+          }
+          for (const item of hits) item.classList.add('wb-hit')
+          const index = next ? (pageHitRef.current + 1) % hits.length : 0
+          pageHitRef.current = index
+          try {
+            hits[index].scrollIntoView({ block: 'center', behavior: 'smooth' })
+          } catch {
+            hits[index].scrollIntoView()
+          }
+          setNotice(null)
+        }
+
+        /** 每个格子的第一行：左 75% 搜索框 + 右 25% 组下拉（用户 2026-11-27 指定） */
+        const searchRow = (key, groupHint) =>
           h(
             'div',
-            { className: 'wb-toolbar', key: 'bar' },
-            groupSelect(viewGid, (gid) => setWbGid(gid), '世界书'),
-            h('button', { className: 'wb-btn', disabled: busy !== null || !bookReady, onClick: () => void openFile(bookHtmlPath, '打开世界书') }, '打开 HTML'),
-          ),
+            { className: 'wb-searchRow', key },
+            h(
+              'div',
+              { className: 'wb-searchBox' },
+              h('input', {
+                type: 'search',
+                value: pageQuery,
+                placeholder: '在当前页搜索关键词，回车跳到下一处',
+                'aria-label': '在当前页搜索',
+                onChange: (ev) => {
+                  setPageQuery(ev.target.value)
+                  runPageSearch(ev.target.value, false)
+                },
+                onKeyDown: (ev) => {
+                  if (ev.key === 'Enter') {
+                    ev.preventDefault()
+                    runPageSearch(pageQuery, true)
+                  }
+                },
+              }),
+            ),
+            h('div', { className: 'wb-searchGroup' }, groupSelect(viewGid, (gid) => setWbGid(gid), groupHint)),
+          )
+
+        const bookPane = h(
+          'div',
+          { 'data-wb-pane': true },
+          // 统一布局：搜索 75% + 组下拉 25%（「打开 HTML」控件已按用户要求移除）
+          searchRow('bar', '世界书'),
           !worldbook
             ? h(
                 'div',
@@ -2576,7 +2655,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                     ...(section.entries ?? []).map((entry, ei) =>
                       h(
                         'article',
-                        { className: 'wb-entry', key: ei },
+                        { className: 'wb-entry', key: ei, 'data-wb-key': true },
                         h('h4', { className: 'wb-zoneHead' }, entry.title ?? entry.key ?? ''),
                         h('div', { className: 'wb-meta' }, entry.key ?? ''),
                         entry.summary ? h('div', { className: 'wb-canon' }, h('span', { className: 'wb-label' }, '简介'), entry.summary) : null,
@@ -2597,14 +2676,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
 
         const docsPane = h(
           'div',
-          null,
-          h(
-            'div',
-            { className: 'wb-toolbar', key: 'bar1' },
-            groupSelect(viewGid, (gid) => setWbGid(gid), '设定条目'),
-            h('button', { className: 'wb-btn', disabled: busy !== null || !docsDir, onClick: () => void openDir(docsDir, '打开设定条目目录') }, '打开文件夹'),
-          ),
+          { 'data-wb-pane': true },
+          // 统一布局第一行：搜索 75% + 组下拉 25%（「打开文件夹」控件已移除）
+          searchRow('bar1', '设定条目'),
           // 「目录」= 旧页面里那个横跨整行的条目下拉（2026-11-26：统一为 WbDropdown）
+          // 设定条目有自己的目录，所以这一行**独占整行**（用户 2026-11-27 指定）
           h('div', { className: 'wb-bar2 wb-bar2Fill', key: 'bar2' },
             h(WbDropdown, {
               value: docFile?.fileName ?? '',
@@ -2641,10 +2717,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               '修订时间线',
             ),
             h('span', { className: 'wb-meta' }, `${(docsTree?.categories ?? []).reduce((n, c) => n + (c.sections ?? []).reduce((m, s) => m + (s.entries?.length ?? 0), 0), 0)} 篇`),
-            h('span', { style: { flex: 1 } }),
-            docFile?.file
-              ? h('button', { className: 'wb-btn', disabled: busy !== null, onClick: () => void openFile(docFile.file, '打开条目文档') }, '用编辑器打开')
-              : null,
           ),
           !docFile
             ? h(
@@ -2666,7 +2738,10 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                       ` · ${docFile.lines ?? 0} 行 · ${docFile.chars ?? 0} 字`,
                   ),
                 ),
-                ...splitDocBlocks(docFile.text ?? '').map((b, i) => renderDocBlock(b, `b${i}`)),
+                ...splitDocBlocks(docFile.text ?? '').map((b, i) =>
+                  // 页内搜索逐个块命中（每块单独可高亮/可滚动）
+                  h('div', { key: `b${i}`, 'data-wb-key': true }, renderDocBlock(b, `b${i}`)),
+                ),
                 // W-08：修订时间线（点「修订时间线」后展开；没有修订时明说"还没有"，不报错）
                 revs && revs.fileName === docFile.fileName
                   ? h(
@@ -2690,13 +2765,9 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
 
         const mapPane = h(
           'div',
-          null,
-          h(
-            'div',
-            { className: 'wb-toolbar', key: 'bar' },
-            groupSelect(viewGid, (gid) => setWbGid(gid), '思维导图'),
-            h('button', { className: 'wb-btn', disabled: busy !== null || !(products?.mindmap?.tree), onClick: () => void openFile(mindmapPath, '打开思维导图') }, '打开 HTML'),
-          ),
+          { 'data-wb-pane': true },
+          // 统一布局：搜索 75% + 组下拉 25%（「打开 HTML」已移除）
+          searchRow('bar', '思维导图'),
           !products?.mindmap?.tree
             ? h(
                 'div',
@@ -2723,7 +2794,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                         'div',
                         { className: 'wb-treeSec', key: si },
                         h('div', { className: 'wb-name' }, sec.name ?? ''),
-                        ...(sec.entries ?? []).map((entry, ei) => h('div', { className: 'wb-treeEntry', key: ei }, entry.title ?? entry.key ?? '')),
+                        ...(sec.entries ?? []).map((entry, ei) => h('div', { className: 'wb-treeEntry', key: ei, 'data-wb-key': true }, entry.title ?? entry.key ?? '')),
                       ),
                     ),
                   ),
@@ -2733,19 +2804,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
 
         const graphPane = h(
           'div',
-          null,
-          h(
-            'div',
-            { className: 'wb-toolbar', key: 'bar' },
-            groupSelect(viewGid, (gid) => setWbGid(gid), '知识图谱'),
-            h(
-              'button',
-              { className: 'wb-btn', disabled: busy !== null || viewGroup?.graph !== true, onClick: () => void openFile(`${String(viewGroup?.resultsDir ?? '').split('\\').join('/')}/知识图谱.html`, '打开知识图谱') },
-              '打开 HTML',
-            ),
-          ),
+          { 'data-wb-pane': true },
+          // 统一布局：搜索 75% + 组下拉 25%（「打开 HTML」已移除）
+          searchRow('bar', '知识图谱'),
           viewGroup?.graph === true
-            ? h('div', { className: 'wb-ok', key: 'ok' }, `已生成：${relPath(viewGroup.resultsDir, workspaceRef.current)}/知识图谱.html`)
+            ? h('div', { className: 'wb-ok', key: 'ok', 'data-wb-key': true }, `已生成：${relPath(viewGroup.resultsDir, workspaceRef.current)}/知识图谱.html`)
             : h(
                 'div',
                 { className: 'wb-empty', key: 'empty' },
@@ -2756,7 +2819,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           h(
             'p',
             { className: 'wb-hint', key: 'note' },
-            '图谱是自包含 HTML（脚本派生，零 token），面板内不重绘 —— 点「打开 HTML」按关联程序打开。',
+            '图谱是自包含 HTML（脚本派生，零 token），面板内不重绘；它就在上面那条路径下，用文件管理器打开即可。',
           ),
         )
 
