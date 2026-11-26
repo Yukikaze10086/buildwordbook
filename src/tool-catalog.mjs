@@ -53,8 +53,8 @@ export const TOOL_CATALOG = Object.freeze([
     desc: '恢复软删的条目：从 草稿/.已删/<组>/ 搬回 设定条目/ 原位，清 deleted_at、rev+1、台账记 restore。reason 必填；目标已存在就报错（不覆盖）。' },
   { tool: 'wb_groups', category: 'maintain', actions: ['list', 'create', 'rename', 'archive'], feature: 'write', summary: '卷（组）管理：列表 / 建卷 / 改名 / 归档',
     desc: '卷（组）管理：list 列组与条目数；create 建组（连带建目录骨架）；rename 改名；archive 归档（条目软删可恢复，00 不可归档）。不改变当前写哪组（绑定只由面板写）。' },
-  { tool: 'wb_graph_link', category: 'maintain', actions: ['link', 'unlink', 'rebuild-mentions', 'query', 'stats'], feature: 'graph', summary: '连关系：建边 / 删边 / 重算提及 / 查邻居',
-    desc: '知识图谱的库操作：link 建边（16 类上位关系 + 领域标签）、unlink 删边、rebuild-mentions 重算提及边、query 查邻居、stats 统计。导出视图用 wb_export_graph。' },
+  { tool: 'wb_graph_link', category: 'maintain', actions: ['link', 'unlink', 'rebuild-mentions'], feature: 'graph', summary: '连关系：建边 / 删边 / 重算提及',
+    desc: '知识图谱的库操作：link 建边（16 类上位关系 + 领域标签）、unlink 删边、rebuild-mentions 重算提及边。查邻居/统计/导出都在 wb_export_graph（生成类）。' },
 
   /* ── 4. 输出与体检（生成） ── */
   { tool: 'wb_export_book', category: 'generate', actions: null, feature: 'export', summary: '出世界书：html / json / markdown',

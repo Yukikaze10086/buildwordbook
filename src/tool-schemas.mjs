@@ -281,7 +281,7 @@ export const MOVE = {
 export const GRAPH_LINK = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['link', 'unlink', 'rebuild-mentions', 'query', 'stats'] },
+    action: { type: 'string', enum: ['link', 'unlink', 'rebuild-mentions'], description: '建边 / 删边 / 重算提及（查邻居与统计用 wb_export_graph）' },
     source: { type: 'object', description: '{sid|name|category}' },
     target: { type: 'object', description: '{sid|name|category}' },
     relation: { type: 'object', description: '{core, label}' },

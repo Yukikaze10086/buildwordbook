@@ -137,9 +137,8 @@ const graph_link = (context, args) => {
   if (action === 'link') return linkRelation(context, args)
   if (action === 'unlink') return unlinkRelation(context, args)
   if (action === 'rebuild-mentions') return recomputeMentions(context, args)
-  if (action === 'query') return queryGraph(context, args)
-  if (action === 'stats') return graphStats(context, args)
-  throw wbError(CODES.INVALID_CONTENT, '未知的连线动作：' + action, { hint: '可用：link / unlink / rebuild-mentions（导出与统计在 wb_export_graph）。' })
+  // 查看（query / stats）不在这里：那是"输出与体检"的一环，统一走 wb_export_graph
+  throw wbError(CODES.INVALID_CONTENT, '未知的连线动作：' + action, { hint: '可用：link / unlink / rebuild-mentions。查邻居与统计请用 wb_export_graph{action:"query"|"stats"}。' })
 }
 
 /* ───────────────────────── 生成 ───────────────────────── */
