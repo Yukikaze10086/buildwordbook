@@ -129,7 +129,24 @@ const write = (context, args) => {
       data: { movedTo: 'wb_move' },
     })
   }
-  return commitEntry(context, { ...args, action })
+  /**
+   * 工具层的 action 必须映射到 commitEntry 的 mode（2026-11-27 修）：
+   *   · action:"section" → mode:"section"（锚点 + 片段），以前没映射，
+   *     片段被当成整篇替换，于是报「第一行必须是 # 条目名」——看起来像"分节功能坏了"；
+   *   · action:"update"  → mode:"replace"。
+   */
+  const mode = action === 'section' ? 'section' : 'replace'
+  /**
+   * 顶层 `sid` / `name` / `category` 也接受（2026-11-27 修）：
+   * 文档与回执都写着"带 sid"，但以前只认 `target:{sid}`，直接给顶层 sid 会回
+   * 「找不到条目：(未给目标)」—— agent 照着文档调必然踩。
+   */
+  const target =
+    args?.target ??
+    (args?.sid || args?.name || args?.fileName
+      ? { sid: args?.sid ?? null, name: args?.name ?? null, category: args?.category ?? null, subPath: args?.subPath ?? null }
+      : {})
+  return commitEntry(context, { ...args, target, action, mode })
 }
 const draft_write = (context, args) => draftWrite(context, args)
 const draft_read = (context, args) => draftRead(context, args)

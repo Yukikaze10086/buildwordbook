@@ -102,6 +102,10 @@ wb_write{action:"append", sid, markdown_text:"这一段（≤2000 字）", ancho
 
 - `reason` 必填且要写人话（"更新"这种等于没说）。
 - 长内容分片：每次 `wb_write{action:"append"}` ≤2000 字，回执里有 `rev` 与行区间，接着往上加。
+- **定位写法**：写类动作既接受 `target:{sid}`，也接受**顶层 `sid`**（`wb_write{action:"update", sid, baseRev, …}`）——
+  以前只认 target，照着文档写会回「找不到条目：(未给目标)」，已修。
+- **rev 纪律对 section 同样生效**：`wb_write{action:"section", sid, baseRev, anchor:"详情", markdown:"片段"}`
+  不带 `baseRev` 会被 `REV_CONFLICT` 挡住（防止悄悄覆盖别人刚写的内容）。
 - 改名 / 换分类用 `action:"move"`（**不要**用 create 重写一遍）：`sid` 不变，`display_id` 改名不变、换分类只变前缀。
 - 批量改名/换分类用 `action:"move-batch"`：`{targets:[{sid,baseRev,…}], reason}`，一次调用共用一个 `batch_id`，单条失败进 `failed[]` 不中断其余。
 - 两条重复设定合并成一条用 `action:"merge"`：`{target:{sid}, sources:[{sid}], baseRev, reason}` ——
