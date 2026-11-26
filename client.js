@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-27.36'
+    const CLIENT_BUILD = '2026-11-27.37'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -654,8 +654,14 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       }
       if (code === 'WORKSPACE_UNRESOLVED') return '原因：没定位到工作区 —— 把这个会话开在世界书工作区目录里，或点「检查工作区」。'
       if (code === 'FEATURE_DISABLED') return '原因：相关能力被关掉了 —— 去「设置 → 高级功能」里打开。'
-      if (detail) return `原因：${detail}${code ? `（${code}）` : ''}`
-      return '原因：服务端没有返回可用的数据（可在浏览器控制台看 /api/worldbook 的响应）。'
+      if (detail) {
+        const meta = [http ? `HTTP ${http}` : null, result?.ms ? `${result.ms}ms` : null]
+          .filter(Boolean)
+          .join(' · ')
+        return `原因：${detail}${code ? `（${code}）` : ''}${meta ? `〔${meta}〕` : ''}`
+      }
+      const raw = result?.body ? ` 原始响应：${String(result.body).slice(0, 120)}` : ''
+      return `原因：请求发出去了但没有拿到可用数据（${result?.httpStatus ? `HTTP ${result.httpStatus}` : '无响应'}${result?.ms ? ` · ${result.ms}ms` : ''}）。${raw}`
     }
 
     /** 上一次观察到的会话 id：用来检测「切了工作区」。 */
@@ -676,18 +682,42 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
      */
     async function callAction(action, extra = {}, sessionId) {
       const delays = [0, 400, 1200]
+      const TIMEOUT_MS = 8000
       let last = null
       for (const delay of delays) {
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+        /**
+         * 每次尝试都有超时。2026-11-27 实测：宿主里请求**挂着不返回**时，
+         * 面板既没有错误也没有数据（状态一直是 null），顶部只剩一句"还没加载到" ——
+         * 加超时后它会变成一条明确的"请求超时"，用户至少知道该重启宿主。
+         */
+        const controller = typeof AbortController === 'function' ? new AbortController() : null
+        const timer = controller ? setTimeout(() => controller.abort(), TIMEOUT_MS) : null
+        const startedAt = Date.now()
         try {
           const res = await fetch(ROUTE, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ action, sessionId: sessionId ?? SESSION_ID, ...extra }),
+            signal: controller?.signal,
           })
-          const data = await res.json().catch(() => null)
+          if (timer) clearTimeout(timer)
+          const ms = Date.now() - startedAt
+          const text = await res.text().catch(() => '')
+          let data = null
+          try {
+            data = text ? JSON.parse(text) : null
+          } catch {
+            data = null
+          }
           if (!data) {
-            last = { ok: false, httpStatus: res.status, error: `HTTP ${res.status}（响应不是 JSON）` }
+            last = {
+              ok: false,
+              httpStatus: res.status,
+              ms,
+              body: String(text).slice(0, 200),
+              error: `HTTP ${res.status}（响应不是 JSON：${String(text).slice(0, 80) || '空'}）`,
+            }
             // 4xx 不重试（重试也不会变），5xx/网络错误才重试
             if (res.status < 500) return last
             continue
@@ -696,9 +726,16 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           if (data.ok === false && ['UNAUTHORIZED', 'NOT_FOUND', 'INVALID_ACTION'].includes(data.code)) {
             return { ...data, httpStatus: res.status }
           }
-          return { ...data, httpStatus: res.status }
+          return { ...data, httpStatus: res.status, ms }
         } catch (error) {
-          last = { ok: false, httpStatus: 0, error: error?.message ?? String(error) }
+          if (timer) clearTimeout(timer)
+          const aborted = error?.name === 'AbortError'
+          last = {
+            ok: false,
+            httpStatus: 0,
+            ms: Date.now() - startedAt,
+            error: aborted ? `请求超时（${TIMEOUT_MS}ms 没有响应）` : (error?.message ?? String(error)),
+          }
         }
       }
       return last ?? { ok: false, httpStatus: 0, error: '请求失败（没有可用响应）' }

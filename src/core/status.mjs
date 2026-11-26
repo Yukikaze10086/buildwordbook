@@ -54,6 +54,12 @@ export function workspaceStatus(context) {
     features,
     /** 本次会话能做什么，取决于能力开关 —— 明确列出来，agent 不必试探性调用 */
     allowed: Object.entries(features).filter(([, on]) => on === true).map(([key]) => key),
+    /**
+     * 面板通道的自我报告（2026-11-27）。
+     * 面板打不开时，用户只能看到"数据没加载到"；这里把"路由注册成功/失败原因"直接摆进 wb_status，
+     * 一条工具调用就能判断是路由没挂上（宿主 200 回 HTML）还是别的问题。
+     */
+    panel: context.config?.panelRoute ?? null,
     next,
   }
 }
