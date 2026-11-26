@@ -137,7 +137,7 @@ export function revisionDetail(context, { sid = null, name = null, category = nu
   }
   const row = resolveOrThrow(context, { sid, name, category, subPath })
   const top = row.parent_sid ? dao.getEntryBySid(db, row.parent_sid) : row
-  const record = dao.getRevision(db, Number(rev))
+  const record = dao.getRevision(db, Number(rev), { entryKey: top.entry_key })
   if (!record) throw wbError(CODES.NOT_FOUND, `找不到 rev ${rev}。`, { hint: '先 wb_evolution{action:"history"} 看有哪些版本。' })
   if (record.entry_key && top.entry_key && record.entry_key !== top.entry_key) {
     throw wbError(CODES.INVALID_CONTENT, `rev ${rev} 不属于「${top.name}」。`, { hint: '用这条条目自己的 rev。' })

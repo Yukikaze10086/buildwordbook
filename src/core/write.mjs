@@ -474,7 +474,11 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
         })
       }
 
-      return { sid: topRow.sid, rev: Number(revision.rev ?? finalRev) }
+      // 台账是 rev 的唯一真相（2026-11-27）：rev 由台账按"每条目"分配，
+      // 写入后再把 entries.current_rev 对齐到它，回执也回这个数 ——
+      // 以前回执取 revision.rev、库里写的是另一个算式，两边会在真实工作区里分叉。
+      dao.updateEntry(db, topRow.sid, { current_rev: Number(revision.rev), updated_at: nowIso() })
+      return { sid: topRow.sid, rev: Number(revision.rev) }
     })
 
     if (staleAbs) {

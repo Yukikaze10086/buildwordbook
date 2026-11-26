@@ -17,7 +17,7 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { layoutPaths, STORE_FILE_NAME, WORKBENCH_DIR_NAME } from '../src/workspace-layout.mjs'
 import { openStore, closeStore } from '../src/store/open.mjs'
-import { ensureSchema } from '../src/store/schema.mjs'
+import { ensureSchema, SCHEMA_VERSION } from '../src/store/schema.mjs'
 import * as dao from '../src/store/dao.mjs'
 import { entryKeyOf, displayId } from '../src/core/identity.mjs'
 import { indexFile } from '../src/core/reconcile.mjs'
@@ -202,8 +202,8 @@ export function migrate(argv, { log: logImpl = null } = {}) {
     log(`✗ 前置不满足：${targetPath} 已存在（用 --force 覆盖）`)
     return 2
   }
-  if (old?.meta?.schema_version === '4') {
-    log('✗ 前置不满足：现有库已经是 schema v4（迁移过了）。要重来就先删掉它或改名。')
+  if (Number(old?.meta?.schema_version ?? 0) >= SCHEMA_VERSION) {
+    log(`✗ 前置不满足：现有库已经是 schema v${SCHEMA_VERSION}（迁移过了）。要重来就先删掉它或改名。`)
     return 2
   }
   if (!args.dryRun && fs.existsSync(targetPath)) fs.rmSync(targetPath, { force: true })

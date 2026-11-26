@@ -297,7 +297,7 @@ export function danglingEdges(db) {
 /* ------------------------------ revisions（台账） ------------------------------ */
 
 export function insertRevision(db, rev) {
-  const columns = ['at', 'actor', 'session_id', 'batch_id', 'action', 'sid', 'entry_key', 'group_id', 'field', 'before', 'after', 'reason', 'parent_rev', 'origin']
+  const columns = ['rev', 'at', 'actor', 'session_id', 'batch_id', 'action', 'sid', 'entry_key', 'group_id', 'field', 'before', 'after', 'reason', 'parent_rev', 'origin']
   const values = columns.map((c) => rev[c] ?? null)
   db.prepare(`INSERT INTO revisions(${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`).run(...values)
   return db.prepare('SELECT * FROM revisions WHERE rowid=last_insert_rowid()').get()
@@ -336,8 +336,17 @@ export function countRevisions(db, { groupId = null } = {}) {
   return groupId ? db.prepare(sql).get(groupId).n : db.prepare(sql).get().n
 }
 
-export function getRevision(db, rev) {
+export function getRevision(db, rev, { entryKey = null } = {}) {
+  // rev 现在是**每条目独立**的，所以取某一版必须带 entry_key（否则会拿到别的条目的第 N 版）
+  if (entryKey) return db.prepare('SELECT * FROM revisions WHERE rev=? AND entry_key=?').get(rev, entryKey) ?? null
   return db.prepare('SELECT * FROM revisions WHERE rev=?').get(rev) ?? null
+}
+
+/** 某条条目下一个可用的 rev（1 起）。 */
+export function nextRevOf(db, entryKey) {
+  if (!entryKey) return 1
+  const row = db.prepare('SELECT IFNULL(MAX(rev),0) AS n FROM revisions WHERE entry_key=?').get(entryKey)
+  return Number(row?.n ?? 0) + 1
 }
 
 /* ------------------------------ variants ------------------------------ */

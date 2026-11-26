@@ -89,6 +89,8 @@ function makeLegacyWorkspace(root, { unresolvableRevisions = 0 } = {}) {
   return { docs, dbFile }
 }
 
+import { SCHEMA_VERSION } from '../../src/store/schema.mjs'
+
 export const suite = {
   name: 'r2/验收44-迁移脚本',
   layer: 'store',
@@ -150,7 +152,7 @@ export const suite = {
         const schema = db.prepare("SELECT value FROM meta WHERE key='schema_version'").get().value
         const sample = db.prepare('SELECT name, start_line, end_line FROM entries WHERE deleted_at IS NULL ORDER BY name').all()
         db.close()
-        t.eq(schema, '4', '验收44 新库是 schema v4')
+        t.eq(schema, String(SCHEMA_VERSION), `验收44 新库是 schema v${SCHEMA_VERSION}`)
         t.eq(totals.entries, 3, '验收44 条目 = 2 顶层 + 1 子条目（1:N 基数）')
         t.eq(totals.revisions, 4, '验收44 台账 = 旧库 3 条 + NDJSON 1 条')
         t.eq(totals.hex, 4, '验收44 revisions.entry_key 100% 是 16hex')
@@ -159,7 +161,7 @@ export const suite = {
         t.eq(sample.find((row) => row.name === '生理结构')?.start_line, 8, '验收44 子条目行区间按 txt 现算')
 
         const again = run(['--workspace', root])
-        t.eq(again.code, 2, '验收44 已经 v4 的库再迁移 → 退出 2（不重复迁移）')
+        t.eq(again.code, 2, `验收44 已经是 v${SCHEMA_VERSION} 的库再迁移 → 退出 2（不重复迁移）`)
       } finally {
         fs.rmSync(root, { recursive: true, force: true })
       }

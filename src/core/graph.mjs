@@ -88,6 +88,27 @@ export function unlinkRelation(context, { source, target, relation = {} } = {}) 
       if (dao.deleteRelation(db, { sourceSid: a, targetSid: b, core, label })) removed += 1
     }
   })
+  if (removed === 0) {
+    /**
+     * 一次都没删掉时**必须说明原因**（2026-11-27）：最常见的是 label 不同
+     * （关系存在、但带了自己的标签），旧实现只回 removed:0，用户以为"解除没生效"。
+     */
+    const existing = dao
+      .listRelations(db, { groupId: context.groupId, sid: from.sid, limit: 200 })
+      .filter(
+        (row) =>
+          row.core === core &&
+          ((row.source_sid === from.sid && row.target_sid === to.sid) || (row.source_sid === to.sid && row.target_sid === from.sid)),
+      )
+    if (existing.length > 0) {
+      return {
+        removed: 0,
+        hint: `这条关系存在，但 label 不同（现有：${existing.map((row) => row.label || '(无)').join('、')}）。带上 label 再删。`,
+        existing: existing.map((row) => ({ core: row.core, label: row.label ?? null })),
+      }
+    }
+    return { removed: 0, hint: '这条关系本来就不存在（可能已删过，或两点之间没有这条边）。' }
+  }
   return { removed }
 }
 

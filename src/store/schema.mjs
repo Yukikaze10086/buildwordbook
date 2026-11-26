@@ -6,7 +6,7 @@
 //   3. `schema_version` 必须是 4（2.0 也是 3 但结构不同，同号会静默跳过迁移）。
 import { wbError, CODES } from '../core/envelope.mjs'
 
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
 
 export const DDL = `
 PRAGMA journal_mode = WAL;
@@ -82,7 +82,12 @@ CREATE INDEX IF NOT EXISTS idx_rel_core   ON relations(core, label);
 CREATE INDEX IF NOT EXISTS idx_rel_grp    ON relations(group_id, core);
 
 CREATE TABLE IF NOT EXISTS revisions (
-  rev         INTEGER PRIMARY KEY AUTOINCREMENT,
+  -- rev 是「每条条目自己的版本号」（1,2,3…），不是全库自增序号（2026-11-27 修正）。
+  -- 旧结构把 rev 当 AUTOINCREMENT 主键，导致"新建条目"的回执是全库第 N 号、而 entries.current_rev 是 1，
+  -- baseRev 校验 / wb_read 水印 / revisionDetail 三处对"第几版"理解互相打架。
+  -- 现在用自增 id 作主键，(entry_key, rev) 唯一。
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  rev         INTEGER NOT NULL,
   at          TEXT NOT NULL,
   actor       TEXT NOT NULL,
   session_id  TEXT, batch_id TEXT,
@@ -92,7 +97,8 @@ CREATE TABLE IF NOT EXISTS revisions (
   field       TEXT, before TEXT, after TEXT,
   reason      TEXT NOT NULL,
   parent_rev  INTEGER,
-  origin      TEXT NOT NULL DEFAULT 'refine'
+  origin      TEXT NOT NULL DEFAULT 'refine',
+  UNIQUE(entry_key, rev)
 );
 CREATE INDEX IF NOT EXISTS idx_rev_sid ON revisions(sid, rev);
 CREATE INDEX IF NOT EXISTS idx_rev_key ON revisions(entry_key, rev);
@@ -182,6 +188,9 @@ export function ensureSchema(db, { now = () => new Date().toISOString() } = {}) 
   const insertMeta = db.prepare('INSERT OR IGNORE INTO meta(key,value) VALUES (?,?)')
   for (const [key, value] of META_SEED) insertMeta.run(key, value)
   db.prepare('INSERT OR IGNORE INTO groups(gid,name,dir,created_at) VALUES (?,?,?,?)').run('00', '未分组', '', now())
+  // v4 → v5：revisions.rev 从"全库自增"改成"每条目独立"，就地迁移（幂等、单事务）
+  const preRow = db.prepare("SELECT value FROM meta WHERE key='schema_version'").get()
+  if (Number(preRow?.value ?? 0) === 4) migrateV4toV5(db, now)
   // 2.0 留下的库：schema_version 是 3，但结构不同 → 必须**拒绝继续**，不许自动迁移（§6.6）
   const row = db.prepare("SELECT value FROM meta WHERE key='schema_version'").get()
   const version = Number(row?.value ?? 0)
@@ -199,6 +208,70 @@ export function ensureSchema(db, { now = () => new Date().toISOString() } = {}) 
     )
   }
   return db
+}
+
+/**
+ * v4 → v5：把 revisions 的 rev 从"全库自增"重编成"每条目 1..N"。
+ *
+ * 顺序按旧的 rev 升序（它就是写入顺序），parent_rev 也一并映射；
+ * 迁完把 entries.current_rev 对齐到该条目的最大 rev。
+ * 整个过程一个事务，失败回滚 —— 库要么是 v4，要么是完整的 v5。
+ */
+function migrateV4toV5(db, now) {
+  const table = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='revisions'").get()
+  if (!table) {
+    db.prepare("UPDATE meta SET value=? WHERE key='schema_version'").run(String(SCHEMA_VERSION))
+    return
+  }
+  db.exec('BEGIN')
+  try {
+    db.exec(`CREATE TABLE revisions_v5 (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      rev INTEGER NOT NULL,
+      at TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      session_id TEXT, batch_id TEXT,
+      action TEXT NOT NULL,
+      sid TEXT,
+      entry_key TEXT, group_id TEXT,
+      field TEXT, before TEXT, after TEXT,
+      reason TEXT NOT NULL,
+      parent_rev INTEGER,
+      origin TEXT NOT NULL DEFAULT 'refine',
+      UNIQUE(entry_key, rev)
+    )`)
+    // 旧 → 新 rev 映射（parent_rev 要跟着改）
+    db.exec('CREATE TEMP TABLE rev_map(old_rev INTEGER PRIMARY KEY, new_rev INTEGER)')
+    db.exec(`INSERT INTO rev_map(old_rev, new_rev)
+      SELECT old_rev, ROW_NUMBER() OVER (PARTITION BY entry_key ORDER BY old_rev)
+      FROM (SELECT rev AS old_rev, entry_key FROM revisions)`)
+    db.exec(`INSERT INTO revisions_v5(rev, at, actor, session_id, batch_id, action, sid, entry_key, group_id, field, before, after, reason, parent_rev, origin)
+      SELECT m.new_rev, r.at, r.actor, r.session_id, r.batch_id, r.action, r.sid, r.entry_key, r.group_id,
+             r.field, r.before, r.after, r.reason, pm.new_rev, r.origin
+      FROM revisions r
+      JOIN rev_map m ON m.old_rev = r.rev
+      LEFT JOIN rev_map pm ON pm.old_rev = r.parent_rev
+      ORDER BY r.rev`)
+    db.exec('DROP TABLE revisions')
+    db.exec('ALTER TABLE revisions_v5 RENAME TO revisions')
+    db.exec('CREATE INDEX IF NOT EXISTS idx_rev_sid ON revisions(sid, rev)')
+    db.exec('CREATE INDEX IF NOT EXISTS idx_rev_key ON revisions(entry_key, rev)')
+    db.exec('CREATE INDEX IF NOT EXISTS idx_rev_grp ON revisions(group_id, rev)')
+    db.exec('UPDATE entries SET current_rev = COALESCE((SELECT MAX(rev) FROM revisions WHERE revisions.entry_key = entries.entry_key), 0)')
+    db.prepare("UPDATE meta SET value=? WHERE key='schema_version'").run(String(SCHEMA_VERSION))
+    db.exec('DROP TABLE rev_map')
+    db.exec('COMMIT')
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK')
+    } catch {
+      /* 回滚失败就让它抛原错误 */
+    }
+    throw wbError(CODES.SCHEMA_TOO_OLD, `库升级 v4 → v5 失败：${error.message}`, {
+      hint: '先备份 设定条目.db；这是就地迁移，失败时库保持 v4 不变。',
+    })
+  }
+  void now
 }
 
 /** 只读地用一下：库存在且版本对。 */

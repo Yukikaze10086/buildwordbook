@@ -5,7 +5,7 @@
 //   · `reset` 不删台账（见 reset.mjs）。
 import fs from 'node:fs'
 import path from 'node:path'
-import { insertRevision, listRevisions, countRevisions, getRevision } from './dao.mjs'
+import { insertRevision, listRevisions, countRevisions, getRevision, nextRevOf } from './dao.mjs'
 import { wbError, CODES } from '../core/envelope.mjs'
 import { nowIso } from '../core/fault.mjs'
 
@@ -25,6 +25,8 @@ export function appendRevision(db, rev) {
   if (!ACTORS.has(actor)) throw wbError(CODES.INVALID_CONTENT, `未知的台账 actor：${actor}`)
 
   return insertRevision(db, {
+    /** rev 是**每条目独立**的：由台账自己算下一版（不信调用方传的值，避免全库序号混进来） */
+    rev: nextRevOf(db, rev.entry_key ?? null),
     at: rev.at ?? nowIso(),
     actor,
     session_id: rev.session_id ?? null,
@@ -80,8 +82,13 @@ export function importLegacyLedger(db, { lines, mapKey }) {
     const mapped = mapKey ? mapKey(row) : null
     if (!mapped?.entry_key) result.keyMisses += 1
     try {
-      const info = stmt.run(
-        row.rev ?? null,
+      // rev 现为每条目独立且 NOT NULL：导入按 entry_key 依次给号（保留原顺序，不保留原全局编号）
+    const entryKey = mapped?.entry_key ?? null
+    const assignedRev = entryKey
+      ? Number(db.prepare('SELECT IFNULL(MAX(rev),0) AS n FROM revisions WHERE entry_key=?').get(entryKey)?.n ?? 0) + 1
+      : Number(row.rev ?? 1)
+    const info = stmt.run(
+        assignedRev,
         row.at ?? row.atIso ?? new Date().toISOString(),
         row.actor ?? 'agent',
         row.session_id ?? null,
