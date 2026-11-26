@@ -13,7 +13,7 @@ whenToUse: 用户要把对话/资料整理成世界观设定（人物、种族�
 
 | 类 | 工具 | 什么时候用 |
 |---|---|---|
-| **认知与探索** | `wb_list` `wb_search` `wb_read` `wb_lineage` `wb_sources` | 先看清有什么、改过几版、来源在哪 |
+| **认知与探索** | `wb_list` `wb_search` `wb_read` `wb_brief` `wb_lineage` `wb_sources` | 先看清有什么、这一章该注入什么、改过几版、来源在哪 |
 | **创作** | `wb_draft_write` `wb_draft_read` `wb_write`（create/update/section/append/variant） | 写草稿、写终稿——只写 txt 内容 |
 | **维护** | `wb_move` `wb_delete` `wb_restore` `wb_groups` `wb_graph_link` | 改名换分类/搬组/合并/删除/恢复/开卷/连边——动的是库结构 |
 | **输出与体检** | `wb_export_book` `wb_export_mindmap` `wb_export_graph` `wb_status` `wb_validate` | 派生文件；导出前体检 |
@@ -21,6 +21,26 @@ whenToUse: 用户要把对话/资料整理成世界观设定（人物、种族�
 > 判定标准（**别再混**）：**写的是"内容"→创作；动的是"结构/生命周期"→维护；产出文件→生成；只读→认知。**
 > 所以改名/换分类/批量搬/合并**不在** `wb_write` 里，用 `wb_move`。
 > 旧名（`wb_append` `wb_export` `wb_mindmap` `wb_graph` `wb_evolution`）仍能用，但新代码请用新名。
+
+## 〇之一、开写之前：先要一份**极简注入包**（wb_brief）
+
+整本设定灌进上下文既贵又降智；只给"关系 + UID"又不给简介，你会张冠李戴。
+所以每章开工前，先跑一次 `wb_brief`，拿到一段**可直接贴进任务书**的注入块：
+
+```
+wb_brief{scene:"李四求药救师傅", budgetTokens:600}
+wb_brief{names:["张三","李四"], depth:0}        # 只给点名的，不带邻居
+wb_brief{sids:["00-01-001-8K2M4Q"], budgetTokens:300}
+```
+
+回执里：
+- `text`：每行 `[UID] 名称｜一句话简介`，附 `A --[关系]--> B`；**直接放在任务书开头**；
+- `tokens / budgetTokens`：超预算会**先砍关系、再砍简介、最后砍节点**，并回 `dropped`；
+- `rules`：两条强制纪律（见下）。
+
+**强制纪律（写进你的行为，不是建议）**：
+1. 注入块只是"语义锚点"。要写具体细节（长相、招式、地点布置），**必须**用 `wb_read{detail:"full", sid}` 拿正文；
+2. 摘要里没有的内容一律视为未知：不确定就查，查不到就用模糊语言带过，**禁止凭空补设定**。
 
 ## 一、先看全景，再动手
 ```

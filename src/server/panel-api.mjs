@@ -209,30 +209,22 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
    * 只建过空库的那个假工作区（只有 工作区/设定条目.db）不算 —— 那正是被误建出来的。
    */
   /**
-   * 候选目录的**强弱两档**（2026-11-27 实测后重定）：
+   * 候选目录按**固定优先级直取**（2026-11-27 用户裁决：会话工作区就是唯一真相）。
    *
-   *   · 真工作区：有 `大肥鱼仓库/` 目录 或 有已确认的 `来源清单.json`
-   *     —— 这两个只有"用户真的在用它"才会有（面板建的壳永远没有仓库）；
-   *   · 疑似工作区：有 设定条目/ 或 成品/ 里已经有东西，但没有仓库 —— 可能是壳。
+   *   ① 会话 cwd（这个会话挂在哪个目录，产物就属于哪个目录）
+   *   ② 会话登记表（同一会话上次解析出的目录）
+   *   ③ 面板回带的 cwd
+   *   ④ 本 profile 上次对齐的目录
    *
-   * 为什么不"谁先命中就用谁"：实测中，项目根被一次误写"喂"出了一篇条目之后，
-   * 根目录就同时满足"像个工作区"，于是它压过了旁边真正装着 15 份语料的
-   * `世界书工作区/`。判据必须区分"看起来像"和"真在用"。
+   * **不做**"看起来像不像世界书工作区"的判断，也**不做**"去下一层找更像的目录"：
+   *   · 插件的工作目录就是会话目录 —— 缺骨架就让「检查工作区」在这个目录里建（幂等）；
+   *   · 旁边的「世界书工作区」是**另一个不相关的工作区**，除非用户把会话挂在那边，
+   *     否则不许把产物写过去（那次"自动挑更像的目录"正是错误的方向，已撤回）。
    */
-  const isRealWorkspace = (dir) => {
-    const root = validDir(dir)
-    if (!root) return false
-    const repo = path.join(root, config?.repoDir ?? '大肥鱼仓库')
-    const manifest = path.join(root, config?.studioDir ?? '大肥鱼工作室', '工作区', '工作日志', '来源清单.json')
-    return fs.existsSync(repo) || fs.existsSync(manifest)
-  }
-
   const candidates = []
   const push = (cwd, source) => {
-    if (!cwd) return
-    const real = isRealWorkspace(cwd)
-    if (!real && !looksLikeWorldbook(cwd, config)) return
-    candidates.push({ cwd, source, real })
+    const dir = validDir(cwd)
+    if (dir) candidates.push({ cwd: dir, source })
   }
 
   const session = await sessionOf(sessions, sessionId)
@@ -245,112 +237,18 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
   const remembered = rememberedWorkspace(config)
   push(remembered?.cwd ?? null, 'last-built')
 
-  /** 先按"真工作区"筛；同类里按来源优先级（会话 → 登记表 → 缓存 → 上次对齐）。 */
-  const order = ['session', 'session-memo', 'client-cache', 'last-built']
-  const realOnes = candidates.filter((item) => item.real).sort((a, b) => order.indexOf(a.source) - order.indexOf(b.source))
-  const shells = candidates.filter((item) => !item.real).sort((a, b) => order.indexOf(a.source) - order.indexOf(b.source))
-
-  if (realOnes.length > 0) {
-    const hit = realOnes[0]
+  if (candidates.length > 0) {
+    const hit = candidates[0]
     rememberWorkspace(config, hit.cwd)
     rememberSessionWorkspace(sessionId, hit.cwd)
     const out = { cwd: hit.cwd, source: hit.source, sessionId }
-    if (hit.source !== 'session') {
-      out.warning = `当前会话目录不像**在用**的世界书工作区（缺 ${config.repoDir ?? '大肥鱼仓库'}/ 或 来源清单），已改用「${hit.cwd}」（来源 ${hit.source}）。`
-    }
     if (hit.source === 'last-built') {
-      config?.log?.('warn', `[worldbook] 工作区解析：会话没给可用 cwd，沿用上次对齐的 ${hit.cwd}（${JSON.stringify(diagnosis)}）`)
+      out.warning = `会话没给 cwd，沿用上次对齐的「${hit.cwd}」；不对的话把这个会话开在目标目录里。`
+      config?.log?.('warn', `[worldbook] 工作区解析：沿用上次对齐的 ${hit.cwd}（${JSON.stringify(diagnosis)}）`)
     }
     return out
   }
 
-  /**
-   * ③ 没有一个"真工作区" → 在会话目录的下一层找（用户常见布局：工作区就在项目根下）。
-   *    多个候选时按分数挑最像的，并把候选写进 warning —— 不静默、也不胡乱二选一。
-   */
-  const base = validDir(fromSession) ?? validDir(body?.cwd) ?? null
-  if (base) {
-    const children = fs
-      .readdirSync(base, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => path.join(base, entry.name))
-      .filter((dir) => looksLikeWorldbook(dir, config))
-    diagnosis.candidates = uniqueDirs([...diagnosis.candidates, ...children])
-    if (children.length > 0) {
-      const rememberedDir = rememberedWorkspace(config)?.cwd ?? null
-      const countFiles = (target) => {
-        try {
-          return fs
-            .readdirSync(target, { recursive: true })
-            .filter((name) => !String(name).endsWith('.db') && !String(name).includes('.db-')).length
-        } catch {
-          return 0
-        }
-      }
-      const scored = children
-        .map((dir) => {
-          const studio = path.join(dir, config?.studioDir ?? '大肥鱼工作室')
-          const txt = countFiles(path.join(studio, '工作区', '设定条目'))
-          const corpus = countFiles(path.join(dir, config?.repoDir ?? '大肥鱼仓库'))
-          const real = isRealWorkspace(dir) ? 1 : 0
-          const manifest = (() => {
-            try {
-              return fs.existsSync(path.join(studio, '工作区', '工作日志', '来源清单.json')) ? 1 : 0
-            } catch {
-              return 0
-            }
-          })()
-          const dbTime = (() => {
-            try {
-              return fs.statSync(path.join(studio, '工作区', '设定条目.db')).mtimeMs
-            } catch {
-              return 0
-            }
-          })()
-          const score = real * 10000 + manifest * 1000 + Math.min(txt, 999) * 10 + Math.min(corpus, 999) * 2 + (rememberedDir === dir ? 5000 : 0)
-          return { dir, score, dbTime, txt, corpus, real }
-        })
-        .sort((a, b) => b.score - a.score || b.dbTime - a.dbTime || a.dir.localeCompare(b.dir))
-      const chosen = scored[0]
-      rememberWorkspace(config, chosen.dir)
-      rememberSessionWorkspace(sessionId, chosen.dir)
-      const others = scored.slice(1)
-      return {
-        cwd: chosen.dir,
-        source: 'child-of-session',
-        sessionId,
-        warning:
-          `「${base}」本身不是世界书工作区，已按子目录「${path.basename(chosen.dir)}」对齐（条目 ${chosen.txt} 篇 / 语料 ${chosen.corpus} 份）` +
-          (others.length
-            ? `；另有 ${others.length} 个候选：${others.map((item) => path.basename(item.dir)).join('、')}（要换请把会话开在那个目录里，或在面板里点「检查工作区」）`
-            : '') +
-          '。',
-      }
-    }
-  }
-
-  /**
-   * ④ 全都不像：**照用会话目录**（新工作区要能从这里被"检查工作区"建起来），
-   *    但把话说明白 —— 不要让人以为设置生效了。
-   */
-  /**
-   * ④ 连"疑似壳"都没有（会话目录自己既不是真工作区、也不像工作区）
-   *    → 还剩下一条路：**照用会话目录**（新工作区必须能从这里被「检查工作区」建起来），
-   *    但把话说明白，别让人以为设置生效了。
-   */
-  if (fromSession || body?.cwd) {
-    const asShell = validDir(fromSession) ?? validDir(body?.cwd)
-    if (asShell) {
-      rememberWorkspace(config, asShell)
-      rememberSessionWorkspace(sessionId, asShell)
-      return {
-        cwd: asShell,
-        source: fromSession ? 'session' : 'client-cache',
-        sessionId,
-        warning: `「${asShell}」里还没有 ${config.repoDir ?? '大肥鱼仓库'}/ 或 设定条目/，面板按这个目录工作。如果世界书在别处，先在这里点「检查工作区」建骨架，或把会话开在那个目录里。`,
-      }
-    }
-  }
   const live = liveSessionCwds(sessions)
   diagnosis.liveSessions = live.length
   diagnosis.candidates = uniqueDirs([

@@ -18,6 +18,7 @@ import { validateWorldbook } from '../core/validate.mjs'
 import { groupOptions, createGroup, renameGroup, archiveGroupWithEntries, ensureGroupDirsFor, DEFAULT_GROUP } from '../core/groups.mjs'
 import { listSources, checkSource } from '../core/sources.mjs'
 import { listCatalog } from '../core/list.mjs'
+import { buildBrief } from '../core/brief.mjs'
 import { workspaceStatus } from '../core/status.mjs'
 import { draftWrite, draftRead } from '../core/drafts.mjs'
 import { wbError, CODES } from '../core/envelope.mjs'
@@ -153,6 +154,7 @@ const export_graph = (context, args) => {
   throw wbError(CODES.INVALID_CONTENT, '未知的图谱动作：' + action, { hint: '可用：query / stats / export（建边用 wb_graph_link）。' })
 }
 const status = (context, args) => workspaceStatus(context)
+const brief = (context, args) => buildBrief(context, args)
 const validate = (context, args) => validateWorldbook(context, args)
 
 /* ───────────────────────── 表 ───────────────────────── */
@@ -178,6 +180,7 @@ export const TOOL_IMPL = Object.freeze({
   wb_export_book: export_book,
   wb_export_mindmap: export_mindmap,
   wb_export_graph: export_graph,
+  wb_brief: brief,
   wb_status: status,
   wb_validate: validate,
 })

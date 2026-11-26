@@ -188,6 +188,20 @@ export const VALIDATE = {
   required: ['scope'],
 }
 
+/** 2026-11-27 新增：按需提炼的极简知识图谱注入（wb_brief）。 */
+export const BRIEF = {
+  type: 'object',
+  properties: {
+    scene: { type: 'string', description: '这一章/这一段的场景描述（会拆词后按 名称+简介 打分选节点）' },
+    names: { type: 'array', items: { type: 'string' }, description: '直接点名的设定（优先于 scene）' },
+    sids: { type: 'array', items: { type: 'string' }, description: '直接给 UID（displayId 或 sid）' },
+    budgetTokens: { type: 'integer', description: '注入块预算（默认 800），超了先砍关系、再砍简介、最后砍节点' },
+    depth: { type: 'integer', description: '邻居跳数：0=只给点名的；1=再带一跳相关（默认 1）；2=两跳' },
+    withRelations: { type: 'boolean', description: '是否附带关系行（默认 true）' },
+    limit: { type: 'integer', description: '最多注入多少个节点（默认 24）' },
+  },
+}
+
 /** 2026-11-26 新增：恢复软删。`delete` 说"可恢复"，但以前没有任何工具能恢复。 */
 export const RESTORE = {
   type: 'object',

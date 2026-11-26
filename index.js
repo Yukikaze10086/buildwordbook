@@ -18,6 +18,7 @@ import {
   READ,
   SEARCH,
   LIST,
+  BRIEF,
   SOURCES,
   LINEAGE,
   DRAFT_WRITE,
@@ -180,6 +181,8 @@ function schemaOf(tool) {
       return MINDMAP
     case 'wb_export_graph':
       return GRAPH_EXPORT
+    case 'wb_brief':
+      return BRIEF
     case 'wb_status':
       return STATUS
     case 'wb_validate':

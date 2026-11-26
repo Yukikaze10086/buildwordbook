@@ -33,6 +33,8 @@ export const TOOL_CATALOG = Object.freeze([
     desc: '精准读一条设定条目：按 txt 的行区间现读（带水印：条目 · 文件:行 · rev · 字数）。用 sid 或 名称+分类 定位；最大 6000 字，超出回 nextRange 可续读。' },
   { tool: 'wb_lineage', category: 'read', actions: ['history', 'revision', 'all'], feature: 'evolution', summary: '看演变：修订历史 / 某一版全文 / 时间线',
     desc: '看一条设定是怎么长出来的：action=history 列修订（谁在什么时候为什么改）、action=revision 读某一版全文、不给 action 给演变时间线（无精确时间戳时拒绝，不产假时间线）。' },
+  { tool: 'wb_brief', category: 'read', actions: null, feature: 'read', summary: '按需注入：极简知识图谱（UID + 一句话简介 + 关系）',
+    desc: '按需提炼的极简知识图谱注入：给 scene（这一章写什么）或 names/sids，回一段**可直接贴进任务书**的注入块——每行 [UID] 名称｜一句话简介，附关系行；超预算会先砍关系、再砍简介、最后砍节点，并回 dropped。规则：细节必须再用 wb_read 取正文，禁止凭简介补设定。' },
   { tool: 'wb_sources', category: 'read', actions: null, feature: 'read', summary: '来源台账：已确认来源 / 某个路径在不在',
     desc: '来源与台账（只读）：list 列出已确认来源（路径/角色/新增还是历史/被引用几次）；check 查某个路径是不是已确认来源。写「用户原文：」之前先查，别猜路径。' },
 

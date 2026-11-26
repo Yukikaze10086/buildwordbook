@@ -594,28 +594,28 @@ export const suite = {
         t.eq(byMoved.body.data.workspace, otherCwd, '会话说了新目录就用新目录（不被登记表旧值压住）')
         t.eq(byMoved.body.data.workspaceSource, 'session', '来源仍是 session（权威）')
 
-        /* ── 2026-11-26 用户实测的坑：面板对着"插件开发根目录"干活 ──
-         * 会话 cwd 是个**空壳目录**（面板曾在里面建过 大肥鱼工作室/工作区/设定条目.db），
-         * 真正的世界书工作区在它旁边。以前照用会话目录 → 片段/设置全部无效。
-         * 现在：空壳不算"像工作区"，优先用真正像的那个；若下一层只有一个像的，就用它。 */
+        /* ── 2026-11-27 用户裁决：**会话工作区就是唯一真相** ──
+         * 插件的工作目录 = 这个会话挂在哪个目录，产物就属于哪个目录；
+         * 旁边的另一个工作区（哪怕语料更多）不允许自动抢。缺骨架就让「检查工作区」在这里建。
+         * 这两条是反向守门：以前那种"看起来像不像 / 去下一层找更像的"已被明确否掉。 */
         const shellRoot = path.join(ws.cwd, 'shell-root')
         fs.mkdirSync(path.join(shellRoot, '大肥鱼工作室', '工作区'), { recursive: true })
         fs.writeFileSync(path.join(shellRoot, '大肥鱼工作室', '工作区', '设定条目.db'), '')
         const shellSessions = { async get() { return { header: { cwd: shellRoot } } } }
         const byShell = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A' }, config, sessions: shellSessions })
-        t.eq(byShell.body.data.workspace, otherCwd, '空壳目录不会被当成工作区（改用它旁边那个真的）')
-        t.eq(byShell.body.warnings.some((w) => w.code === 'WORKSPACE_INFERRED'), true, '改用时给 WORKSPACE_INFERRED 警告')
+        t.eq(byShell.body.data.workspace, shellRoot, '空壳目录也照用（会话在哪儿，产物就在哪儿）')
+        t.eq(byShell.body.data.workspaceSource, 'session', '来源为 session（不因为"看着不像"就换）')
 
-        // 下一层唯一的"像工作区"的子目录 → 自动对齐到它
+        // 会话目录下还有另一个"更像工作区"的子目录 → **不许**自动跳过去
         const parentOnly = path.join(ws.cwd, 'parent-only')
         fs.mkdirSync(parentOnly, { recursive: true })
-        const childWs = path.join(parentOnly, '世界书工作区')
+        const childWs = path.join(parentOnly, '另一个工作区')
         fs.mkdirSync(path.join(childWs, '大肥鱼仓库'), { recursive: true })
         const childConfig = { ...config, dataDir: path.join(ws.dataDir, 'child-profile') }
         const childSessions = { async get() { return { header: { cwd: parentOnly } } } }
         const byChild = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-child' }, config: childConfig, sessions: childSessions })
-        t.eq(byChild.body.data.workspace, childWs, '会话目录不是工作区、但下一层有唯一一个 → 自动对齐到子目录')
-        t.eq(byChild.body.data.workspaceSource, 'child-of-session', '来源标注 child-of-session')
+        t.eq(byChild.body.data.workspace, parentOnly, '不因为下一层有"更像的目录"就跳过去（会话目录优先）')
+        t.eq(byChild.body.data.workspaceSource, 'session', '来源仍是 session')
 
         // ③ 「不猜」契约：换一个**从没对齐过**的 profile，没 cwd + 会话查不到 → 必须报错
         const freshConfig = { ...config, dataDir: path.join(ws.dataDir, 'fresh-profile') }

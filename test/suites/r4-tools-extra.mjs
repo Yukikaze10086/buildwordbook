@@ -20,7 +20,7 @@ export const suite = {
         const plugin = await bootPlugin({ dataDir: ws.dataDir })
         const names = plugin.order.slice().sort()
         // 矩阵 v2：18 主名 + 5 别名
-        t.eq(names.length, 23, `23 个 wb_* 工具（18 主名 + 5 别名；实际 ${names.length}）`)
+        t.eq(names.length, 24, `24 个 wb_* 工具（19 主名 + 5 别名；实际 ${names.length}）`)
         for (const added of ['wb_list', 'wb_lineage', 'wb_draft_write', 'wb_draft_read', 'wb_move', 'wb_graph_link', 'wb_export_book', 'wb_export_mindmap', 'wb_export_graph', 'wb_status']) {
           t.includes(names, added, `${added} 已注册`)
         }
@@ -142,13 +142,13 @@ export const suite = {
 
         const registered = plugin.order.slice().sort()
         const primary = catalog.map((entry) => entry.tool)
-        t.eq(primary.length, 18, `主名工具 18 个（实际 ${primary.length}）`)
+        t.eq(primary.length, 19, `主名工具 19 个（实际 ${primary.length}）`)
         for (const name of primary) t.includes(registered, name, `主名已注册：${name}`)
-        t.eq(registered.length, 23, `共 23 个（18 主名 + 5 别名；实际 ${registered.length}）`)
+        t.eq(registered.length, 24, `共 24 个（19 主名 + 5 别名；实际 ${registered.length}）`)
 
         // 分组计数：读 5 / 写 3 / 维护 5 / 生成 5
         const grouped = catalogByCategory()
-        t.eq(grouped.map((g) => g.tools.length), [5, 3, 5, 5], '四类数量：读 5 / 写 3 / 维护 5 / 生成 5')
+        t.eq(grouped.map((g) => g.tools.length), [6, 3, 5, 5], '四类数量：读 6 / 写 3 / 维护 5 / 生成 5')
 
         // 归类硬标准：wb_write 只写内容（含 append），结构操作在 wb_move
         const writeEntry = catalog.find((entry) => entry.tool === 'wb_write')
@@ -193,15 +193,59 @@ export const suite = {
         const res = await handlePanelRequest({ method: 'POST', body: { action: 'catalog', cwd: ws.cwd, sessionId: ws.sessionId }, config })
         const data = res.body.result ?? res.body.data ?? {}
         t.eq(res.body.ok, true, '面板 catalog 动作可用')
-        t.eq(data.categories?.map((g) => g.tools.length), [5, 3, 5, 5], '面板拿到的分组与分类表一致')
+        t.eq(data.categories?.map((g) => g.tools.length), [6, 3, 5, 5], '面板拿到的分组与分类表一致')
         t.eq(Object.keys(data.panelTool ?? {}).length, panelKeys.length, '面板拿到的工具映射与表一致')
-        t.eq(data.tools?.length, 18, '面板拿到的工具清单是 18 个主名')
+        t.eq(data.tools?.length, 19, '面板拿到的工具清单是 19 个主名')
       } finally {
         ws.cleanup()
       }
     }
 
 
+
+    /* ── 按需提炼的极简知识图谱注入（wb_brief，2026-11-27） ── */
+    {
+      const ws = await makeWorkspace({ name: 'tools-brief' })
+      try {
+        // wb_graph_link 走能力开关 graph（默认关）：不打开就建不了边，也就测不到"关系行"
+        const logs = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志')
+        fs.mkdirSync(logs, { recursive: true })
+        fs.writeFileSync(path.join(logs, 'features.json'), JSON.stringify({ read: true, write: true, graph: true }), 'utf8')
+        const plugin = await bootPlugin({ dataDir: ws.dataDir })
+        const at = { cwd: ws.cwd, sessionId: ws.sessionId }
+        const a = await plugin.call('wb_write', { action: 'create', target: { category: 'species', name: '李四' }, markdown: docText({ title: '李四', detail: '张三唯一的徒弟，正在寻找治伤灵药。' }), reason: '建' }, at)
+        const b = await plugin.call('wb_write', { action: 'create', target: { category: 'species', name: '张三' }, markdown: docText({ title: '张三', detail: '退役剑客，带着一把拔不出的黑铁断剑。' }), reason: '建' }, at)
+        await plugin.call('wb_graph_link', { action: 'link', source: { sid: b.data.sid }, target: { sid: a.data.sid }, relation: { core: 'part-of', label: '师徒' }, reason: '关系' }, at)
+
+        // ① 场景 → 只点名了李四，但一跳邻居把师徒关系里的张三带进来
+        const brief = await plugin.call('wb_brief', { scene: '李四求药救师傅', budgetTokens: 400 }, at)
+        t.eq(brief.ok, true, `wb_brief 可用${brief.ok ? '' : `：${brief.message}`}`)
+        t.includes(brief.data.text, '李四', '注入块含被点名的节点')
+        t.includes(brief.data.text, '张三', '注入块含一跳邻居（关系带进来的）')
+        t.includes(brief.data.text, '--[part-of:师徒]-->', '注入块含关系行（关系 + 标签）')
+        t.match(brief.data.text, /\[00-01-\d+-[A-Z0-9]{6}\]/, '每行带可回收的 UID（displayId）')
+        t.ok(brief.data.tokens > 0 && brief.data.tokens <= brief.data.budgetTokens, `token 在预算内（${brief.data.tokens}/${brief.data.budgetTokens}）`)
+        t.eq(Array.isArray(brief.data.rules) && brief.data.rules.length >= 2, true, '回执带"细节必须 wb_read"的强制规则')
+
+        // ② depth=0 → 只给点名的，不带邻居
+        const seedOnly = await plugin.call('wb_brief', { names: ['李四'], depth: 0 }, at)
+        t.eq(seedOnly.data.nodes.length, 1, 'depth=0 只注入点名的节点')
+        t.ok(!seedOnly.data.text.includes('张三'), 'depth=0 不带邻居')
+
+        // ③ 紧预算 → 必须真的裁剪（先砍关系）
+        const tight = await plugin.call('wb_brief', { names: ['李四', '张三'], budgetTokens: 20 }, at)
+        const droppedAny = tight.data.dropped.edges + tight.data.dropped.briefs + tight.data.dropped.nodes
+        t.ok(droppedAny > 0, `紧预算必须裁剪（dropped=${JSON.stringify(tight.data.dropped)}）`)
+        t.ok(tight.data.tokens <= 20, `裁剪后落在预算内（${tight.data.tokens}）`)
+
+        // ④ 找不到 → NOT_FOUND 并给候选，而不是给一段空注入
+        const miss = await plugin.call('wb_brief', { scene: '完全无关的词组xyz' }, at)
+        t.eq(miss.code, 'NOT_FOUND', '找不到相关设定时明确报错（不给空注入）')
+        t.ok(Array.isArray(miss.data?.candidates) && miss.data.candidates.length >= 2, 'NOT_FOUND 带候选清单')
+      } finally {
+        ws.cleanup()
+      }
+    }
 
     /* ── 面板 = 工具（同一出口）与旧名别名等价（2026-11-27 用户要求） ── */
     {

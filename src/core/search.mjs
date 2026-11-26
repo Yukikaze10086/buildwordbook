@@ -58,6 +58,12 @@ function searchContent(context, { q, category, limit, snippetChars }) {
     for (const [index, block] of blocks.entries()) {
       const parsedBlock = parsedBlocks[index]
       const fields = {
+        /**
+         * **名称**也必须参与正文检索（2026-11-27 修）：以前只搜四个字段，
+         * 于是 `wb_search{q:"张三"}` 搜不到「张三」这条 —— 名字明明就在第一行。
+         * 用户与 agent 的第一直觉都是"按名字搜"，这条必须成立。
+         */
+        名称: block.title ?? '',
         简介: parsedBlock?.summary ?? '',
         详情: parsedBlock?.detail ?? '',
         用户原文: parsedBlock?.sourceBlock ?? '',
