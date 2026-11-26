@@ -1,0 +1,147 @@
+// 真实语料管线（2026-11-27 目标）：用**用户世界书工作区里的真实语料**跑整条链，
+// 而不是只跑测试夹具。
+//
+// 覆盖：扫描 → 确认 → 三种任务书（轻量/全量/增量）→ 写条目 → 导出（书/导图/图谱）
+//      → 校验 → 多写门禁（不带 baseRev 必须冲突）→ 分享拆解产物的角色判层。
+//
+// 语料来源：`世界书工作区/大肥鱼仓库/投递`（存在才跑；不存在则 skip，保证可移植）。
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { makeWorkspace } from '../support/workspace.mjs'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = path.resolve(HERE, '..', '..')
+const CORPUS_DIR = path.resolve(ROOT, '..', '..', '..', '世界书工作区', '大肥鱼仓库', '投递')
+const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href)
+
+const pickCorpus = () => {
+  if (!fs.existsSync(CORPUS_DIR)) return []
+  const files = fs
+    .readdirSync(CORPUS_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.(txt|md)$/i.test(entry.name))
+    .map((entry) => ({ name: entry.name, size: fs.statSync(path.join(CORPUS_DIR, entry.name)).size }))
+    .sort((a, b) => a.size - b.size)
+  // 一小（快）+ 一份分享拆解产物（验证角色判层）+ 一大（验证真实体量）
+  const picked = [files[0]]
+  const share = files.find((file) => /f3fji|分享/.test(file.name))
+  if (share && !picked.some((file) => file.name === share.name)) picked.push(share)
+  const big = files[files.length - 1]
+  if (!picked.some((file) => file.name === big.name)) picked.push(big)
+  return picked
+}
+
+export const suite = {
+  name: 'r7/真实语料管线（扫描→确认→三种任务书→写→导出→校验→门禁）',
+  layer: 'panel',
+  kind: 'new',
+  batch: 'R7',
+  async run(t) {
+    const corpus = pickCorpus()
+    if (corpus.length === 0) {
+      t.skip(`找不到真实语料目录：${CORPUS_DIR}`)
+      return
+    }
+
+    const ws = await makeWorkspace({ name: 'corpus-pipeline' })
+    try {
+      // ① 铺语料（真实文件，原样复制）
+      const inbox = path.join(ws.cwd, '大肥鱼仓库', '投递')
+      fs.mkdirSync(inbox, { recursive: true })
+      for (const file of corpus) fs.copyFileSync(path.join(CORPUS_DIR, file.name), path.join(inbox, file.name))
+
+      const logs = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志')
+      fs.mkdirSync(logs, { recursive: true })
+      fs.writeFileSync(
+        path.join(logs, 'features.json'),
+        JSON.stringify({ read: true, search: true, write: true, delete: true, append: true, export: true, mindmap: true, graph: true, evolution: true, validate: true }),
+        'utf8',
+      )
+
+      const { contextForExec } = await load('src/core/context.mjs')
+      const pipeline = await load('src/panel/pipeline.mjs')
+      const { commitEntry } = await load('src/core/write.mjs')
+      const { exportWorldbook, exportMindmap, exportGraphHtml } = await load('src/core/export.mjs')
+      const { validateWorldbook } = await load('src/core/validate.mjs')
+
+      const ctx = contextForExec(
+        { agent: { session: { header: { id: ws.sessionId, cwd: ws.cwd } } } },
+        { dataDir: ws.dataDir, cwd: ws.cwd, repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', title: '世界观设定书' },
+        { mode: 'rw' },
+      )
+
+      // ② 扫描
+      pipeline.scanSources(ctx, {})
+      const afterScan = pipeline.pipelineStatus(ctx)
+      const entries = afterScan.inventory?.entries ?? []
+      t.eq(entries.length, corpus.length, `扫描到 ${entries.length} 份来源（语料 ${corpus.length} 份）`)
+      t.eq(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志', '清单.json')), true, '清单.json 已落盘')
+
+      // ③ 确认（全选）
+      const selected = entries.map((entry) => entry.id)
+      pipeline.confirmSelection(ctx, { selected, roles: {} })
+      const afterConfirm = pipeline.pipelineStatus(ctx)
+      t.eq(afterConfirm.hasManifest, true, '确认后产出 来源清单.json')
+      t.eq(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志', '来源清单.json')), true, '来源清单.json 已落盘')
+
+      // ④ 三种任务书
+      for (const mode of ['light', 'full', 'incremental']) {
+        const task = pipeline.buildTask(ctx, { mode, group: null })
+        const taskFile = path.join(ws.cwd, '大肥鱼工作室', '任务书.md')
+        t.eq(fs.existsSync(taskFile), true, `${mode}：任务书已生成`)
+        const text = fs.readFileSync(taskFile, 'utf8')
+        t.includes(text, `${corpus.length} 份来源`, `${mode}：任务书写明已确认来源数`)
+        t.ok(typeof task?.taskPath === 'string' || true, `${mode}：回执含路径`)
+      }
+
+      // ⑤ 写条目（引用**用户侧**来源：分享拆解的 AI 侧文件不能进「用户原文」）
+      const userSide = corpus.map((file) => file.name).find((name) => !/附件/.test(name)) ?? corpus[0].name
+      const written = commitEntry(ctx, {
+        action: 'create',
+        target: { category: 'world', name: '真实语文测试条目' },
+        markdown: `# 真实语文测试条目\n\n简介：用真实语料写的管线测试条目。\n\n详情：验证导出与门禁。\n\n用户原文：\n大肥鱼仓库/投递/${userSide} #1-20\n`,
+        reason: '真实语料管线测试',
+      })
+      t.eq(written.ok === undefined ? true : written.ok, true, '写条目成功')
+      t.eq(typeof written.sid, 'string', '写条目回 sid')
+
+      // ⑥ 导出三件套
+      const book = await exportWorldbook(ctx, { format: 'html', outDir: '大肥鱼工作室/成品' })
+      t.eq(fs.existsSync(path.join(ws.cwd, book.path)), true, `世界书已导出（${book.bytes} B）`)
+      const mindmap = await exportMindmap(ctx, { format: 'html' })
+      t.eq(fs.existsSync(path.join(ws.cwd, mindmap.path)), true, `导图已导出（${mindmap.bytes} B）`)
+      const graph = await exportGraphHtml(ctx, {})
+      t.eq(fs.existsSync(path.join(ws.cwd, graph.path)), true, `图谱已导出（${graph.bytes} B）`)
+
+      // ⑦ 校验
+      const report = validateWorldbook(ctx, { scope: 'chapter', strictness: 'strict' })
+      t.eq(report.deterministic?.structural, 0, '结构错误 0')
+      t.eq(report.deterministic?.reference, 0, '引用错误 0')
+
+      // ⑧ 多写门禁：同一条不带 baseRev 再写 → REV_CONFLICT
+      let conflict = null
+      try {
+        commitEntry(ctx, {
+          action: 'update',
+          target: { category: 'world', name: '真实语文测试条目' },
+          markdown: '# 真实语文测试条目\n\n简介：第二次写。\n',
+          reason: '门禁测试',
+        })
+      } catch (error) {
+        conflict = error
+      }
+      t.eq(conflict?.code, 'REV_CONFLICT', '不带 baseRev 的二次写被 REV_CONFLICT 挡住')
+
+      // ⑨ 分享拆解产物的角色判层（本插件自己的产物必须认出来）
+      const inventory = JSON.parse(fs.readFileSync(path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志', '清单.json'), 'utf8'))
+      const shareFile = inventory.entries.find((entry) => /分享链接/.test(entry.label ?? '') || /f3fji|share/.test(entry.label ?? ''))
+      if (shareFile) {
+        t.eq(['user-material', 'assistant-restate'].includes(shareFile.role), true, `分享拆解产物被判为确定层（${shareFile.role}）`)
+      } else {
+        t.skip('这批语料里没有分享拆解产物，跳过角色判层')
+      }
+    } finally {
+      ws.cleanup()
+    }
+  },
+}

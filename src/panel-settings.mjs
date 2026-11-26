@@ -1508,6 +1508,29 @@ function profileFile(filePath) {
     return base
   }
 
+  /**
+   * 判据一之二：**本插件自己的分享拆解产物**（2026-11-27 修）。
+   *
+   * 拆解器会把每一轮写成 `## #turn N [用户]` / `[AI]`，并在首行写
+   * `# 分享链接（用户轮）` / `# 分享链接附件（AI 正文与推理）`。
+   * 这些结构是**我们生成的**，不是"AI 写作风格"——旧判据三只看 Markdown 密度，
+   * 于是把用户轮文件（15 个标题、0 个列表，密度 3.7）判成了 assistant-restate（AI 侧），
+   * 用户确认后导出被权威性门禁挡住（真机上就是这么暴露的）。
+   * 现在先认这两个标记，命中即 high 置信度返回，不再走密度推断。
+   */
+  if (/^#\s*分享链接（用户轮）/m.test(body) || /^##\s*#turn\s+\d+\s*\[用户\]/m.test(body)) {
+    base.suspected = SUSPECT.USER_MATERIAL
+    base.confidence = 'high'
+    reasons.push('本插件的分享拆解产物（用户轮）：首行/轮次标记为「用户轮」或 [用户]')
+    return base
+  }
+  if (/^#\s*分享链接附件/m.test(body) || /^##\s*#turn\s+\d+\s*\[AI\]/m.test(body)) {
+    base.suspected = SUSPECT.ASSISTANT_RESTATE
+    base.confidence = 'high'
+    reasons.push('本插件的分享拆解产物（AI 侧）：首行/轮次标记为「分享链接附件」或 [AI]')
+    return base
+  }
+
   // 判据二：命名约定（待用户确认）
   if (/-附件(\.|$)/.test(name)) {
     base.suspected = SUSPECT.ASSISTANT_RESTATE
@@ -1515,12 +1538,13 @@ function profileFile(filePath) {
     reasons.push('文件名以「-附件」结尾，按命名约定疑似 AI 扩写产物')
   }
 
-  // 判据三：Markdown 结构密度（AI 生成文本的典型特征）
+  // 判据三：Markdown 结构密度（AI 生成文本的弱特征）。
+  // 阈值从 3 提到 8：3/100 行几乎等于"正常分段的文章"，旧阈值把大量人工素材判成了 AI。
   const mdHeadings = (body.match(/^#{1,6}\s+\S/gm) ?? []).length
   const mdBullets = (body.match(/^\s*[-*]\s+\S/gm) ?? []).length
   const lineCount = base.lines || 1
   const mdDensity = ((mdHeadings + mdBullets) / lineCount) * 100
-  if (mdDensity > 3) {
+  if (mdDensity > 8) {
     reasons.push(`Markdown 结构密度 ${mdDensity.toFixed(1)}/100 行（${mdHeadings} 标题 + ${mdBullets} 列表项），偏 AI 生成特征`)
     if (base.suspected === SUSPECT.UNKNOWN) {
       base.suspected = SUSPECT.ASSISTANT_RESTATE
