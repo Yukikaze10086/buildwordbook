@@ -809,7 +809,7 @@ export async function handlePanelRequest({ method = 'GET', body = {}, request = 
       const pipeContext = buildContext({ cwd: pipeCwd, body, request, config, mode: 'rw' })
       const data =
         pipelineAction === 'scan'
-          ? scanSources(pipeContext)
+          ? scanSources(pipeContext, body)
           : pipelineAction === 'confirm'
             ? confirmSelection(pipeContext, body)
             : pipelineAction === 'task'

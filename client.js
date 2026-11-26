@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-25.34'
+    const CLIENT_BUILD = '2026-11-25.35'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -96,6 +96,20 @@ window.__ModuleLoader__.load({
     const COPY_PROMPT = 'prompt'
 /** 2026-11-26：产出区的「设定校验」卡复制的那段指令 */
 const COPY_VERIFY = 'verify'
+/**
+ * 面板设置存在浏览器里（localStorage）—— 它是**权威**。
+ * 需要服务端配合的请求（生成任务书 / 扫描 / 导入）都把它带上，服务端按这份口径干活。
+ */
+const LOCAL_SETTINGS_KEY = 'dsh-worldbook:settings'
+function readLocalSettings() {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage?.getItem?.(LOCAL_SETTINGS_KEY) : null
+    const parsed = raw ? JSON.parse(raw) : null
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
 
     /**
      * 来源角色（与 Host 侧 src/manifest.mjs 的 SOURCE_ROLES 一一对应）。
@@ -1376,6 +1390,32 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const liveSession = domSessionId(elRef.current)
 
       const [state, setState] = React.useState({ busy: null, error: null, phase: 'idle', result: null })
+      /**
+       * 面板设置**本地权威**（localStorage）。服务端那份只是"给 agent 看的口径来源"，
+       * 这里存的是用户点出来的真实偏好 —— 立刻生效、刷新/重启都还在。
+       */
+      const [localSettings, setLocalSettings] = React.useState(() => {
+        try {
+          const raw = window.localStorage?.getItem?.(LOCAL_SETTINGS_KEY)
+          const parsed = raw ? JSON.parse(raw) : null
+          return parsed && typeof parsed === 'object' ? parsed : {}
+        } catch {
+          return {}
+        }
+      })
+      /** 最近一次服务端同步的结果（设置页诊断行用它说明"到底存没存上"） */
+      const [syncInfo, setSyncInfo] = React.useState(null)
+      const patchLocalSettings = React.useCallback((patch) => {
+        setLocalSettings((prev) => {
+          const next = { ...prev, ...patch }
+          try {
+            window.localStorage?.setItem?.(LOCAL_SETTINGS_KEY, JSON.stringify(next))
+          } catch {
+            /* 存不进就只保留内存里的（不影响这次会话） */
+          }
+          return next
+        })
+      }, [])
       const [checked, setChecked] = React.useState({})
       /** 清单里每条来源的角色（可改；提交确认时写回来源清单） */
       const [roles, setRoles] = React.useState({})
@@ -2658,8 +2698,12 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
          */
         const sectionHead = (key, text) => h('div', { className: 'wb-ddGroupLabel', key, style: { marginTop: '10px', marginBottom: '2px' } }, text)
 
-        const panelSettings = result.settings ?? {}
-        const savePanelSetting = async (patch, revert = null) => {
+        /**
+         * 生效中的设置 = 服务端给的默认值 ∪ 浏览器里存的偏好。
+         * 这样即使服务端那份因为路径/权限没写成，界面上的开关也永远是"你点过的样子"。
+         */
+        const panelSettings = { ...(result.settings ?? {}), ...localSettings }
+        const savePanelSetting = async (patch, revert = null, options = {}) => {
           const data = await send('settings', { patch })
           const p = pickPayload(data) ?? data ?? {}
           if (data?.ok === false || p?.ok === false) {
@@ -2668,12 +2712,13 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             const hint = p.hint ?? data?.hint ?? ''
             // 乐观更新必须回滚：否则界面上是"已打开"，盘上其实没存
             if (typeof revert === 'function') revert()
-            setNotice(`设置没保存：${why}${hint ? ` —— ${hint}` : ''}`)
+            setSyncInfo({ ok: false, at: new Date().toISOString(), message: why })
+            if (!options.quiet) setNotice(`设置没保存：${why}${hint ? ` —— ${hint}` : ''}`)
             return
           }
           if (Array.isArray(p.rejected) && p.rejected.length > 0) {
             if (typeof revert === 'function') revert()
-            setNotice(`这几项没生效：${p.rejected.join('、')}`)
+            if (!options.quiet) setNotice(`这几项没生效：${p.rejected.join('、')}`)
             return
           }
           setState((s) =>
@@ -2681,7 +2726,9 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               ? { ...s, result: mergeResult(s.result, { settings: p.settings ?? {}, features: p.features }) }
               : { ...s, result: mergeResult(s.result, { settings: p.settings ?? {} }) },
           )
-          setNotice(`已保存：${(p.changed ?? []).join('、') || '无变化'}`)
+          // quiet = 面板设置（本地已保存，不需要"已保存/无变化"这种噪音）
+          setSyncInfo({ ok: true, at: new Date().toISOString(), changed: p.changed ?? [], file: p.file ?? null })
+          if (!options.quiet) setNotice(`已保存：${(p.changed ?? []).join('、') || '无变化'}`)
         }
 
         /**
@@ -2690,10 +2737,10 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
          *   2) 再落盘；失败/被拒就翻回去并提示（不然是"假状态"）。
          */
         const flip = (field, next) => {
-          const apply = (value) =>
-            setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), [field]: value } } }))
-          apply(next)
-          void savePanelSetting({ [field]: next }, () => apply(!next))
+          // ① 先落本地（立即生效、刷新也在）—— 这是权威
+          patchLocalSettings({ [field]: next })
+          // ② 再尽力同步给服务端（任务书要用；失败不回滚，本地已经记住了）
+          void savePanelSetting({ [field]: next }, null, { quiet: true })
         }
         /** 兼容旧写法：存一个布尔开关 */
         const setBool = (key, value) => flip(key, value)
@@ -2758,8 +2805,10 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           .find(Boolean)
         return (first ? first.slice(0, 20) : '') || `提示词 ${savedPrompts.length + 1}`
       }
-      const savePromptAll = (text, prompts, activeId) =>
-        void savePanelSetting({ prompt: text, promptTags, prompts, activePromptId: activeId })
+      const savePromptAll = (text, prompts, activeId) => {
+        patchLocalSettings({ prompt: text, promptTags, prompts, activePromptId: activeId })
+        void savePanelSetting({ prompt: text, promptTags, prompts, activePromptId: activeId }, null, { quiet: true })
+      }
 
       const promptCard = h(
         Card,
@@ -3273,6 +3322,22 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 )
               : null,
             notice ? h('div', { className: 'wb-warn', key: 'notice' }, notice) : null,
+            /**
+             * 诊断行（2026-11-26）：设置现在是**浏览器本地权威**，服务端只做尽力同步。
+             * 这行把三件事写清楚，省得再来回猜：构建号 / 本地存了几项 / 上次同步结果。
+             */
+            h(
+              'p',
+              { className: 'wb-hint', key: 'diag', style: { margin: '0 0 6px' } },
+              `build ${CLIENT_BUILD}　·　本地面板设置：已存 ${Object.keys(localSettings).length} 项（浏览器，立即生效、刷新也在）` +
+                `　·　服务端同步：${
+                  !syncInfo
+                    ? '还没同步过'
+                    : syncInfo.ok
+                      ? `成功（${syncInfo.at.slice(11, 19)}，变更 ${syncInfo.changed.length} 项）`
+                      : `失败（${syncInfo.message}）`
+                }`,
+            ),
             cards,
           ),
           askModal,
@@ -3444,7 +3509,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           .filter((g) => g.files.length > 0)
           .map((g) => ({ name: (g.name || `新建语料组${g.id}`).trim(), files: g.files.map((f) => ({ name: f.name, data: f.data })) }))
         const links = importLinks.filter((l) => l.url.trim()).map((l) => ({ url: l.url.trim(), name: l.name.trim(), group: l.group || undefined }))
-        const data = await send('import', { groups, links })
+        const data = await send('import', { groups, links, settingsOverride: readLocalSettings() })
         setImportBusy(null)
         const p = pickPayload(data) ?? data ?? {}
         if (data?.ok === false || p?.ok === false) {
@@ -3500,7 +3565,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
 
       /** 生成清单：扫 大肥鱼仓库/ → 清单（含引用次数、新增/历史、体量与价格）。 */
       const runScan = async () => {
-        const data = await run('scan')
+        const data = await run('scan', { settingsOverride: readLocalSettings() })
         const p = pickPayload(data) ?? {}
         if (p.ok === false || data?.ok === false) {
           setNotice(`生成清单失败：${p.error ?? data?.message ?? '未知原因'}`)
@@ -3818,7 +3883,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const runGroupOptions = groupList.length ? groupList : [{ gid: currentGid ?? '00', name: result.group?.name ?? '默认组' }]
 
       const generateInstruction = async (mode) => {
-        const data = await run('task', { mode, group: runGroup ?? currentGid ?? undefined })
+        /**
+         * 把**面板本地设置**随任务书一起送过去：设置以浏览器为准，
+         * 服务端只负责"按这份口径合成任务书"，不再依赖它自己的设置文件写没写成。
+         */
+        const data = await run('task', { mode, group: runGroup ?? currentGid ?? undefined, settingsOverride: readLocalSettings() })
         const p = pickPayload(data) ?? {}
         if (p.ok === false || data?.ok === false) {
           setNotice(`生成指令失败：${p.error ?? p.hint ?? data?.message ?? '未知原因'}`)

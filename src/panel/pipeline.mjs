@@ -205,7 +205,7 @@ function groupOfUrl(context, url, groupMap) {
  *   · `refEntries` —— 现有 `设定条目/*.txt` 里「用户原文」定位符命中它的**篇数**
  *   · `refLocators`—— 命中次数（同一篇里出现两次算 2）
  */
-export function scanSources(context) {
+export function scanSources(context, input = {}) {
   const paths = pipelinePaths(context.paths)
   const discovery = discoverCorpus(context.cwd)
   const groupMap = loadGroupMap(paths.groupMap)
@@ -566,7 +566,20 @@ export const MODE_LABEL = Object.freeze({
  * - 全量：按设计意图走完全部步骤（含已开启的高级功能：图谱 / 演变时间线）
  * - 增量：只更新受影响条目；**本地没有对应产物时自动按全量执行**（当场判定并在回执里写明）
  */
-export function buildTask(context, { mode = 'full', group = null } = {}) {
+/**
+ * 面板设置**以浏览器为准**（2026-11-26 用户裁决）：面板把 localStorage 里那份随请求带上来，
+ * 这里把它叠加在服务端默认值之上。只认字面量类型，坏数据一律忽略（不让面板把它搞崩）。
+ */
+export function applySettingsOverride(base, override) {
+  if (!override || typeof override !== 'object') return base
+  const out = { ...base }
+  for (const [key, value] of Object.entries(override)) {
+    if (typeof value === 'boolean' || typeof value === 'string' || Array.isArray(value)) out[key] = value
+  }
+  return out
+}
+
+export function buildTask(context, { mode = 'full', group = null, settingsOverride = null } = {}) {
   const normalized = String(mode ?? 'full')
   if (!RUN_MODES.includes(normalized)) {
     throw wbError(CODES.INVALID_CONTENT, `mode 只能是 light / full / incremental，收到：${normalized}`, {
@@ -574,7 +587,7 @@ export function buildTask(context, { mode = 'full', group = null } = {}) {
     })
   }
   const paths = pipelinePaths(context.paths)
-  const panelSettings = loadPanelSettings(context.paths).settings
+  const panelSettings = applySettingsOverride(loadPanelSettings(context.paths).settings, settingsOverride)
   const manifest = readJson(paths.manifest)
   if (!manifest || !Array.isArray(manifest.sources) || manifest.sources.length === 0) {
     throw wbError(CODES.INVALID_CONTENT, '还没有确认过的来源清单，先点「生成清单 → 提交确认」。', {
@@ -668,6 +681,19 @@ function renderInstruction({ context, mode, manifest, groupMap, entries, hasProd
   const groupLines = Object.entries(groupMap.groups ?? {}).map(
     ([gid, group]) => `- 组 ${gid}（${group.name ?? ''}）：${(group.files ?? []).length} 份来源`,
   )
+  /**
+   * 「全量」第 5 步只写**真正开着**的高级能力（2026-11-26）。
+   * 以前这里是一句无条件的"高级功能开着的话…"，于是关了图谱/演变史，任务书里照样出现
+   * wb_graph —— 面板上关了、agent 照做，口径自相矛盾。
+   */
+  const advancedSteps = []
+  if (settings.graph === true) advancedSteps.push('建关系并出图谱（`wb_graph{action:"link"}` → `wb_graph{action:"export"}`）')
+  if (settings.evolution === true) advancedSteps.push('出演变时间线（`wb_evolution{sid}`）')
+  if (settings.strictValidate === true) advancedSteps.push('严格校验并按工单修到 0 错（`wb_validate{scope:"chapter"}`）')
+  const doneLine = advancedSteps.length
+    ? `5. 本次开启的高级能力：${advancedSteps.join('；')}。`
+    : '5. 本次没有开启任何高级功能（图谱 / 演变史 / 精确校验都关着），做完第 4 步就结束。'
+
   const head = [
     `# 世界书任务书 · ${MODE_LABEL[mode]}`,
     '',
@@ -711,7 +737,7 @@ function renderInstruction({ context, mode, manifest, groupMap, entries, hasProd
       '2. 逐条写：新条目 `wb_write{action:"create"}`；改既有条目必须带 `baseRev`；每条都要写人话 `reason`。',
       '3. 写到 0 错：`wb_validate{scope:"chapter", strictness:"strict"}`，按 `workOrder` 逐条修。',
       '4. 出成品：`wb_export{format:"html", outDir:"大肥鱼工作室/成品"}`（导图 / 图谱 / 时间线要不要出，看上面「本次口径」）。',
-      '5. 高级功能开着的话继续做：`wb_graph{action:"link",…}` 建关系、`wb_graph{action:"export"}`、`wb_evolution{sid}`。',
+      doneLine,
     )
   } else {
     head.push(
@@ -949,7 +975,8 @@ export async function importSources(context, input = {}) {
   // 拆出来的两个 txt 却落在别的组里，清单上看起来像凭空多出两份来源。
   const shareLinks = importedLinks.filter((link) => SHARE_URL_RE.test(link.url))
   if (shareLinks.length > 0) {
-    const panelSettings = loadPanelSettings(context.paths).settings
+    // 面板本地设置优先（用户裁决：设置以浏览器为准）；服务端文件只作兜底
+    const panelSettings = applySettingsOverride(loadPanelSettings(context.paths).settings, input?.settingsOverride)
     const splitLinks = panelSettings?.splitLinks
     if (splitLinks === false) {
       split.skipped = true

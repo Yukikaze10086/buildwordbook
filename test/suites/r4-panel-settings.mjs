@@ -121,6 +121,23 @@ export const suite = {
         const md2 = fs.readFileSync(ws.paths.task, 'utf8')
         t.includes(md2, '不要求**溯源', '关掉「引用用户原文」后口径随之改变')
 
+        /**
+         * 设置**以面板（浏览器）为准**（2026-11-26 用户裁决）：
+         * 面板把 localStorage 那份随请求带上来，服务端按它合成任务书 ——
+         * 即使服务端设置文件没写成 / 写的是旧值，口径也必须跟着面板走。
+         */
+        await post({ action: 'settings', patch: { mindmap: false, graph: true, useUserSource: true } })
+        const withOverride = await post({
+          action: 'task',
+          mode: 'full',
+          settingsOverride: { mindmap: true, graph: false, useUserSource: false },
+        })
+        t.eq(withOverride.body.result?.ok, true, '带 settingsOverride 也能生成任务书')
+        const mdOverride = fs.readFileSync(ws.paths.task, 'utf8')
+        t.includes(mdOverride, 'wb_mindmap', '面板说开导图 → 任务书里有导图步骤（覆盖服务端设置）')
+        t.ok(!mdOverride.includes('wb_graph'), '面板说关图谱 → 任务书里没有图谱步骤')
+        t.includes(mdOverride, '不要求**溯源', '面板说关溯源 → 任务书口径跟着改')
+
         // 提示词清空 → 回默认提示词
         await post({ action: 'settings', patch: { prompt: '', promptTags: [] } })
         await post({ action: 'task', mode: 'full' })

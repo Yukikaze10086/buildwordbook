@@ -723,7 +723,9 @@ export const suite = {
       t.eq(source.includes('applyWorkspace('), false, '不再有手选工作区的实现（applyWorkspace 已删）')
       t.eq(source.includes('cwdExplicit: true'), false, '客户端不再自报 cwdExplicit（工作区只由 Host 解析）')
       t.eq(source.includes('wb-headWrap'), false, '不再有工作区选择条（wb-headWrap 已删）')
-      t.eq(/localStorage\?\.setItem|localStorage\.setItem/.test(source), false, '客户端不再往 localStorage 写工作区')
+      // 2026-11-26：面板设置改由 localStorage 存（用户裁决），但**工作区**绝不写进去
+      t.eq(/localStorage[\s\S]{0,80}workspace/i.test(source), false, '客户端不把工作区写进 localStorage（只存面板设置）')
+      t.includes(source, "'dsh-worldbook:settings'", '面板设置确实存在 localStorage（本地面板权威）')
       t.includes(source, 'void refresh() }, \'刷新\')', '「刷新」仍是重新对齐工作区的入口（2.0 手感）')
     }
 
@@ -982,9 +984,10 @@ export const suite = {
       /* ⑪ 2026-11-26 三处修复的守门 */
       // 预览整块已按用户要求删除（2026-11-26）
       t.eq(/预览：任务书里会写成什么/.test(source), false, '预览块彻底删除（含文案与残留）')
-      // 开关：乐观翻转 + 失败回滚
-      t.includes(source, 'savePanelSetting({ [field]: next }, () => apply(!next))', '开关先改界面再落盘，失败翻回去')
-      t.includes(source, 'if (typeof revert === \'function\') revert()', '保存失败会回滚界面状态')
+      // 开关：本地立即生效（权威）+ 服务端尽力同步；不再"失败翻回去"（那正是"闪一下又弹回"）
+      t.includes(source, 'patchLocalSettings({ [field]: next })', '开关先落本地（立即生效、刷新也在）')
+      t.includes(source, 'void savePanelSetting({ [field]: next }, null, { quiet: true })', '再静默同步给服务端，失败不影响界面')
+      t.eq(/apply\(!next\)/.test(source), false, '不再有失败翻回去的逻辑（本地是权威）')
       // 数据没加载到 → 明说"改动不会生效"
       t.includes(source, '面板数据还没加载到', '数据为空时给出明确横幅（不再假装一切正常）')
       // 注入片段缺失时给出原因，而不是空一片
