@@ -277,7 +277,14 @@ export function apply(ctx, config) {
   // connection 是可选服务：老版本 / 非 Web profile 没有它时，工具面照旧可用，面板缺席。
   if (typeof ctx.inject === 'function') {
     ctx.inject(['connection'], (scope) => {
-      CONFIG.panelRoute = { path: '/api/worldbook', registered: false, error: null, service: null }
+      CONFIG.panelRoute = {
+        path: '/api/worldbook',
+        registered: false,
+        error: null,
+        service: null,
+        /** 'source'（index.js + src/）还是 'bundle'（dist/index.mjs）—— A/B 排查用 */
+        entry: typeof __FACTORIES === 'undefined' ? 'source' : 'bundle',
+      }
       try {
         CONFIG.panelRoute.service = typeof scope?.connection?.fetch?.register === 'function' ? 'connection.fetch' : 'missing'
         scope.connection.fetch.register({

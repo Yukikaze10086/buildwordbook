@@ -17,7 +17,7 @@
     "dsh": ">=0.2.0"
   },
   "exports": {
-    ".": "./dist/index.mjs",
+    ".": "./index.js",
     "./client": "./client.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
@@ -68,5 +68,5 @@
       ]
     }
   },
-  "main": "./dist/index.mjs"
+  "main": "./index.js"
 }
