@@ -171,7 +171,16 @@ export function escalationFor({ sessionId, query, scope = 'entry' }) {
   return { level: 3, allowed: true, scope: 'files', readonly: true, hint: '主表里也没有：确认盘上确实没有这篇 txt 之后，再考虑自建条目。' }
 }
 
-export function resetEscalation(sessionId) {
+export function resetEscalation(sessionId, query = null) {
+  /**
+   * 命中一次就**清零这一条查询的阶梯**（W-13）：不然上次没搜到攒到 level 3，
+   * 用户改对名字之后再没搜到，会直接跳到"去盘上找文件"，而不是从"改写重试"开始。
+   * 传 query 只清这一条；不传则清整个会话（切工作区、重置面板时用）。
+   */
+  if (query !== null && query !== undefined) {
+    escalationWindow.delete(`${sessionId}:${query}`)
+    return
+  }
   for (const key of escalationWindow.keys()) if (!sessionId || key.startsWith(`${sessionId}:`)) escalationWindow.delete(key)
 }
 

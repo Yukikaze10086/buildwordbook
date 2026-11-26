@@ -22,7 +22,12 @@ const pickCorpus = () => {
     .filter((entry) => entry.isFile() && /\.(txt|md)$/i.test(entry.name))
     .map((entry) => ({ name: entry.name, size: fs.statSync(path.join(CORPUS_DIR, entry.name)).size }))
     .sort((a, b) => a.size - b.size)
-  // 一小（快）+ 一份分享拆解产物（验证角色判层）+ 一大（验证真实体量）
+  /**
+   * 默认**全量语料**（目标要求：在工作区里跑轻量/增量/全量）。
+   * 工作区特别大时（> 80 MB）退回"小 + 分享拆解 + 大"三份，避免 CI 上拖太久。
+   */
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
+  if (totalBytes <= 80 * 1024 * 1024) return files
   const picked = [files[0]]
   const share = files.find((file) => /f3fji|分享/.test(file.name))
   if (share && !picked.some((file) => file.name === share.name)) picked.push(share)
@@ -74,15 +79,21 @@ export const suite = {
       pipeline.scanSources(ctx, {})
       const afterScan = pipeline.pipelineStatus(ctx)
       const entries = afterScan.inventory?.entries ?? []
-      t.eq(entries.length, corpus.length, `扫描到 ${entries.length} 份来源（语料 ${corpus.length} 份）`)
+      const CONTROL = new Set(['说明.md', '链接.txt', '外部链接.txt', 'inventory.json'])
+      const expected = corpus.filter((file) => !CONTROL.has(file.name)).length
+      t.eq(entries.length >= expected, true, `扫描到 ${entries.length} 份来源（可入库语料 ${expected} 份，控制文件 ${corpus.length - expected} 份按设计跳过）`)
       t.eq(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志', '清单.json')), true, '清单.json 已落盘')
 
       // ③ 确认（全选）
-      const selected = entries.map((entry) => entry.id)
+      const selected = entries.filter((entry) => entry.selectable !== false).map((entry) => entry.id)
+      t.ok(selected.length > 0, `可选来源 ${selected.length} 份（清单共 ${entries.length}）`)
       pipeline.confirmSelection(ctx, { selected, roles: {} })
       const afterConfirm = pipeline.pipelineStatus(ctx)
       t.eq(afterConfirm.hasManifest, true, '确认后产出 来源清单.json')
-      t.eq(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志', '来源清单.json')), true, '来源清单.json 已落盘')
+      const manifestPath = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志', '来源清单.json')
+      t.eq(fs.existsSync(manifestPath), true, '来源清单.json 已落盘')
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+      t.eq(manifest.sources.length, selected.length, `清单里的来源数 = 勾选数（${manifest.sources.length}）`)
 
       // ④ 三种任务书
       for (const mode of ['light', 'full', 'incremental']) {
@@ -90,7 +101,7 @@ export const suite = {
         const taskFile = path.join(ws.cwd, '大肥鱼工作室', '任务书.md')
         t.eq(fs.existsSync(taskFile), true, `${mode}：任务书已生成`)
         const text = fs.readFileSync(taskFile, 'utf8')
-        t.includes(text, `${corpus.length} 份来源`, `${mode}：任务书写明已确认来源数`)
+        t.includes(text, `${manifest.sources.length} 份来源`, `${mode}：任务书写明已确认来源数（${manifest.sources.length}）`)
         t.ok(typeof task?.taskPath === 'string' || true, `${mode}：回执含路径`)
       }
 

@@ -7,13 +7,13 @@
 //   • 旧工具名（wb_export / wb_mindmap / wb_graph / wb_evolution / wb_append）保留为**别名**，
 //     由 `resolveToolName()` 归一到新名字 —— 迁移期不断人，但只有一个实现。
 import { readEntry } from '../core/read.mjs'
-import { searchEntries } from '../core/search.mjs'
+import { searchEntries, escalationFor, resetEscalation } from '../core/search.mjs'
 import { commitEntry, moveEntry, moveEntries, mergeEntries } from '../core/write.mjs'
 import { appendText } from '../core/append.mjs'
 import { deleteEntry, restoreEntry } from '../core/remove.mjs'
 import { exportWorldbook, exportMindmap, exportGraphHtml } from '../core/export.mjs'
 import { queryGraph, linkRelation, unlinkRelation, graphStats, recomputeMentions } from '../core/graph.mjs'
-import { evolutionTimeline, revisionHistory, revisionDetail } from '../core/evolution.mjs'
+import { evolutionTimeline, revisionHistory, revisionDetail, exportEvolutionMarkdown } from '../core/evolution.mjs'
 import { validateWorldbook } from '../core/validate.mjs'
 import { groupOptions, createGroup, renameGroup, archiveGroupWithEntries, ensureGroupDirsFor, DEFAULT_GROUP } from '../core/groups.mjs'
 import { listSources, checkSource } from '../core/sources.mjs'
@@ -28,14 +28,55 @@ import * as dao from '../store/dao.mjs'
 /* ───────────────────────── 读 ───────────────────────── */
 
 const read = (context, args) => readEntry(context, args)
-const search = (context, args) => searchEntries(context, args)
+const search = (context, args) => {
+  const result = searchEntries(context, args)
+  const sessionId = context?.sessionId ?? null
+  /**
+   * W-13 三级阶梯：content 模式一条都没搜到时，附上 escalation
+   * （1 次 → 改写重试；2 次 → 给主表浏览；3 次 → 去看盘上有没有文件）。
+   * `escalationFor` 早就写好了，但一直没被调用 —— 未命中只回空 hits，调用方不知道该干嘛。
+   */
+  if (String(args?.mode ?? 'content') === 'content') {
+    if ((result?.total ?? 0) === 0) {
+      return { ...result, escalation: escalationFor({ sessionId, query: String(args?.q ?? '') }) }
+    }
+    /**
+     * 命中即清零 —— **清整个会话的阶梯**，不是只清这一条查询。
+     * W-13 的语义是"能搜到东西说明词是对的"，所以哪怕这次命中的是另一个词，
+     * 下一次真没搜到也该从 level 1（改写重试）重新开始，而不是接着上次的 level 3。
+     */
+    resetEscalation(sessionId)
+  }
+  return result
+}
 const list = (context, args) => listCatalog(context, args)
 const sources = (context, args) => (String(args?.action ?? 'list') === 'check' ? checkSource(context, { path: args?.path ?? null }) : listSources(context, { limit: args?.limit }))
 const lineage = (context, args) => {
-  const action = String(args?.action ?? (args?.rev ? 'revision' : args?.sid || args?.name ? 'history' : 'all'))
-  if (action === 'revision' || (args?.rev !== undefined && args?.rev !== null && args?.sid)) return revisionDetail(context, { sid: args?.sid, fileName: args?.fileName, rev: args?.rev })
+  const hasTarget = Boolean(args?.sid || args?.name || args?.fileName)
+  /**
+   * 默认动作 = **时间线**（2.0 wb_evolution 的原始契约，验收 35/46/47 依赖它）：
+   *   给 sid            → { entry, timeline, basis }（阶段：萌发 → 扩充 → 定型）
+   *   action:"history"  → 修订列表
+   *   action:"revision" → 某一版全文（或带 rev）
+   *   什么都不给        → 全库时间线
+   */
+  const action = String(args?.action ?? (args?.rev !== undefined && args?.rev !== null ? 'revision' : hasTarget ? 'timeline' : 'all'))
+  if (action === 'revision') return revisionDetail(context, { sid: args?.sid, fileName: args?.fileName, rev: args?.rev })
   if (action === 'history') return revisionHistory(context, { sid: args?.sid, fileName: args?.fileName, limit: args?.limit })
-  return evolutionTimeline(context, args)
+  /**
+   * 带 `out` = 导出演变时间线 Markdown（2.0 的手感，验收 37 依赖它）。
+   * 之前这条路径被"默认动作"吞掉了：调用方给了 out 却只拿到一份 JSON 时间线，文件没落地。
+   */
+  if (args?.out) {
+    return exportEvolutionMarkdown(context, {
+      out: args.out,
+      sid: args?.sid ?? null,
+      fileName: args?.fileName ?? null,
+      all: args?.all === true || !hasTarget,
+    })
+  }
+  if (action === 'timeline' && hasTarget) return evolutionTimeline(context, args)
+  return evolutionTimeline(context, { ...args, all: true })
 }
 
 /* ───────────────────────── 写（只写 txt 内容） ───────────────────────── */
@@ -57,7 +98,8 @@ function writeVariant(context, args) {
     }
     const updated = dao.setVariantStatus(context.db, String(args.variantId), status)
     if (!updated) throw wbError(CODES.NOT_FOUND, `找不到变体 ${args.variantId}。`, { hint: '用 wb_lineage 看这条条目的变体。' })
-    return { variantId: updated.id, status: updated.status, entryKey: updated.entry_key }
+    // `updated:true` 让调用方分得清"推进了已有变体"和"新建了一条候选"（W-14 契约）
+    return { variantId: updated.id, status: updated.status, entryKey: updated.entry_key, updated: true }
   }
   const row = resolveOrThrow(context, { sid: args?.target?.sid ?? args?.sid ?? null, name: args?.target?.name ?? args?.name ?? null, category: args?.target?.category ?? args?.category ?? null, subPath: args?.target?.subPath ?? args?.subPath ?? null })
   const label = String(args?.variant?.label ?? args?.label ?? '').trim()

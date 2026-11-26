@@ -41,10 +41,19 @@ export function evolutionTimeline(context, { sid = null, name = null, category =
   }
   if (entryKeys.length === 0) throw wbError(CODES.NOT_FOUND, '这些条目还没有 entry_key（不在索引里）。')
 
+  /**
+   * 事件归属（2026-11-27）：全库时间线（all:true）以前只有 at / source / text，
+   * 多个条目混在一起时分不清"这件事是谁的" —— 等于不能用。现在每条事件都带 entry。
+   */
+  const entryOf = new Map()
+  for (const row of rows) if (row.entry_key) entryOf.set(row.entry_key, { sid: row.sid, name: row.name })
+
   const events = []
   for (const entryKey of entryKeys) {
+    const owner = entryOf.get(entryKey) ?? null
     for (const rev of dao.listRevisions(db, { entryKey, limit: 500 })) {
       events.push({
+        entry: owner,
         at: rev.at,
         stage: null,
         source: `台账 rev ${rev.rev}（${rev.actor}/${rev.action}）`,
@@ -55,6 +64,7 @@ export function evolutionTimeline(context, { sid = null, name = null, category =
     }
     for (const event of dao.listSourceEvents(db, { entryKey, limit: 500 })) {
       events.push({
+        entry: owner,
         at: event.at,
         stage: null,
         source: `来源引用（${KIND_LABEL[event.kind] ?? event.kind}${event.ref ? ` · ${event.ref}` : ''}）`,
@@ -162,7 +172,7 @@ export function exportEvolutionMarkdown(context, { out = null, ...rest } = {}) {
   const { timeline, basis } = evolutionTimeline(context, rest)
   const lines = ['# 演变时间线', '', `- 条目数：${basis.entries}`, `- 事件数：${timeline.length}（台账 ${basis.revisions} / 来源 ${basis.sourceEvents} / 变体 ${basis.variants}）`, '']
   for (const item of timeline) {
-    lines.push(`## ${item.stage} · ${item.at}`)
+    lines.push(`## ${item.entry?.name ? `${item.entry.name} · ` : ''}${item.stage} · ${item.at}`)
     lines.push(`- 来源：${item.source}`)
     if (item.field) lines.push(`- 字段：${item.field}`)
     if (item.text) lines.push(`- 说明：${item.text}`)

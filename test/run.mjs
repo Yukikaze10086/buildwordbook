@@ -153,6 +153,16 @@ async function main() {
 
   console.log('')
   console.log(`${totals.passed}/${totals.suites} 套件通过，${totals.assertions} 条断言，${totals.durationMs}ms`)
+  /**
+   * 把**非通过**的套件名字直接打出来（2026-11-27）。
+   * 教训：`error`（异常中断）与 `fail`（断言失败）是两种状态，只看 "fail>0" 会得到假绿 ——
+   * 有三个套件其实一直在抛异常，而汇总里只显示"套件通过 x/24"看不出来。
+   */
+  const notPassed = records.filter((record) => record.status !== 'pass')
+  if (notPassed.length > 0) {
+    console.log(`非通过套件（${notPassed.length}）：`)
+    for (const record of notPassed) console.log(`  · ${record.status} · ${record.name}`)
+  }
   console.log(`结果已写入 ${path.relative(ROOT, RESULTS_FILE)}`)
   if (failedSuites > 0) return 1
   return 0
