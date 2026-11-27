@@ -95,8 +95,11 @@ export const suite = {
     const docs = paneBlock('docsPane')
     t.includes(docs, 'wb-bar2Fill', '设定条目：目录控件独占整行（wb-bar2Fill）')
 
-    // ⑥ 顶部控件与页签平分整行
-    t.ok(/\.wb-bar>\.wb-btn\{flex:1 1 0/.test(src), '顶部按钮平分整行')
+    // ⑥ 顶部按钮**固定大小**（2026-11-27 用户修正：平分会把中文标签挤成残字）；页签仍平分
+    t.ok(/\.wb-bar>\.wb-btn\{flex:none/.test(src), '顶部按钮固定大小（不参与伸缩）')
+    t.ok(/\.wb-bar>\.wb-btn\{[^}]*white-space:nowrap/.test(src), '顶部按钮不换行（窄面板也不被压成两行）')
+    t.ok(/\.wb-bar>\.wb-title\{flex:1 1 auto/.test(src), '剩余宽度由标题吃掉（标题省略）')
+    t.eq(/\.wb-bar>\.wb-btn\{flex:1 1 0/.test(src), false, '不再平分整行')
     t.ok(/\.wb-tabs>\.wb-btn\{flex:1 1 0/.test(src), '四个页签平分整行')
   },
 }

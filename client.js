@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-27.46'
+    const CLIENT_BUILD = '2026-11-27.47'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -357,8 +357,21 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 /* 组下拉吃满剩下那一列，高度与搜索框对齐（都用 --wb-ctl-h） */
 .wb-searchRow>.wb-searchGroup{flex:1 1 auto;min-width:0;display:flex;align-items:center}
 .wb-searchRow>.wb-searchGroup>.wb-dd{flex:1 1 auto;width:100%;min-width:0}
-.wb-bar>.wb-btn{flex:1 1 0;min-width:0;text-align:center}
-.wb-tabs>.wb-btn{flex:1 1 0;min-width:0}
+/**
+ * 顶部三个按钮**固定大小**（用户 2026-11-27：收窄面板后"刷新/世界书/设置"被挤得畸形）。
+ * 早先是 flex:1 1 0 平分整行 —— 面板一窄，三个中文标签先被压成两行、再被裁成残字。
+ * 现在：按钮不伸缩（flex:none + white-space:nowrap），由中间标题吃掉剩余宽度；
+ * 标题自己 min-width:0 + 省略号，所以窄到底也只是标题变短，按钮永远完整。
+ */
+.wb-bar>.wb-btn{flex:none;min-width:52px;padding:0 8px;white-space:nowrap;text-align:center;overflow:hidden;text-overflow:ellipsis}
+/* 顶部标题：把剩下的宽度拿走，窄了就省略，不挤按钮；版本号固定不缩放 */
+.wb-bar>.wb-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-bar>.wb-meta{flex:none}
+/**
+ * 页签行仍平分（四个格子的语义就是"等分的四格"），但要防止被压成豆腐块：
+ * 给一个下限 + 省略号，窄到极限时宁可裁字也不换行。
+ */
+.wb-tabs>.wb-btn{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 页内搜索命中：给个看得见的框，滚动到中间后一眼能找到 */
 .wb-hit{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-interactive-bg-hover)}
 /* 开关式选项行：整行可点，标题 + 一句说明 */
