@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-27.44'
+    const CLIENT_BUILD = '2026-11-27.45'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -1502,6 +1502,8 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           action,
           {
             cwd: workspaceRef.current ?? undefined,
+            /** 只读查看覆盖：服务端只对只读动作认它（写路径不受影响） */
+            viewCwd: viewCwd ?? undefined,
             ...extra,
           },
           sidOf(),
@@ -1564,6 +1566,13 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       /** 世界书页的四个格 + 当前"看哪个组"（只看，不改当前组） */
       const [wbTab, setWbTab] = React.useState('book')
       const [wbGid, setWbGid] = React.useState(null)
+      /**
+       * 只读「查看工作区」（2026-11-27 用户需求：面板要能看别的工作区的成品/条目）。
+       * null = 跟随会话；字符串 = 只看这个目录。**写入永远落在会话工作区**，
+       * 服务端也只对只读动作认这个参数（GET 快照 / list_shortdocs / read_shortdoc）。
+       */
+      const [viewCwd, setViewCwd] = React.useState(null)
+      const [viewOptions, setViewOptions] = React.useState([])
       /**
        * 页内搜索（2026-11-27 用户指定：世界书页统一布局，左 75% 搜索框、右 25% 组下拉）。
        * 只搜**当前这一格**已经渲染出来的内容，命中处滚动到屏幕中间并加高亮框；
@@ -1710,6 +1719,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         setDocsQuickOpen(false)
         // 换了工作区：这两个"选中的组"必须清掉，否则会拿着上一个工作区的 gid 去查
         setWbGid(null)
+        setViewCwd(null) // 查看覆盖也跟着会话走，不跨会话残留
         setRunGroup(null)
         /**
          * 也把**面板记住的工作区**清掉：会话变了要重新按新会话解析一次。
@@ -1854,6 +1864,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           const parts = [`sessionId=${encodeURIComponent(sid ?? '')}`]
           // 回带 Host 上次给的工作区（不带 cwdExplicit：优先级仍是"会话优先"，换工作区点到刷新就跟过去）
           if (workspaceRef.current) parts.push(`cwd=${encodeURIComponent(workspaceRef.current)}`)
+          if (viewCwd) parts.push(`viewCwd=${encodeURIComponent(viewCwd)}`)
           const target = `${ROUTE}?${parts.join('&')}`
           const res = await fetch(target, { headers: { accept: 'application/json' } })
           const data = await res.json()
@@ -1869,6 +1880,9 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
            * 那一侧（世界书视图 / 以条目查看）拿到的是别的路径，而靠 POST 才学 cwd 的那一侧
            * （状态机）拿到的是对的。两条通道各认一个工作区，症状就是"整本有、条目空"。
            */
+          // 「查看工作区」候选（只读）：GET 回执带回来，用于下拉列表
+          if (Array.isArray(data?.viewCandidates)) setViewOptions(data.viewCandidates)
+          if (typeof data?.viewCwd === 'string' || data?.viewCwd === null) setViewCwd(data.viewCwd ?? null)
           const learned = data?.products?.cwd ?? data?.selectedCwd
           if (typeof learned === 'string' && learned !== '') workspaceRef.current = learned
         } catch {
@@ -2814,6 +2828,34 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           ),
         )
 
+        /**
+         * 「查看工作区（只读）」：用户能在面板里看别的工作区的成品与条目，
+         * 但**写入永远落在会话工作区**（服务端只对只读动作认 viewCwd）。
+         */
+        const baseOf = (dir) => String(dir ?? '').split(/[\\/]/).filter(Boolean).pop() ?? String(dir ?? '')
+        const viewRow =
+          viewOptions.length > 1 || viewCwd
+            ? h(
+                'div',
+                { className: 'wb-toolbar', key: 'viewRow', style: { padding: '0 10px 6px' } },
+                h('span', { className: 'wb-meta' }, '查看工作区（只读）'),
+                h(WbDropdown, {
+                  value: viewCwd ?? '',
+                  wide: true,
+                  title: '只读：看另一个工作区的成品与条目；写入仍落在会话工作区',
+                  options: [
+                    { value: '', label: '跟随会话（默认）' },
+                    ...viewOptions.map((dir) => ({ value: dir, label: baseOf(dir) })),
+                  ],
+                  onPick: (next) => {
+                    setViewCwd(next || null)
+                    void loadBook()
+                    void loadDocs()
+                  },
+                }),
+              )
+            : null
+
         return h(
           'div',
           { className: 'wb-root', ref: rootRef },
@@ -2827,6 +2869,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             tabBtn('map', '思维导图', mindmapOn || products?.mindmap?.tree != null),
             tabBtn('graph', '知识图谱', graphOn || viewGroup?.graph === true),
           ),
+          viewRow,
           h(
             'div',
             { className: 'wb-body' },
@@ -3450,6 +3493,34 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 ),
               ),
             )
+
+        /**
+         * 「查看工作区（只读）」：用户能在面板里看别的工作区的成品与条目，
+         * 但**写入永远落在会话工作区**（服务端只对只读动作认 viewCwd）。
+         */
+        const baseOf = (dir) => String(dir ?? '').split(/[\\/]/).filter(Boolean).pop() ?? String(dir ?? '')
+        const viewRow =
+          viewOptions.length > 1 || viewCwd
+            ? h(
+                'div',
+                { className: 'wb-toolbar', key: 'viewRow', style: { padding: '0 10px 6px' } },
+                h('span', { className: 'wb-meta' }, '查看工作区（只读）'),
+                h(WbDropdown, {
+                  value: viewCwd ?? '',
+                  wide: true,
+                  title: '只读：看另一个工作区的成品与条目；写入仍落在会话工作区',
+                  options: [
+                    { value: '', label: '跟随会话（默认）' },
+                    ...viewOptions.map((dir) => ({ value: dir, label: baseOf(dir) })),
+                  ],
+                  onPick: (next) => {
+                    setViewCwd(next || null)
+                    void loadBook()
+                    void loadDocs()
+                  },
+                }),
+              )
+            : null
 
         return h(
           'div',

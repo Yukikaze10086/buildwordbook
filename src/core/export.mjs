@@ -76,10 +76,11 @@ export function exportGroupStore(context, dirAbs) {
   } catch {
     /* 非 WAL / 拿不到锁都不影响：退化成"复制主文件" */
   }
-  const target = path.join(dirAbs, STORE_FILE_NAME)
+  const target = path.join(dirAbs, '_store', STORE_FILE_NAME)
   const tmp = `${target}.tmp-${process.pid}`
   try {
-    fs.mkdirSync(dirAbs, { recursive: true })
+    // target 现在在 _store/ 子目录里 -> 建的是它自己的父目录（不是成品根）
+    fs.mkdirSync(path.dirname(target), { recursive: true })
     fs.copyFileSync(srcFile, tmp)
     const db = new DatabaseSync(tmp)
     try {

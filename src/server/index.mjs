@@ -200,6 +200,34 @@ function rememberSessionWorkspace(sessionId, cwd) {
   }
 }
 
+/**
+ * 「查看工作区」的候选：会话所在目录的**同级目录**里，看起来像世界书工作区的那些。
+ * 只读用途 —— 面板据此列一个下拉，让用户能看别的工作区的成品与条目。
+ */
+function viewCandidatesOf(baseCwd, config) {
+  const out = []
+  const push = (dir) => {
+    const full = validDir(dir)
+    if (!full || out.includes(full)) return
+    const repo = path.join(full, config?.repoDir ?? '大肥鱼仓库')
+    const studio = path.join(full, config?.studioDir ?? '大肥鱼工作室')
+    if (fs.existsSync(repo) || fs.existsSync(studio)) out.push(full)
+  }
+  push(baseCwd)
+  const base = validDir(baseCwd)
+  if (base) {
+    try {
+      for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+        if (entry.isDirectory()) push(path.join(base, entry.name))
+      }
+    } catch {
+      /* 读不了就算了，候选本来只是便利 */
+    }
+  }
+  for (const dir of config?.knownWorkspaces ?? []) push(dir)
+  return out
+}
+
 async function resolveWorkspace({ body, config, sessions } = {}) {
   const sessionId = typeof body?.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : null
   const diagnosis = {
@@ -210,6 +238,22 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
     clientCwd: typeof body?.cwd === 'string' ? body.cwd : null,
     liveSessions: 0,
     candidates: [],
+  }
+
+  /**
+   * 只读「查看另一个工作区」（2026-11-27 用户需求：面板要能看别的工作区的成品/条目）。
+   *
+   * 与 `cwdExplicit` 的区别必须记牢：
+   *   · `cwdExplicit` = 用户改了**写入落点**，要 remember，后续写都落那儿；
+   *   · `viewCwd`     = 只是**看**，不 remember、不改绑定、写路径永远不用它。
+   * 所以这里只在**只读动作**上生效（GET 快照 / list_shortdocs / read_shortdoc），
+   * 且 `validDir` 必须真实存在 —— 传个不存在的路径就当没传。
+   */
+  const VIEW_ONLY_ACTIONS = new Set(['list_shortdocs', 'read_shortdoc'])
+  const viewAction = String(body?.action ?? '').trim()
+  if ((viewAction === '' || VIEW_ONLY_ACTIONS.has(viewAction)) && typeof body?.viewCwd === 'string' && body.viewCwd.trim()) {
+    const view = validDir(body.viewCwd)
+    if (view) return { cwd: view, source: 'view-override', sessionId, viewOnly: true }
   }
 
   if (body?.cwdExplicit === true || body?.cwdExplicit === '1' || body?.cwdExplicit === 'true') {
@@ -769,6 +813,8 @@ async function handlePanelRequest({ method = 'GET', body = {}, request = null, c
        * 「面板请求缺少 action。」，而这条请求本身既没危险也没意义 —— 快照是纯读，直接给。
        */
       const resolvedGet = await resolveWorkspace({ body, config, sessions })
+      /** 只读「查看工作区」：与写绑定无关，只影响这一次快照读哪个目录 */
+      const viewCwd = resolvedGet.source === 'view-override' ? resolvedGet.cwd : null
       const getContext = tolerantContext({ cwd: resolvedGet.cwd, body, request, config })
       const getWarnings = []
       if (resolvedGet.warning) getWarnings.push(warn('WORKSPACE_INFERRED', resolvedGet.warning))
@@ -781,6 +827,9 @@ async function handlePanelRequest({ method = 'GET', body = {}, request = null, c
           ...legacyGetPayload(getContext, config),
           workspaceSource: resolvedGet.source,
           sessionId: resolvedGet.sessionId,
+          /** null = 跟随会话；字符串 = 只读查看这个目录（写入仍落在会话工作区） */
+          viewCwd,
+          viewCandidates: viewCandidatesOf(resolvedGet.cwd, config),
           warnings: getWarnings,
         },
       }
