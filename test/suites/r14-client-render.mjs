@@ -450,7 +450,9 @@ export const suite = {
     clickTab('设定条目')
     const docsText = textOf(tree)
     t.includes(docsText, '目录', '「设定条目」格渲染出目录下拉')
-    t.includes(docsText, '刷新目录', '「设定条目」格渲染出刷新目录按钮')
+    // 用户 2026-11-27：这两个按钮已删除 → 渲染树里不该再出现
+    t.eq(docsText.includes('刷新目录'), false, '「设定条目」格已无「刷新目录」')
+    t.eq(docsText.includes('修订时间线'), false, '「设定条目」格已无「修订时间线」')
 
     clickTab('思维导图')
     const mapText = textOf(tree)

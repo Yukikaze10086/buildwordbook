@@ -62,6 +62,34 @@ export const suite = {
       t.includes(block, "'data-wb-pane': true", `${label} 格带 data-wb-pane（搜索作用域）`)
     }
 
+    /**
+     * 用户 2026-11-27 追加的四条：
+     *   ① 设定条目里删掉「刷新目录」「修订时间线」；
+     *   ② 载入区「检查工作区」「生成清单」平分一行；
+     *   ③ 执行概览作为全部引导（按状态说卡在哪一步）+ 逐级置灰；
+     *   ④ 执行概览最小宽度，窄面板时与运行方案改竖向排布。
+     */
+    const docsBlock = paneBlock('docsPane')
+    t.eq(docsBlock.includes("'刷新目录'"), false, '设定条目已删除「刷新目录」')
+    t.eq(docsBlock.includes("'修订时间线'"), false, '设定条目已删除「修订时间线」')
+
+    // 载入区：两个按钮都 flex:1（平分），且 .wb-split 有一致间距
+    t.ok(/.wb-split\{display:flex;align-items:center;gap:6px\}/.test(src), '载入区两控件有 6px 间距（控件口径一致）')
+    const loadRow = src.slice(src.indexOf("className: 'wb-split'"), src.indexOf("className: 'wb-split'") + 1400)
+    const flexes = [...loadRow.matchAll(/flex: ([0-9.]+)/g)].map((m) => m[1])
+    t.eq(flexes.length >= 2 && flexes.every((value) => value === '1'), true, `载入区两个控件都 flex:1（实际 ${JSON.stringify(flexes)}）`)
+
+    // 执行概览：引导文案 + 最小宽度 + 竖向排布
+    t.includes(src, 'missingStep', '执行概览有"卡在哪一步"的引导计算')
+    for (const text of ['未刷新/未检测工作区', '未提交语料/生成清单', '还没选择运行方案', '还没生成指令']) {
+      t.includes(src, text, `引导文案覆盖：${text}`)
+    }
+    t.includes(src, 'className: \'wb-zone--info\'', '执行概览挂了承载类名')
+    t.ok(/\.wb-pair>\.wb-zone--info\{flex:1 1 320px;min-width:300px\}/.test(src), '执行概览有最小宽度（320/300px）')
+    t.ok(/\.wb-pair\{display:flex;flex-wrap:wrap/.test(src), '执行区用 flex-wrap（窄面板自动竖向）')
+    t.eq(/\.wb-pair\{display:grid/.test(src), false, '不再用固定两列 grid')
+    t.includes(src, 'disabled: busy !== null || confirmedCount === 0', '生成指令 / 方案选择逐级置灰')
+
     // ⑤ 设定条目的目录控件独占整行
     const docs = paneBlock('docsPane')
     t.includes(docs, 'wb-bar2Fill', '设定条目：目录控件独占整行（wb-bar2Fill）')

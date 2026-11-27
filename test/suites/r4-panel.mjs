@@ -782,7 +782,9 @@ export const suite = {
       }
       t.eq(/[▾▸]/.test(source), false, '不再用 ▾/▸ 文字箭头（箭头一律 CSS 画）')
 
-      const blocks = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({ sel: match[1].trim(), body: match[2] }))
+      // 先剥掉注释：注释不是选择器，夹在两条规则之间会把下一条规则的选择器污染掉
+  const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  const blocks = [...cssNoComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({ sel: match[1].trim(), body: match[2] }))
       const ddBlocks = blocks.filter((block) => /\.wb-dd/.test(block.sel))
       t.ok(ddBlocks.length >= 5, `展开/下拉相关规则都在这一份表里（${ddBlocks.length} 条）`)
 

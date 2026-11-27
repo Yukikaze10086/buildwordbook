@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-27.41'
+    const CLIENT_BUILD = '2026-11-27.42'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -178,7 +178,8 @@ function readLocalSettings() {
   background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);cursor:pointer;border-radius:var(--dsw-radius-sm)}
 .wb-secItem:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .wb-secItem .n{margin-left:auto;color:var(--dsw-alias-label-quaternary);font:var(--dsw-font-xxxs-11)}
-.wb-btn{flex:none;height:26px;padding:0 9px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);cursor:pointer}
+/* 控件统一高度：按钮 / 下拉触发头 / 搜索输入框都走 --wb-ctl-h（用户 2026-11-27 要求「控件 CSS 一致性」） */
+.wb-btn{flex:none;height:var(--wb-ctl-h);padding:0 9px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);cursor:pointer}
 .wb-btn:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
 .wb-btn:disabled{cursor:default;color:var(--dsw-alias-label-quaternary)}
 /* 「条件没满足」但仍可点：视觉上压低，点下去会说明原因（2026-11-27 用户反馈按钮"无效"） */
@@ -197,8 +198,12 @@ function readLocalSettings() {
    用 grid 固定「等宽等高的两列」：宽度各占一半、同一行等高（stretch），
    两列各自的内容区再固定高度并内部滚动 —— 于是展开/收起条目明细
    只在自己格子里滚，绝不会改变另一列的形状，也不会把整行撑高。 */
-.wb-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:stretch}
-.wb-pair>.wb-zone{min-width:0;min-height:0;display:flex;flex-direction:column}
+/* 执行区两栏：**flex-wrap 而不是固定两列** —— 面板窄到放不下时自动变上下排布（用户 2026-11-27）。
+   旧写法是 grid 两列 + 视口媒体查询，但面板在侧栏里，视口宽度跟面板宽度根本不是一回事。 */
+.wb-pair{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.wb-pair>.wb-zone{flex:1 1 300px;min-width:280px;min-height:0;display:flex;flex-direction:column}
+/* 执行概览的最小宽度：低于这个宽度就和「运行方案」改竖向，避免内容被挤成一列字 */
+.wb-pair>.wb-zone--info{flex:1 1 320px;min-width:300px}
 .wb-pairBody{flex:1 1 auto;min-height:0;max-height:260px;overflow:auto}
 /* 并排列里不再叠一层内部滚动条：外层 .wb-pairBody 已经在滚了 */
 .wb-pairBody .wb-list{max-height:none;overflow:visible}
@@ -207,7 +212,7 @@ function readLocalSettings() {
 .wb-pair .wb-grid{gap:2px 5px}
 .wb-pair .wb-choice{padding:4px 5px;margin:3px 0}
 /* 折叠块的触发头统一用 .wb-ddHead（CSS 末尾的"展开/下拉"规范），这里不再单独定义样式 */
-@media (max-width:560px){.wb-pair{grid-template-columns:1fr}}
+/* 竖向排布由 .wb-pair 的 flex-wrap 自动完成，不再依赖视口媒体查询 */
 .wb-p{margin:4px 0;color:var(--dsw-alias-label-secondary);line-height:1.65;white-space:pre-wrap}
 .wb-code{display:block;margin:4px 0;padding:4px 6px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxxs-11);word-break:break-all}
 /* textarea 只是"多行的输入"，高度/字号跟着控件规范走（line-height 单独放大以便阅读） */
@@ -428,7 +433,8 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-tonePeak{color:var(--dsw-alias-state-error-primary);font-weight:600}
 .wb-toneOffpeak{color:var(--dsw-alias-state-success-primary);font-weight:600}
 /* 主按钮 + 右侧下拉（同一个控件，两半） */
-.wb-split{display:flex;align-items:center;gap:0}
+/* 载入区两个控件平分一行：留 6px 间距，与其它行控件一致（用户 2026-11-27） */
+.wb-split{display:flex;align-items:center;gap:6px}
 .wb-split .wb-btn{height:28px}
 /* 清单的展开不再用 caret 按钮，统一为 .wb-dd.compact */
 .wb-split .wb-btn.primary{border-top-right-radius:0;border-bottom-right-radius:0}
@@ -1178,7 +1184,12 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
     /* ---------------------------- 小件 ---------------------------- */
 
     function Zone(props) {
-      return h('section', { className: 'wb-zone' }, h('h4', { className: 'wb-zoneHead' }, props.title), props.children)
+      return h(
+        'section',
+        { className: `wb-zone${props.className ? ` ${props.className}` : ''}` },
+        h('h4', { className: 'wb-zoneHead' }, props.title),
+        props.children,
+      )
     }
 
     /**
@@ -2704,20 +2715,14 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               },
             }),
           ),
+          /**
+           * 「刷新目录」「修订时间线」两个按钮已按用户要求删除（2026-11-27）：
+           * 目录只在这一格里读，选中文件时会自动重读；修订时间线属于 wb_lineage 的活，
+           * 面板不再复刻一份。只剩一个"多少篇"的口径提示。
+           */
           h(
             'div',
             { className: 'wb-toolbar', key: 'bar3', style: { marginTop: '6px' } },
-            h('button', { className: 'wb-btn', disabled: busy !== null || docsBusy, onClick: () => void loadDocs(), title: '重读该组的条目目录' }, '刷新目录'),
-            h(
-              'button',
-              {
-                className: `wb-btn${revs ? ' primary' : ''}`,
-                disabled: busy !== null || !docFile?.fileName,
-                onClick: () => void openRevisions(docFile?.fileName),
-                title: '看这条设定改过哪几版（读库里的台账）',
-              },
-              '修订时间线',
-            ),
             h('span', { className: 'wb-meta' }, `${(docsTree?.categories ?? []).reduce((n, c) => n + (c.sections ?? []).reduce((m, s) => m + (s.entries?.length ?? 0), 0), 0)} 篇`),
           ),
           !docFile
@@ -2744,24 +2749,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                   // 页内搜索逐个块命中（每块单独可高亮/可滚动）
                   h('div', { key: `b${i}`, 'data-wb-key': true }, renderDocBlock(b, `b${i}`)),
                 ),
-                // W-08：修订时间线（点「修订时间线」后展开；没有修订时明说"还没有"，不报错）
-                revs && revs.fileName === docFile.fileName
-                  ? h(
-                      'div',
-                      { className: 'wb-field', key: 'revs', style: { marginTop: '8px' } },
-                      h('div', { className: 'wb-meta' }, `修订时间线（${revs.total} 条）`),
-                      revs.total === 0
-                        ? h('div', { className: 'wb-hint' }, '这条还没有修订记录：第一次写入之后才会有。')
-                        : revs.list.slice(0, 20).map((item, i) =>
-                            h(
-                              'div',
-                              { className: 'wb-hint', key: `r${i}` },
-                              `rev ${item.rev} · ${String(item.at ?? '').slice(0, 19).replace('T', ' ')} · ${item.actor}/${item.action}` +
-                                `${item.field ? ` · 字段 ${item.field} ` : ''} · ${item.reason || '（未写原因）'}`,
-                            ),
-                          ),
-                    )
-                  : null,
+
               ),
         )
 
@@ -3825,7 +3813,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               'button',
               {
                 className: 'wb-btn primary',
-                style: { flex: 1.4 },
+                /**
+                 * 与左边「检查工作区 / 智能导入」**平分整行**（用户 2026-11-27）。
+                 * 以前这里是 flex:1.4，第二个按钮故意宽 40% —— 与"所有控件等宽"不一致。
+                 */
+                style: { flex: 1 },
                 disabled: busy !== null || (listOpen && checkedSelectable === 0),
                 title: listOpen
                   ? '把勾选的来源写成「来源清单」+ 引用台账（判层从此有依据）'
@@ -4015,6 +4007,30 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const instruction = typeof result.instruction === 'string' ? result.instruction : ''
       const taskPath = typeof result.taskPath === 'string' ? result.taskPath : null
 
+      /**
+       * 执行概览的这一行就是**全部引导**（用户 2026-11-27 指定）：
+       * 它必须直接说出"你现在卡在哪一步"，并且与下面控件的置灰顺序一致 ——
+       *   没检测工作区 → 未刷新/未检测工作区
+       *   检测过但没清单 → 未提交语料/生成清单
+       *   清单待确认 → 清单待确认（展开→勾选→提交）
+       *   确认了没选方案 → 还没选择运行方案
+       *   选了方案没生成 → 还没生成指令
+       *   生成了 → 复制给 agent
+       */
+      const missingStep =
+        !wsReady
+          ? '未刷新/未检测工作区'
+          : !hasPendingInventory && confirmedCount === 0
+            ? '未提交语料/生成清单'
+            : hasPendingInventory && !listOpen
+              ? '清单待确认 —— 先展开「生成清单」'
+              : hasPendingInventory && checkedSelectable === 0
+                ? '清单待确认 —— 勾选来源后点「提交确认」'
+                : confirmedCount > 0 && !result.decision
+                  ? '来源已确认 —— 还没选择运行方案'
+                  : confirmedCount > 0 && !instruction
+                    ? '方案已选 —— 还没生成指令'
+                    : ''
       const panelStatus =
         busy === 'scan'
           ? '正在生成清单…'
@@ -4024,15 +4040,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               ? '正在生成任务书…'
               : busy === 'import'
                 ? '正在导入…'
-                : listOpen
-                  ? '清单已展开：勾选后点「提交确认」'
-                  : hasPendingInventory
-                    ? '有清单待确认（展开「待确认清单」查看）'
-                    : confirmedCount > 0 && !instruction
-                      ? '来源已确认，等待选择运行方案'
-                      : instruction
-                        ? '任务书已生成，等你复制给 agent'
-                        : '等待生成清单'
+                : missingStep || (instruction ? '任务书已生成 —— 复制给 agent 执行' : '可以开始执行')
       const agentStatus = progress?.writing ? 'agent 正在写条目' : progress?.headline && confirmedCount > 0 ? progress.headline : ''
       const milestones = Array.isArray(progress?.milestones) ? progress.milestones : []
       const reportedEvents = Array.isArray(progress?.reported) ? progress.reported.slice(-3) : []
@@ -4071,7 +4079,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
 
       const infoZone = h(
         Zone,
-        { key: 'info', title: '执行概览' },
+        { key: 'info', title: '执行概览', className: 'wb-zone--info' },
         // 五格事实
         h(
           'div',
@@ -4193,7 +4201,8 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               type: 'radio',
               name: 'run-mode',
               checked: runMode === value,
-              disabled: busy !== null,
+              // 逐级置灰：来源还没确认时，方案先别让选（引导行会说明卡在哪一步）
+              disabled: busy !== null || confirmedCount === 0,
               onChange: () => setRunMode(value),
             }),
             h('span', null, h('strong', null, label), h('span', { className: 'wb-choiceTone' }, desc)),
@@ -4206,24 +4215,20 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           h(
             'button',
             {
-              className: `wb-btn primary${confirmedCount === 0 ? ' is-blocked' : ''}`,
+              className: 'wb-btn primary',
               /**
-               * **只按 busy 真禁用**（2026-11-27 用户反馈"生成指令无效"）。
-               * 以前这里 `disabled: confirmedCount === 0` —— 按钮灰着、点不动、也不说为什么，
-               * 用户只能得到"没反应"。现在让它可点：拦下来时把原因说出来（服务端 buildTask
-               * 本来就会拒：没有确认来源时生成任务书等于让 agent 凭空发挥）。
+               * **逐级置灰**（用户 2026-11-27 定版）：没确认来源时按钮就是灰的，
+               * 与「① 载入」里"上一步没做完、下一步不可点"一致；
+               * 为什么不能点由「执行概览」那行引导直接说明（不再靠按钮自己解释）。
                */
-              disabled: busy !== null,
+              disabled: busy !== null || confirmedCount === 0,
               'aria-disabled': confirmedCount === 0,
               title:
                 confirmedCount === 0
                   ? '还没有确认过的来源：先在「载入」里扫描 → 勾选 → 提交确认，再生成任务书'
                   : '按所选方案与目标组写一份任务书（大肥鱼工作室/任务书.md）并给出可复制指令',
               onClick: () => {
-                if (confirmedCount === 0) {
-                  setNotice('还没有确认过的来源：先在「载入」里扫描 → 勾选 → 提交确认，再生成任务书。')
-                  return
-                }
+                if (confirmedCount === 0) return
                 void generateInstruction(runMode)
               },
             },
@@ -4237,7 +4242,8 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                * 同上：`instruction === ''` 时不再把按钮打死，而是点一下就说清"先点生成指令"。
                * 「无效」的另一半来自这里 —— 用户看到按钮却不明白为什么点不动。
                */
-              disabled: busy !== null,
+              // 逐级置灰：没有指令就不让复制（引导行：「还没生成指令」）
+              disabled: busy !== null || instruction === '',
               'aria-disabled': instruction === '',
               title: instruction === '' ? '先点左边的「生成指令」：产出任务书之后这里才有可复制的指令' : '复制这段启动指令',
               onClick: () => {
