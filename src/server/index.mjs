@@ -310,6 +310,11 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
     rememberWorkspace(config, hit.cwd)
     rememberSessionWorkspace(sessionId, hit.cwd)
     const out = { cwd: hit.cwd, source: hit.source, sessionId }
+    if (hit.source === 'session-memo') {
+      out.warning = `没拿到会话的当前 cwd，沿用这个会话上次解析出的「${hit.cwd}」。如果刚切了工作区，请点「刷新」。`
+    } else if (hit.source === 'client-cache') {
+      out.warning = `没拿到会话的当前 cwd，沿用了面板回带的「${hit.cwd}」。切了工作区的话点「刷新」重新问一次。`
+    }
     if (hit.source === 'last-built') {
       out.warning = `会话没给 cwd，沿用上次对齐的「${hit.cwd}」；不对的话把这个会话开在目标目录里。`
       config?.log?.('warn', `[worldbook] 工作区解析：沿用上次对齐的 ${hit.cwd}（${JSON.stringify(diagnosis)}）`)

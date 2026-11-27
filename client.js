@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-27.45'
+    const CLIENT_BUILD = '2026-11-27.46'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -1811,10 +1811,33 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       )
 
       const refresh = React.useCallback(async () => {
+        /**
+         * ① 先清掉"面板记住的 cwd"：这样 status 里的 cwd 是空的，
+         *    服务端只能按**会话 → 登记表 → 上次对齐**的顺序重新解析（2.0 的动线）。
+         */
+        workspaceRef.current = null
         const data = await send('status')
         const p = pickPayload(data)
         const learned = data?.workspace ?? p?.workspace
+        const previous = workspaceRef.current
         if (typeof learned === 'string' && learned !== '') workspaceRef.current = learned
+        /**
+         * ② 工作区变了就把面板**挂过去**：清掉跨工作区的临时状态，四格按新目录重读。
+         *    只更新状态不重读，会看到"路径变了、内容还是上一个工作区的"。
+         */
+        if (typeof learned === 'string' && learned !== '' && previous !== null && previous !== learned) {
+          setChecked({})
+          setInventoryOpen(false)
+          setDocFile(null)
+          setDocsTree(null)
+          setWorldbook(null)
+          setViewCwd(null)
+          setWbGid(null)
+          void loadBook()
+          void loadDocs()
+          void loadPipeline()
+          setNotice(`已按当前会话切到工作区：${learned}`)
+        }
         setState((s) => ({
           ...s,
           phase: p?.phase ?? 'idle',

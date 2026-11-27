@@ -67,6 +67,31 @@ export const suite = {
       t.includes(primaryFiles, '写入落点验证', '新条目落在会话工作区')
       const otherFiles = fs.readdirSync(path.join(other.cwd, '大肥鱼工作室', '工作区', '设定条目')).join('|')
       t.eq(otherFiles.includes('写入落点验证'), false, '被查看的工作区没有被写入')
+      /**
+       * ④ 2.0 的刷新动线：**不带 cwd** 时按会话解析（会话优先于"上次对齐"）。
+       * 面板点「刷新」会先清掉自己记住的 cwd，所以这条就是刷新的契约。
+       */
+      fs.writeFileSync(path.join(primary.dataDir, 'last-workspace.json'), JSON.stringify({ cwd: other.cwd }), 'utf8')
+      const refreshed = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: primary.sessionId }, config, sessions })
+      const refreshedWorkspace = refreshed.body.workspace ?? refreshed.body.data?.workspace
+      t.eq(refreshedWorkspace, primary.cwd, '刷新（不带 cwd）按会话解析 —— 不会被"上次对齐"的目录拽走')
+      // status 是写路径的动作，回执不带 workspaceSource（那是 GET 快照专属的字段）
+
+      // 会话拿不到时，必须**说清楚**沿用了哪个目录（2.0 经验：静默沿用 = 用户以为刷新没用）
+      const noSession = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'ghost' }, config, sessions: { async get() { return null } } })
+      t.eq(noSession.body.workspace ?? noSession.body.data?.workspace, other.cwd, '会话拿不到 → 退到上次对齐的目录')
+      t.ok(Boolean(noSession.body.warning ?? noSession.body.warnings?.length), '退级时带回"为什么不是会话"的说明')
+
+      /**
+       * ⑤ 客户端契约（源码级）：refresh 必须先清 workspaceRef，再在换工作区时把四格重读。
+       */
+      const clientSrc = fs.readFileSync(path.join(process.cwd(), 'client.js'), 'utf8')
+      const refreshAt = clientSrc.indexOf('const refresh = React.useCallback')
+      const refreshBody = clientSrc.slice(refreshAt, refreshAt + 2200)
+      t.includes(refreshBody, 'workspaceRef.current = null', 'refresh 先清掉记住的 cwd（强制按会话重新解析）')
+      t.includes(refreshBody, 'void loadBook()', '换工作区后重读世界书/导图/图谱')
+      t.includes(refreshBody, 'void loadDocs()', '换工作区后重读设定条目')
+      t.includes(clientSrc, '已按当前会话切到工作区', '换工作区时给一条明确提示')
     } finally {
       primary.cleanup()
       other.cleanup()
