@@ -85,7 +85,8 @@ export const suite = {
       t.includes(src, text, `引导文案覆盖：${text}`)
     }
     t.includes(src, 'className: \'wb-zone--info\'', '执行概览挂了承载类名')
-    t.ok(/\.wb-pair>\.wb-zone--info\{flex:1 1 320px;min-width:300px\}/.test(src), '执行概览有最小宽度（320/300px）')
+    t.ok(/\.wb-pair>\.wb-zone--info\{flex:1 1 104px;min-width:104px\}/.test(src), '执行概览最小宽度 104px（约为旧阈值 300px 的 1/3）')
+    t.ok(/\.wb-pair>\.wb-zone\{flex:1 1 100px;min-width:100px/.test(src), '两栏最小宽度 100px（合计 ~204px 才换竖向）')
     t.ok(/\.wb-pair\{display:flex;flex-wrap:wrap/.test(src), '执行区用 flex-wrap（窄面板自动竖向）')
     t.eq(/\.wb-pair\{display:grid/.test(src), false, '不再用固定两列 grid')
     t.includes(src, 'disabled: busy !== null || confirmedCount === 0', '生成指令 / 方案选择逐级置灰')

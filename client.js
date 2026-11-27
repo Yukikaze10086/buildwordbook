@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-27.42'
+    const CLIENT_BUILD = '2026-11-27.43'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
@@ -201,9 +201,9 @@ function readLocalSettings() {
 /* 执行区两栏：**flex-wrap 而不是固定两列** —— 面板窄到放不下时自动变上下排布（用户 2026-11-27）。
    旧写法是 grid 两列 + 视口媒体查询，但面板在侧栏里，视口宽度跟面板宽度根本不是一回事。 */
 .wb-pair{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
-.wb-pair>.wb-zone{flex:1 1 300px;min-width:280px;min-height:0;display:flex;flex-direction:column}
+.wb-pair>.wb-zone{flex:1 1 100px;min-width:100px;min-height:0;display:flex;flex-direction:column}
 /* 执行概览的最小宽度：低于这个宽度就和「运行方案」改竖向，避免内容被挤成一列字 */
-.wb-pair>.wb-zone--info{flex:1 1 320px;min-width:300px}
+.wb-pair>.wb-zone--info{flex:1 1 104px;min-width:104px}
 .wb-pairBody{flex:1 1 auto;min-height:0;max-height:260px;overflow:auto}
 /* 并排列里不再叠一层内部滚动条：外层 .wb-pairBody 已经在滚了 */
 .wb-pairBody .wb-list{max-height:none;overflow:visible}
