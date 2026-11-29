@@ -1,12 +1,10 @@
 // 三段式定位（施工 §6.2）：sid → name+category(+subPath) → 唯一即命中 → 多命中给候选 → 没命中给 provenance。
-//
-// 两条硬规则：
-//   · **跨组判定优先于存在性**：sid 命中他组一律 GROUP_FORBIDDEN（不返 NOT_FOUND、不返空）；
-//   · 没命中必须带 provenance（扫过几个文件 / 索引何时建 / 漂移几处），让 agent 能自救。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-resolve
+
 import { normalizeCategory } from '../categories.mjs'
 import * as dao from '../store/dao.mjs'
 import { wbError, CODES } from './envelope.mjs'
-import { displayId } from './identity.mjs'
+import { displayId, parseDisplayId } from './identity.mjs'
 import { scanDrift } from './reconcile.mjs'
 
 const MAX_CANDIDATES = 5
@@ -40,15 +38,21 @@ export function resolveEntry(context, { sid = null, name = null, category = null
   const db = context.db
 
   if (sid) {
-    const row = db ? dao.getEntryBySid(db, sid) : null
+    // displayId（组码-分类码-文件码-sid）当 UID 递进来也要认（P1-6）：
+    // wb_brief 的提示语就是"按 displayId 调 wb_read"，以前这里只认裸 sid，照做必 NOT_FOUND
+    const sidKey = parseDisplayId(sid)?.sid ?? sid
+    const row = db ? dao.getEntryBySid(db, sidKey) : null
     if (row && row.group_id !== context.groupId) {
       // 越组：存在性天然可见（组码就在 display_id 里），所以这里直接拒，不装作不存在
-      throw wbError(CODES.GROUP_FORBIDDEN, `sid ${sid} 属于组 ${row.group_id}，本会话绑定的是组 ${context.groupId}。`, {
+      throw wbError(CODES.GROUP_FORBIDDEN, `sid ${sidKey} 属于组 ${row.group_id}，本会话绑定的是组 ${context.groupId}。`, {
         hint: '换绑到那个组，或让绑定了那个组的会话去处理。',
-        data: { bound: context.groupId, target: row.group_id },
+        data: { bound: context.groupId, target: row.group_id, given: sid },
       })
     }
-    if (row && !row.deleted_at) return { kind: 'hit', row }
+    if (row && !row.deleted_at) {
+      assertSidAgreesWithName(context, row, { sid, name, category, subPath })
+      return { kind: 'hit', row }
+    }
     if (row && row.deleted_at) {
       return { kind: 'missing', reason: 'deleted', provenance: provenanceOf(context), suggest: [], escalation: { level: 1, allowed: false } }
     }
@@ -87,6 +91,21 @@ export function resolveEntry(context, { sid = null, name = null, category = null
 
 function toCandidate(row) {
   return { sid: row.sid, displayId: displayId(row), name: row.name, category: row.category_id, sectionPath: row.section_path, brief: row.brief ?? '' }
+}
+
+/**
+ * sid 与 name 同时给、却指向两条不同条目时必须报错（P1-7）：
+ * 调用方带上 name 是想动"这个名字"的条目，静默按 sid 走改的是另一条，而回执看不出来。
+ * 两参指向同一条就照常通过（这是常见写法，不能变红）。
+ */
+function assertSidAgreesWithName(context, row, { sid, name, category, subPath }) {
+  if (!name) return
+  const byName = resolveEntry(context, { name, category, subPath })
+  if (byName.kind !== 'hit' || byName.row.sid === row.sid) return
+  throw wbError(CODES.AMBIGUOUS, `sid 与 name 指向两条不同的条目：sid ${sid} 是「${row.name}」，name「${name}」是「${byName.row.name}」。`, {
+    hint: '两个参数删掉一个再调：要按 sid 就删掉 name，要按名字就删掉 sid。',
+    data: { sid, name, bySid: { sid: row.sid, name: row.name }, byName: { sid: byName.row.sid, name: byName.row.name } },
+  })
 }
 
 /** resolve + 翻成回执异常。读/写/删都走它，保证错误形状一致。 */

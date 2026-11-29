@@ -1,9 +1,6 @@
 // 演变时间线（施工 §9.8）：revisions + variants + source_events 三表。
-//
-// 四级来源：① 会话日志 at ② 拆件元信息 ③ 正文显式 [YYYY-MM-DD] ④ 文件 mtime（confidence='inferred'）
-// 阶段：萌发（首现）/ 扩充（每次变化，带 reason）/ 定型（最后一次确认）
-// 排序与切片全部由脚本做，agent 只写叙事。
-// 若没有任何 exact 时间戳 → 拒绝生成（NO_TIMESTAMP_SOURCE + 三条出路），绝不产假时间线。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-evolution
+
 import fs from 'node:fs'
 import path from 'node:path'
 import * as dao from '../store/dao.mjs'

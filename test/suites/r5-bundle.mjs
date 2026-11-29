@@ -61,7 +61,7 @@ export const suite = {
       }
       mod.apply(ctx, { dataDir: ws.dataDir, repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室' })
 
-      t.eq(tools.size, 24, `发布物注册了 ${tools.size} 个工具（19 主名 + 5 别名）`)
+      t.eq(tools.size, 19, `发布物注册了 ${tools.size} 个工具（全部主名）`)
       for (const name of ['wb_brief', 'wb_write', 'wb_move', 'wb_status', 'wb_export_book', 'wb_validate']) {
         t.includes([...tools.keys()], name, `发布物含 ${name}`)
       }

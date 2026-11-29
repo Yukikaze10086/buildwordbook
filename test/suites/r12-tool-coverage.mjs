@@ -14,7 +14,7 @@ const ROOT = path.resolve(HERE, '..', '..')
 const SUITE_DIR = path.join(ROOT, 'test', 'suites')
 
 export const suite = {
-  name: 'r12/工具全覆盖守卫（24 个注册工具都在测试里真调过）',
+  name: 'r12/工具全覆盖守卫（19 个注册工具都在测试里真调过）',
   layer: 'tools',
   kind: 'new',
   batch: 'R12',
@@ -24,7 +24,7 @@ export const suite = {
     try {
       const plugin = await bootPlugin({ dataDir: ws.dataDir })
       const registered = plugin.order.slice().sort()
-      t.eq(registered.length, 24, `注册工具数 = 24（实际 ${registered.length}）`)
+      t.eq(registered.length, 19, `注册工具数 = 19（全部主名；实际 ${registered.length}）`)
 
       // 把所有测试套件拼成一份语料（除了本文件自己，避免自证）
       const corpus = fs
@@ -46,9 +46,7 @@ export const suite = {
       const primaryUncovered = primary.filter((name) => (corpus.split(`'${name}'`).length - 1) === 0)
       t.eq(primaryUncovered.length, 0, primaryUncovered.length === 0 ? `19 个主名都有测试调用` : `主名缺测试：${primaryUncovered.join(', ')}`)
 
-      const aliases = Object.keys(catalogMod.ALIASES)
-      const aliasCovered = aliases.filter((name) => (corpus.split(`'${name}'`).length - 1) > 0)
-      t.ok(aliasCovered.length >= 1, `别名至少覆盖 1 个（实际 ${aliasCovered.length}/${aliases.length}）`)
+      // 2.0 的旧名别名已在 2.2 摘除，这里不再有别名覆盖要求
 
       // 每个工具的 handler 都得是函数（防止"注册了但没实现"）
       for (const name of registered) {

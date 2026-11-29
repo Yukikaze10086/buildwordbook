@@ -1,10 +1,6 @@
-/**
- * .docx 文本抽取（不依赖 python-docx）。
- *
- * docx 就是一个 ZIP，正文在 word/document.xml。这里按文档顺序走 w:p / w:tbl 块，
- * 段落取 w:t 文本（w:tab → 制表符，w:br/w:cr → 换行），表格按行取单元格并用 " | " 连接，
- * 与 python-docx 抽取脚本的输出口径保持一致。
- */
+// * .docx 文本抽取（不依赖 python-docx）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-adapters-docx
+
 import fs from 'node:fs'
 import { readZip, zipEntry } from '../util/zip.mjs'
 
@@ -121,12 +117,4 @@ export function extractDocxText(input) {
     lines.push(level > 0 ? `${'#'.repeat(level)} ${text}` : text)
   }
   return { text: lines.join('\n\n'), paragraphs: lines.length }
-}
-
-/** 读取 docx 里内嵌的媒体文件清单（供诊断） */
-export function listDocxMedia(input) {
-  const buf = Buffer.isBuffer(input) ? input : fs.readFileSync(input)
-  return readZip(buf)
-    .filter((e) => e.name.startsWith('word/media/'))
-    .map((e) => ({ name: e.name, size: e.size }))
 }

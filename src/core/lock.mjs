@@ -1,8 +1,6 @@
 // 写租约（施工 §6.4 ① / RC-9）。
-//
-// 原子性靠 `fs.openSync(file,'wx')`：要么创建成功（我拿到锁），要么 EEXIST。
-// 回收脏锁的判据只有两条：**持锁进程已死**，或**超过 TTL 没刷新**。
-// 回收前必须再读一次 token 并比对——否则会误删别人刚重建的新锁。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-lock
+
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -129,8 +127,3 @@ export function acquireLock({ lockFile, ttlMs = DEFAULT_TTL_MS, ownerPid = proce
   }
 }
 
-export function lockStatus(lockFile) {
-  const lock = readLock(lockFile)
-  if (!lock) return { locked: false }
-  return { locked: true, ...lock, stale: Boolean(staleReason(lock, DEFAULT_TTL_MS)) }
-}

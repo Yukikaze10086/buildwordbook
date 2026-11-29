@@ -1,0 +1,177 @@
+# 变更记录
+
+## 2.1.1（未发布）
+
+> 一轮"代码质量审计 → 全量修复 → 复检"的产出。**行为有变更**，升级前请读「行为变更」一节。
+> 口径：31 个测试套件 / 2028 条断言全绿（审计前是 30 套件 / 1868 条，其中 4 条是恒真假绿）。
+> 规模：67 个文件，+1222 / −5800 行（净减 4578 行）；零引用导出 56 → 3。
+
+### 发布阻断（会直接影响用户）
+
+- **发布包补上 `src/`**：`package.json#files` 漏了它，而 `main` 的每条 import 都指向 `./src/**` ——
+  走 npm 渠道装出来的插件必然 `ERR_MODULE_NOT_FOUND`，症状就是"装了没反应"。
+- **面板「版本迁移」修好**：`runAction` 里引用了不存在的 `cwd`，一键升级 100% `ReferenceError`，
+  且被 `catch` 吞成 `code=1`。改用 `context.paths.cwd`。
+- **`prepack` 现在会跑测试**（以前只 build）；新增 `scripts/check-syntax.mjs`，`pretest` 先做全量语法检查。
+
+### 数据安全
+
+- **打开 2.0 旧库不再写它**：`ensureSchema` 先跑 DDL/种子再判版本，导致 v3 旧库被切成 WAL、被插入
+  meta/groups，而回执还写着"旧库全程只读"。现在先判版本，旧库一行不写（已实测：表不变、`journal_mode=delete`、无 -wal/-shm）。
+- **库外改动的 txt 不再被静默覆盖**：写前 `reconcile` 会把手工改动收进索引但不涨 rev，随后的 hash 守卫等于失效。
+  现在"本次目标文件刚被外部改过"直接判 `REV_CONFLICT` 并生成冲突包。
+- **v4 → v5 迁移**：`BEGIN IMMEDIATE`、迁移前清残留表、迁移后重建被 `DROP TABLE` 带走的
+  `trg_rev_reason_not_empty`；失败按 `SQLITE_BUSY/FULL/…` 分流成 `LOCKED`/`INTERNAL_ERROR`，不再一律报"版本太旧"。
+- **`withWriteTx`**：加嵌套守卫（加入外层事务而不是再 BEGIN）与 async 闭包拒绝；`inTransaction` 改进程内 WeakSet。
+- **面板写入落点收口**：`cwdExplicit` 必须"登记过或本来就长成工作区"，否则 `WORKSPACE_UNRESOLVED`；
+  GET 不再建目录、不再做写级对账、不再以可写模式建上下文。
+- **面板建组/归档改走 `wb_groups`**（以前面板自写一份：不建目录、archive 不要 reason）。
+
+### 工具契约与传参
+
+- **`append` 的参数名对齐**：schema 只声明 `markdown`，实现只读 `markdown_text` —— 照 schema 调用必失败。
+  现在两者都认；`wb_append` 挂回自己的 `APPEND` schema（`wb_graph` / `wb_evolution` 同理）。
+- **失败回执带上 `data`**：`textOf` 只渲染 code/message/hint，`currentRev`/`conflictFile`/`draftId`/`candidates`
+  全部到不了模型。现在追加一行精简 JSON（上限 800 字）。
+- **`wb_read` 的正文变干净**：水印不再拼在第一行，改由 `data.watermark` 单独返回（首批会受影响的下游见「行为变更」）。
+- **UID 能用**：`wb_brief` 教模型"按 displayId 调 wb_read"，但 sid 分支只认裸 sid。现在 `parseDisplayId` 生效。
+- **`sid` 与 `name` 打架报 `AMBIGUOUS`**（两参指向不同条目时），同一条照常通过。
+- **`fileName` 不再被吞**（以前只当"有目标"的哨兵，报 `(未给目标)`）；**参数包进 `args`** 会直接报"要平铺在顶层"。
+- **`wb_restore` 的 `category` 改按 `category_id` 匹配**（以前比 `category_code`，给了分类必然找不到），并支持 `subPath`。
+- **`mode` 不再被静默忽略**（工具面与面板面统一到 `action`）。
+- **`required` 与描述对齐**（只补描述，不动强制集，避免打断现有调用方）。
+- **警告码表 `WARNING_CODES`**：12 个自由字符串警告码有了登记表，未知码标 `unknown:true` 而不是抛错。
+- **「下一步」统一 `data.next`**（`note`/`hint` 自动补别名，旧键保留）。
+- **模型可见的错误指路修正**：`wb_search{status:"new"}` → `{mode:"index"}`、`wb_write{action:"move"}` → `wb_move`、
+  `wb_graph{action:"link"}` → `wb_graph_link`。
+
+### 知识图谱
+
+- **建边防环**：反向同 core 边已存在时拒绝（`INVALID_RELATION`），对称关系不查。
+- **mentions 改最长匹配**：`乙二` 不再在 `乙二纪事` 里误命中；重算前先读级对账；回执给 `skippedShortNames`。
+- **`wb_validate` 开始体检关系**：非法 core / 自环与反向环 / 悬挂端点 / mentions 过期（计数对比 + 建议 rebuild）。
+- **图谱导出**：加「来源」列（agent/script/user）、机器边灰显、查不到名字显示「（未收录条目）」、
+  `nodes` 用 Map（O(E×N) → O(E+N)）、截断时标 `truncated`、删掉从未被调用且绕过 `assertOutDir` 的写盘分支。
+- **`byCore` 不再把 `mentions` 当关系类型**；`relations.core` 加白名单 CHECK（只对新库生效）、补 `(group_id, core)` 索引。
+
+### 思维导图与导出
+
+- **导图锚点修好**：`href="#cat-x"` 以前全部指空（`<section class="cat">` 没有 id），golden 还把这个错误形态固化了。
+  golden 已重新生成，r1 新增"每个 href 都要有落点"断言。
+- **导出 HTML**：补上未闭合的 `</div>`；两处 `new Date(x).toISOString()` 改走 `safeIso`，坏时间戳显示「未知时间」而不是整页崩。
+- **模板缓存带 mtime**：长驻进程里改 `templates/*.html` 现在下次渲染即生效。
+
+### 面板
+
+- `pipeline` 回执不再只回 3 个设置键（客户端整键覆盖会把提示词/开关冲回默认）。
+- 产物路径按组计算：非默认组导出后「产出区」不再永远显示"无"。
+- `counts.entries` 与 `wb_status` 同口径（含子条目），旧的"只数顶层"保留为 `topEntries`。
+- 心跳加可见性守卫；`进度.json` 每次心跳少读一遍；删掉全文件无调用点的 `setSetting`。
+- `FEATURE_COUPLING` 只写本次变更的能力键（不再整组重写，抹掉手改的 `features.json`）。
+
+### 清理
+
+- 删 4 个零 import 的孤儿模块（488 行）+ `client.legacy-2.0.js`（187KB）。
+- 删 56 个零引用导出（保留 3 个诊断 API：`lockStatus` / `clearTemplateCache` / `inTransaction`）。
+- `server/index.mjs` 1785 → 1109 行，2.0 兼容层拆回 `src/server/panel-legacy.mjs`（658 行，注释里指的正是它）；
+  `panel-settings.mjs` 1625 → 1209 行，峰谷判定（417 行）拆成 `src/panel/offpeak.mjs`。
+- 删 53 个零引用导出（56 → 3，保留 `lockStatus` / `clearTemplateCache` / `inTransaction` 三个诊断 API）。
+- `NATIVE` 从手抄 13 条改为从 `PANEL_ACTIONS` 派生；`READONLY` 死表合并成一张；`PANEL_TOOL` 删 5 条零消费映射。
+- 工具旧名表从"两份逐字同义"合并成一份（`impl.mjs` 从 `tool-catalog.mjs` 派生）。
+- 分类旧名映射 3 份 → 1 份；`hardDeleteEntry` 与内联 SQL 去重；`pipeline.mjs` 7 条同源 import 合并。
+- `.gitignore` 从"UTF-8 存了 GBK 乱码"重写（中文规则以前全部失效）；分发用的 `.rar` 移出版本控制。
+- 修正 16 处指向已不存在文件的注释/提示。
+
+### 测试
+
+- 新增 **r16 契约守卫**：发布包可达文件覆盖、schema 非空、旧名 schema 正确、`PANEL_TOOL` 真被使用、
+  **面板路由 `connection.fetch → fetch → Response` 全链路**、两处 `RETIRED` 表键一致。
+- 新增 **r17 旧面板兼容**：9 个已退役动作必须回 `ACTION_RETIRED`（不是 404）、
+  可对齐的旧动作必须被识别、流水线别名必须通、GET 打写动作必须被拦、裸 GET 必须仍是 2.0 快照。
+  有了这套，"某个旧动作还能不能用"从"读代码猜"变成"跑一下就知道"。
+- 新增 **r18 真并发写**：4 条 worker 线程 × 15 次写同一个库，断言一写不丢、无 BUSY 漏出、
+  `integrity_check` 通过、主连接能看到全部写入。
+- **runner 假绿护栏**：`test/run.mjs` 启动时先删旧的 `test-results.json` —— 以前 runner 在
+  `loadSuites` 阶段崩溃（模块 import 抛错）时，上一次成功的结果文件会留在原地，看起来"全绿"。
+  这一轮真被它骗过一次（拆文件后 `panel-legacy` 缺 import，连续三次显示 31/31）。
+- 4 条恒真断言换成真断言（它们以前贡献了假绿）。
+- r11 的"双上下文并发"改成**真双连接**（原来两个 context 共用一条缓存连接）。
+- `test/support/plugin.mjs` 支持 `connection`/`sessions` 注入。
+- `prepack` 跑测试；新增 `.editorconfig` 与全量 `node --check`。
+
+### 行为变更（升级须知）
+
+1. `wb_read` 的 `markdown` 只含正文，水印在 `data.watermark` —— 以前按"第 2 行才是正文"切片的调用方要改。
+2. 建组会立刻建目录骨架；归档组要求 `reason`（面板侧兜底一句默认理由）。
+3. GET 不再自动补目录、不再顺带对账；需要补骨架请用 `check_workspace` / `prepare_workspace`。
+4. 写既有条目时，若 txt 在本插件之外被改过，会直接 `REV_CONFLICT`（以前会静默覆盖）。
+5. `wb_restore` 的 `category` 现在吃分类 id/中文名（以前只吃两位分类码）。
+6. **面板不再提供「查看工作区（只读）」**：面板只显示当前会话对齐的那个工作区。
+   理由：随便展示别的工作区内容，会让用户据此给 agent 下错指令。
+7. 设置页新增「能力开关 · 本工作区」（read/search/write/delete/append/export），
+   写的是**工作区级** `features.json`，不是 profile 级的面板设置。
+
+### 面板与文档（第二轮）- 「生成清单」的**半截圆角**修掉（那是"主按钮 + 右侧 caret"时代的遗留，现在右边没有相邻控件）。
+- 工作流引导**合并成一处**：四步流程 + 一句括注（建目录是幂等的、不删文件），删掉重复的"先点检查工作区"。
+- 「执行概览」里的「未刷新 / 未检测工作区」改成 flex 贴底（`margin-top:auto`），窄栏竖排同样成立。
+- **删除**「查看工作区（只读）」整行 + 「跟随会话（默认）」下拉：客户端 state、`send()` 的 `viewCwd`、
+  服务端 `VIEW_ONLY_ACTIONS`/`view-override` 分支、`r15-view-workspace` 套件全部移除。
+- 设置页的诊断行（build / 本地面板设置 / 服务端同步）从**无条件常驻**改成默认折叠的「诊断信息」；
+  `staleReasonText` 的"无响应"分支补上最可能的原因（宿主没重启 / 插件没加载）。
+- `CLIENT_BUILD` bump 到 `2026-11-27.48`（用来判断浏览器里跑的是不是新客户端）。
+- 新增 6 个**能力开关**（工作区级），回执照实回 `changed` / `rejected`，并提示关掉后 agent 会收到 `FEATURE_DISABLED`。
+- 新增 **r19 契约守卫**：`PIPELINE_ALIASES` 每个值都必须有真实实现、`PANEL_ACTIONS` 都能被 `coreActionOf` 认、
+  退役表与可用表不相交、旧名映射的目标必须是现行动作。
+- `panel/pipeline.mjs` 定性为**面板独占通道**（不提供 `wb_*` 工具，因为"确认来源"是人的动作）。
+- **注释清理**：把 58 个模块、65 段"设计说明 / 历史取舍 / 踩坑记录"从源码里抽到
+  [`docs/代码解析.md`](docs/代码解析.md)，源码只留一句指路 + 必须留在手边的硬规则；
+  文件头从 10–28 行压到 2–3 行。
+
+### 面板请求体解析（2026-11-28 实盘修复）- **根因**：宿主把面板请求递进来时是 `Web Request` 实例、`request.body` 是 `ReadableStream`
+  （`panel-requests.log` 原话：`POST body=object:ReadableStream keys=（空） parsed={}`）。
+  旧代码只接受"现成对象"，于是每次请求都被当成空 body → 掉进"无 action 的快照分支" →
+  回执没有 `phase` / `ready` → 「检查工作区」按钮永远不变「智能导入」、顶部永远挂"还没加载到"。
+- **修法**：`readPanelBody()` 按「纯对象 → 文本/字节 → Request 的 `.json()`/`.text()` → 流 reader」逐级解析；
+  只读快照也补上 `phase` / `ready` / `layout`；客户端 `wsReady` 同时认 `result.ready` / `layout.ready`
+  （目录齐备即可导入，不再被 phase 一个字段否掉）；`refresh()` 不再把缺失的 phase 重置成 idle。
+- **守卫**：r16 用 JSON 文本 / 字节 / query 文本 / **Web Request（ReadableStream）** 四种形态打路由，
+  必须都能认出 `action=status` 且回执带 `phase`；r20 守"检查工作区之后按钮判据成立"。
+- **排障留痕**：`<dataDir>/panel-boot.log`（启动标记）与 `panel-requests.log`（每个到达路由的请求，
+  含 body 类型与解析结果），面板「设置 → 诊断信息」里有「自检」按钮与"上次失败"原文。
+
+### 设置页结构与时间轴（2026-11-28 用户定版）
+
+- **设置页从 6 张卡收成 4 张**：提示词 / 基础设置 / 高级设置 / 面板设置。
+  「能力开关」「维护仓库」「诊断信息」变成**面板设置里的二级子页，默认折叠**。
+- **「普通设置」重命名为「维护仓库」**（路径与维护 / 索引与台账 / 结果校验）。
+- **心跳只负责"时段 + 进度"**：3 秒轮询改为 **20 秒**；时段改成本地计算（北京时间 = 本机时钟 +8，
+  规则是固定表，节假日来自面板设置），1 秒节拍**不再发任何请求**。
+- **刷新 / 检查工作区后重置时间轴**：执行完这两个用户指令，立刻向宿主取一次当前时段，
+  并把 1 秒倒计时从这一秒重新起算（`heartbeatRef`）。
+- **会话探测不再每秒重渲染**：1 秒定时器只在会话 id 真的变化时才 bump。
+- 守卫：r14 断言心跳白名单不含 `ok/phase/ready/settings/…`，且不再出现"把清单写成 null"的写法；
+  r4-panel 断言 4 张卡 + 面板设置里 3 个默认折叠的二级子页。
+
+### 智能导入与拖拽（2026-11-28）
+
+- **「组」变成容器**：一个组块里同时有「组名 / 该组的文件拖入区 / 该组的链接行」。
+  「＋ 创建组」只创建"一个组块"，文件和链接都归属它，不再各自建组。
+  payload 形状不变：`groups:[{name, files}]` + `links:[{url, name, group}]`，
+  链接的 `group` 就是它所在组块的名字（空名两边都按"当前组"处理）。
+- **拖拽由插件接管**：导入浮层打开期间，在 window **捕获段**接管
+  `dragenter/dragover/dragleave/drop` —— 落在虚线框内由插件读文件进该组，
+  最终由 `import` 动作复制到 `大肥鱼仓库/投递/`；落在框外给一句"请拖到框内"的提示。
+  以前这些事件会被 DSH 的拖拽导入抢走，文件变成"用户输入附件"，插件一个字节都收不到。
+- **删掉里程碑小标签**：「工作区就绪 / 生成清单 / 提交确认 / 条目 N 篇 / 成品已导出」。
+- **服务端按条降级**：`importSources` 里"组块归组失败"（典型是同名组已归档 → createGroup 撞名）
+  以前会让整批导入抛错、文件一条都不落地；现在按块/按链接记 `skipped` 并带真原因，其余照常导入。
+
+### 分组各存各的（2026-11-28 用户裁决）
+
+- **同名文件可以同时存在于多个组**：投料按组落到 `大肥鱼仓库/投递/<组目录>/`（组 00 仍是 `投递/` 根），
+  不再靠"全库重命名去重"把第二份改成 `x-2.txt`。`groupOfFile` 本来就按这个路径形态认组，所以清单自动正确。
+- **同一条链接可以同时属于多个组**：重复判定改成**按组**（只有"这一组里已经有它"才算重复），
+  各组的 `urls` 都记上；`链接清单.txt` 仍是全局唯一的一张链接表（同一 URL 不重复写行）。
+  清单里它**出现在两个组下面**，但仍是**一条记录、一个勾选状态**（`entry.gids`）。
+- 已实测：同名 `同.txt` 同时投进甲/乙两组 → 两个目录各一份、清单两组各一行；
+  同一条链接写进甲乙两组 → 0 重复、两边 section 都有、总计数仍是 1 条。

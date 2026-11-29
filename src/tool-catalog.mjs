@@ -1,16 +1,6 @@
-// 工具矩阵 v2（2026-11-27 定版）：**四分类** + 18 个工具 + 5 个旧名别名。
-//
-// 四分类（用户指定，维持四类）：
-//   1. 认知与探索（读）   —— 看清有什么：目录 / 搜索 / 精确读 / 演变 / 来源台账
-//   2. 创作（写）        —— 只写 txt 内容：草稿流转 + 写终稿
-//   3. 维护（库操作）     —— 改的是库与文件的结构/生命周期：改名换分类、删除、恢复、卷、连关系
-//   4. 输出与体检（生成）  —— 派生文件与检查：世界书 / 导图 / 图谱 / 状态 / 校验
-//
-// **归类规则的硬标准**（用户特别指出）：`wb_write` 不再兼"改结构"——
-//   写 txt 内容 → 创作；对库/文件发起连带操作（改名、搬组、合并、连边） → 维护。
-//   所以 move/move-batch/merge 从 wb_write 里拆出来成了 `wb_move`。
-//
-// 这份表是**唯一事实源**：工具注册、面板复用、文档、测试都从它派生。
+// 工具矩阵 v2（2026-11-27 定版）：**四分类** + `TOOL_CATALOG` 里的主名 + `ALIASES` 里的旧名。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-tool-catalog
+
 
 export const CATEGORIES = Object.freeze([
   { id: 'read', label: '认知与探索', summary: '看清有什么：目录 / 搜索 / 精确读 / 演变 / 来源台账（只读）' },
@@ -35,8 +25,8 @@ export const TOOL_CATALOG = Object.freeze([
     desc: '看一条设定是怎么长出来的：action=history 列修订（谁在什么时候为什么改）、action=revision 读某一版全文、不给 action 给演变时间线（无精确时间戳时拒绝，不产假时间线）。' },
   { tool: 'wb_brief', category: 'read', actions: null, feature: 'read', summary: '按需注入：极简知识图谱（UID + 一句话简介 + 关系）',
     desc: '按需提炼的极简知识图谱注入：给 scene（这一章写什么）或 names/sids，回一段**可直接贴进任务书**的注入块——每行 [UID] 名称｜一句话简介，附关系行；超预算会先砍关系、再砍简介、最后砍节点，并回 dropped。规则：细节必须再用 wb_read 取正文，禁止凭简介补设定。' },
-  { tool: 'wb_sources', category: 'read', actions: null, feature: 'read', summary: '来源台账：已确认来源 / 某个路径在不在',
-    desc: '来源与台账（只读）：list 列出已确认来源（路径/角色/新增还是历史/被引用几次）；check 查某个路径是不是已确认来源。写「用户原文：」之前先查，别猜路径。' },
+  { tool: 'wb_sources', category: 'read', actions: null, feature: 'read', summary: '来源台账：已确认来源 / 某个路径在不在 / 读来源正文',
+    desc: '来源与台账（只读）：list 列出已确认来源（路径/角色/新增还是历史/被引用几次/字节数）；check 查某个路径是不是已确认来源；text 读来源正文（txt/docx/html 都能读，**行号以本工具为准**，条目里的「用户原文」必须用同一套行号）。写「用户原文：」之前先查，别猜路径；不要把 docx 转文本这件事交给 shell。' },
 
   /* ── 2. 创作（写 txt 内容） ── */
   { tool: 'wb_draft_write', category: 'write', actions: null, feature: 'write', summary: '写草稿：拆解阶段的细碎临时文件（进 草稿/拆解/）',
@@ -72,19 +62,6 @@ export const TOOL_CATALOG = Object.freeze([
 ])
 
 /** 旧名 → 新名（迁移期兼容；实现只有一个）。 */
-export const ALIASES = Object.freeze({
-  wb_append: { tool: 'wb_write', forceAction: 'append', note: '旧名：追加已并入 wb_write{action:"append"}' },
-  wb_export: { tool: 'wb_export_book', note: '旧名：wb_export → wb_export_book' },
-  wb_mindmap: { tool: 'wb_export_mindmap', note: '旧名：wb_mindmap → wb_export_mindmap' },
-  wb_evolution: { tool: 'wb_lineage', note: '旧名：wb_evolution → wb_lineage' },
-  wb_graph: { tool: 'wb_export_graph', note: '旧名：wb_graph 拆成 wb_graph_link（建边）与 wb_export_graph（视图）' },
-})
-
-/** 工具 → 主分类。 */
-export function primaryCategoryOf(tool) {
-  return TOOL_CATALOG.find((entry) => entry.tool === tool)?.category ?? null
-}
-
 /** 按分类分组（面板与文档都用）。 */
 export function catalogByCategory() {
   return CATEGORIES.map((category) => ({
@@ -96,22 +73,21 @@ export function catalogByCategory() {
 /**
  * 面板动作 → wb 工具（面板**直接调工具**，不另写实现）。
  * `null` 表示工具面没有对应物（流水线动作、能力开关），面板自己做。
+ *
+ * 只保留**真的被 `server/index.mjs` 读过**的映射。2026-11-27 删掉 5 条零消费端的
+ * （status / move / restore / revisions / sources）—— 它们让"面板走工具"这句话看起来
+ * 成立，实际上那几个动作走的是面板自写分支。
  */
 export const PANEL_TOOL = Object.freeze({
-  status: 'wb_status',
   read: 'wb_read',
   /** 面板「列表」要的是可渲染的扁平行（2.0 形状），对应 search{index} 而不是 wb_list 的结构视图 */
   list: 'wb_search',
   write: 'wb_write',
-  move: 'wb_move',
   delete: 'wb_delete',
-  restore: 'wb_restore',
   groups: 'wb_groups',
   export: 'wb_export_book',
   /** 产出区三格：世界书 / 导图 / 图谱，各对应一个生成工具 */
   mindmap: 'wb_export_mindmap',
   graph: 'wb_export_graph',
   validate: 'wb_validate',
-  revisions: 'wb_lineage',
-  sources: 'wb_sources',
 })

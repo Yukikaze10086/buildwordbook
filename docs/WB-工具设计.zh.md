@@ -7,7 +7,7 @@
 
 | 工具 | 动作 | 做什么 | 能力开关 |
 |---|---|---|---|
-| `wb_read` | `sid` / 名称+分类 | 按 txt 行区间现读一条（带水印、`rev`、字数），超 6000 字回 `nextRange` | `read` |
+| `wb_read` | `sid` / 名称+分类 | 按 txt 行区间现读一条（正文干净；水印、`rev`、字数在回执字段里），超 6000 字回 `nextRange` | `read` |
 | `wb_search` | `mode=content` / `index` | 搜正文（回字段/行区间/片段）或浏览主表 | `search` |
 | `wb_write` | `create` / `update` / `section` / `move` / `move-batch` / `merge` / `variant` | 写正文、改字段、批量搬家、合并重复、记并行想法 | `write` |
 | `wb_delete` | 软删 / 硬删 | 文件进 `草稿/.已删/`，库标 `deleted_at`，台账记 `delete` | `delete` |

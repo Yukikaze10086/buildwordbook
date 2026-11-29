@@ -1,18 +1,6 @@
-/**
- * DeepSeek 网页版会话分享链接适配器（主通道）。
- *
- * 通道性质：一方公开 JSON 端点，**未公开文档、无稳定性承诺**（见 F11）。
- * 因此这里的原则是：
- *   1. 结构变化要报错，不要静默产出空世界书；
- *   2. 已知的噪声类型（TIP）计数后丢弃；
- *   3. **未知的 fragment 类型一律进 needs-review**，绝不静默丢弃正文。
- *
- * 分层依据（实测 F13）：
- *   REQUEST → 用户真实输入（基准层）
- *   RESPONSE → AI 输出正文（补充层）
- *   THINK    → AI 推理过程（注释层）
- *   FILE     → 附件引用
- */
+// * DeepSeek 网页版会话分享链接适配器（主通道）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-adapters-deepseek-share
+
 import { ROLE, KIND, makeMessage, makeSession, makeAttachment } from '../ir.mjs'
 
 export const SHARE_URL_RE = /^https?:\/\/chat\.deepseek\.com\/share\/([A-Za-z0-9_-]+)/

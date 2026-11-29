@@ -22,7 +22,7 @@ export const suite = {
         // 这里能 boot 成功，本身就是“没有裸读未声明服务”的回归保护。
         const plugin = await bootPlugin({ dataDir: ws.dataDir })
         /**
-       * 矩阵 v2（2026-11-27）：18 个新名 + 5 个旧名别名 = 23。
+       * 2026-11-30：旧名别名已摘除，只剩 19 个主名。
        * 断言"新名一个不少、旧名仍在（迁移期不断人）"。
        */
       const registered = plugin.order.slice().sort()
@@ -33,10 +33,11 @@ export const suite = {
         'wb_export_book', 'wb_export_mindmap', 'wb_export_graph', 'wb_status', 'wb_validate',
       ].sort()
       for (const name of PRIMARY) t.includes(registered, name, `新名注册：${name}`)
-      for (const legacy of ['wb_append', 'wb_export', 'wb_mindmap', 'wb_graph', 'wb_evolution']) {
-        t.includes(registered, legacy, `旧名别名仍在：${legacy}`)
+      // 2.0 的旧名（wb_append / wb_export / wb_mindmap / wb_graph / wb_evolution）已在 2.2 摘除
+      for (const legacy of ['wb_append', 'wb_export', 'wb_mindmap', 'wb_evolution']) {
+        t.ok(!registered.includes(legacy), `旧名已摘除：${legacy}`)
       }
-      t.eq(registered.length, 24, `共 24 个工具（19 新名 + 5 别名；实际 ${registered.length}）`)
+      t.eq(registered.length, 19, `共 19 个工具（全部主名；实际 ${registered.length}）`)
         t.eq(plugin.factories.length, 1, '技能 provider 注册了 1 次')
         t.eq(typeof plugin.factories[0], 'function', 'registerProvider 收到的是**工厂函数**（宿主契约）')
         t.eq(plugin.providers.length, 1, '工厂被调用后产出了 provider')
@@ -52,12 +53,12 @@ export const suite = {
 
         // skills 服务缺席时插件仍须激活（工具照旧），这是可选服务该有的降级
         const withoutSkills = await bootPlugin({ dataDir: ws.dataDir, withSkills: false })
-        t.eq(withoutSkills.tools.size, 24, 'skills 服务缺席时 24 个工具照样注册（可选服务降级）')
+        t.eq(withoutSkills.tools.size, 19, 'skills 服务缺席时 19 个工具照样注册（可选服务降级）')
         t.eq(withoutSkills.factories.length, 0, 'skills 缺席时不会尝试注册 provider')
 
         // 宿主提供 dataDir 服务（通过 inject 正常拿到）时也不炸
         const withService = await bootPlugin({ dataDir: ws.dataDir, withDataDirService: true })
-        t.eq(withService.tools.size, 24, 'ctx.dataDir 通过 inject 提供时也能正常激活')
+        t.eq(withService.tools.size, 19, 'ctx.dataDir 通过 inject 提供时也能正常激活')
       } finally {
         ws.cleanup()
       }
@@ -82,10 +83,12 @@ export const suite = {
         const txt = fs.readFileSync(path.join(ws.paths.docs, fileName(CAT, '天使')), 'utf8').split('\n')
         const read = await plugin.call('wb_read', { detail: 'full', sid: create.data.sid, maxChars: 100000 }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(read.ok, true, 'wb_read ok')
-        const body = read.data.markdown.split('\n').slice(1).join('\n')
+        // 2026-11-27：markdown 只含正文，水印单独回 watermark 字段（以前水印拼在第一行，按行切片会吃掉标题）
+        const body = read.data.markdown
         const lines = read.data.provenance.lines
         t.eq(body, txt.slice(lines[0] - 1, lines[1]).join('\n'), '验收19 wb_read 与 txt 区间逐字节一致')
-        t.ok(read.data.markdown.charCodeAt(0) >= 0 && read.data.markdown.startsWith('<!-- '), '水印在第一行')
+        t.ok(read.data.markdown.startsWith('# '), 'markdown 第一行就是「# 条目名」（不再被水印占位）')
+        t.match(read.data.watermark, /^<!-- 天使 · .* · rev \d+ · \d+\/\d+ 字 -->$/, '水印改由 watermark 字段给出')
 
         const big = await plugin.call('wb_read', { detail: 'full', sid: create.data.sid, maxChars: 6000 }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(big.data.provenance.truncated, true, '验收20 超 6000 字被截断')
@@ -139,38 +142,38 @@ export const suite = {
           }, { cwd: ws.cwd, sessionId: ws.sessionId })
           ids[name] = result.data.sid
         }
-        const bad = await plugin.call('wb_graph', { action: 'link', source: { sid: ids['天使'] }, target: { sid: ids['东境'] }, relation: { core: '不是关系' }, reason: '试错' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const bad = await plugin.call('wb_graph_link', { action: 'link', source: { sid: ids['天使'] }, target: { sid: ids['东境'] }, relation: { core: '不是关系' }, reason: '试错' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(bad.ok, false, '验收22 非法 core 被拒')
         t.eq(bad.code, 'INVALID_RELATION', '验收22 回 INVALID_RELATION')
         t.eq(bad.data.legal.length, 16, '验收22 给合法清单（16 条）')
 
-        const linked = await plugin.call('wb_graph', { action: 'link', source: { sid: ids['天使'] }, target: { sid: ids['东境'] }, relation: { core: 'locates', label: '活动范围' }, reason: '天使在东境活动' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const linked = await plugin.call('wb_graph_link', { action: 'link', source: { sid: ids['天使'] }, target: { sid: ids['东境'] }, relation: { core: 'locates', label: '活动范围' }, reason: '天使在东境活动' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(linked.ok, true, '建边成功')
-        const rebuilt = await plugin.call('wb_graph', { action: 'rebuild-mentions' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const rebuilt = await plugin.call('wb_graph_link', { action: 'rebuild-mentions' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.ok(rebuilt.ok, '提及边重算成功')
 
-        const without = await plugin.call('wb_graph', { action: 'query', sid: ids['天使'] }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const without = await plugin.call('wb_export_graph', { action: 'query', sid: ids['天使'] }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(without.ok, true, '验收23 查询成功')
         t.eq(without.data.edges.some((edge) => edge.core === 'mentions'), false, '验收23 默认不含 mentions')
-        const withMention = await plugin.call('wb_graph', { action: 'query', sid: ids['天使'], includeMention: true }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const withMention = await plugin.call('wb_export_graph', { action: 'query', sid: ids['天使'], includeMention: true }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(withMention.data.edges.some((edge) => edge.core === 'mentions'), true, '验收23 includeMention:true 才带 mentions')
 
         // 删掉被提及的条目 → 重算后 script 边被清掉
         const readAngel = await plugin.call('wb_read', { detail: 'brief', sid: ids['天使'] }, { cwd: ws.cwd, sessionId: ws.sessionId })
         await plugin.call('wb_delete', { sid: ids['灵潮'], baseRev: 1, reason: '验收24 先删掉' }, { cwd: ws.cwd, sessionId: ws.sessionId })
-        const rebuilt2 = await plugin.call('wb_graph', { action: 'rebuild-mentions' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const rebuilt2 = await plugin.call('wb_graph_link', { action: 'rebuild-mentions' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.ok(rebuilt2.ok, '验收24 重建图谱成功')
-        const after = await plugin.call('wb_graph', { action: 'query', sid: ids['天使'], includeMention: true }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const after = await plugin.call('wb_export_graph', { action: 'query', sid: ids['天使'], includeMention: true }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(after.data.edges.every((edge) => edge.core !== 'mentions' || edge.target !== ids['灵潮']), true, '验收24 已删条目的 script 边被清掉')
         t.ok(readAngel.ok, '验收23 读取正常')
 
         // 25：关掉某个能力 → FEATURE_DISABLED + hint 指向那个能力
         const featuresFile = ws.paths.features
         fs.writeFileSync(featuresFile, JSON.stringify({ graph: false, read: true, write: true, search: true, mindmap: false }, null, 2), 'utf8')
-        const disabled = await plugin.call('wb_graph', { action: 'stats' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const disabled = await plugin.call('wb_export_graph', { action: 'stats' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(disabled.code, 'FEATURE_DISABLED', '验收25 关掉 graph 后调用 → FEATURE_DISABLED')
         t.includes(disabled.hint, 'graph', '验收25 hint 指向被关的能力')
-        const mindmap = await plugin.call('wb_mindmap', { format: 'html' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const mindmap = await plugin.call('wb_export_mindmap', { format: 'html' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(mindmap.code, 'FEATURE_DISABLED', '验收37 关掉 mindmap → 不产出文件')
       } finally {
         ws.cleanup()
@@ -201,7 +204,7 @@ export const suite = {
         t.eq(variant.ok, true, '验收46 写 variant 成功')
         t.ok(variant.data.variantId, '验收46 回 variantId')
 
-        const timeline = await plugin.call('wb_evolution', { sid: created.data.sid }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const timeline = await plugin.call('wb_lineage', { sid: created.data.sid }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(timeline.ok, true, '验收46 时间线可读')
         t.eq(timeline.data.timeline.some((item) => item.source.startsWith('变体')), true, '验收46 时间线里能看到变体')
         t.eq(timeline.data.basis.sourceEvents >= 1, true, '验收47 source_events 有记录')
@@ -220,13 +223,13 @@ export const suite = {
         const plugin = await bootPlugin({ dataDir: ws.dataDir })
         await plugin.call('wb_write', { action: 'create', target: { category: 'species', name: '天使' }, markdown: docText({ title: '天使' }), reason: '导出用' }, { cwd: ws.cwd, sessionId: ws.sessionId })
 
-        const noDir = await plugin.call('wb_export', { format: 'html' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const noDir = await plugin.call('wb_export_book', { format: 'html' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(noDir.code, 'INVALID_CONTENT', '禁止默认 out/：不给 outDir 就报错')
 
-        const outside = await plugin.call('wb_export', { format: 'html', outDir: '../外面' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const outside = await plugin.call('wb_export_book', { format: 'html', outDir: '../外面' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(outside.code, 'INVALID_NAME', '禁止事项 16：outDir 必须在 成品/ 之内')
 
-        const okExport = await plugin.call('wb_export', { format: 'html', outDir: '大肥鱼工作室/成品' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const okExport = await plugin.call('wb_export_book', { format: 'html', outDir: '大肥鱼工作室/成品' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(okExport.ok, true, '导出成功')
         t.eq(okExport.data.path, '大肥鱼工作室/成品/世界书.html', '回执只给路径')
         t.eq(okExport.data.entries, 1, '回条数')
@@ -235,7 +238,7 @@ export const suite = {
         const before = fs.statSync(path.join(ws.paths.results, '世界书.html'))
         const brokenPath = path.join(ws.paths.docs, fileName(CAT, '坏篇'))
         fs.writeFileSync(brokenPath, '这不是条目文档\n', 'utf8')
-        const blocked = await plugin.call('wb_export', { format: 'html', outDir: '大肥鱼工作室/成品' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const blocked = await plugin.call('wb_export_book', { format: 'html', outDir: '大肥鱼工作室/成品' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(blocked.code, 'INVALID_CONTENT', '校验不过 → INVALID_CONTENT')
         const after = fs.statSync(path.join(ws.paths.results, '世界书.html'))
         t.eq(after.mtimeMs, before.mtimeMs, '校验不过时已有成品的 mtime 不动')
@@ -243,10 +246,10 @@ export const suite = {
 
         fs.unlinkSync(brokenPath)
         for (const format of ['json', 'markdown']) {
-          const result = await plugin.call('wb_export', { format, outDir: '大肥鱼工作室/成品' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+          const result = await plugin.call('wb_export_book', { format, outDir: '大肥鱼工作室/成品' }, { cwd: ws.cwd, sessionId: ws.sessionId })
           t.eq(result.ok, true, `导出 ${format} 成功`)
         }
-        const mindmap = await plugin.call('wb_mindmap', { format: 'html' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const mindmap = await plugin.call('wb_export_mindmap', { format: 'html' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(mindmap.ok, true, '导图导出成功')
         t.ok(mindmap.data.nodes >= 2, '导图回节点数')
       } finally {

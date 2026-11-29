@@ -1,7 +1,6 @@
 // 校验（施工 §7 `wb_validate`）：确定性半边 + 语义工单。
-//
-// 分工：库能把"结构对不对、有没有来源、有没有同名"判死；**语义判断归 agent**。
-// 所以这里输出两块：`deterministic`（可自动判定的结论）与 `workOrder`（给人/agent 的待办）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-validate
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { scanShortdocs, renderScanReport, validateShortdoc, MAX_CHILDREN, MAX_SUB_DEPTH } from '../shortdoc.mjs'
@@ -11,6 +10,9 @@ import { prepareForRead, scanDrift } from './reconcile.mjs'
 import { wbError, CODES } from './envelope.mjs'
 import { relPath } from './context.mjs'
 import { roleResolverFor } from './sources.mjs'
+import { checkFidelity, describeGaps, omissionNote } from './fidelity.mjs'
+import { CORE_RELATIONS, SYMMETRIC, planMentions } from './graph.mjs'
+import * as dao from '../store/dao.mjs'
 
 /**
  * 「库与 txt 是不是同一份」的证据（W-11）——
@@ -79,6 +81,131 @@ function crossGroupSameName(context) {
   } catch {
     return []
   }
+}
+
+/**
+ * 图谱体检（P1-24）。
+ *
+ * 为什么放在校验里：关系是**唯一一种没有任何 DDL 兜底**的写入 —— 老库没有 core 的 CHECK，
+ * 端点被软删、边还留着，也都不会报错。于是"图看起来有条边"和"这条边现在还有意义"是两件事，
+ * 只有体检能把它们分开。
+ *
+ * 四类问题，都只**如实报告**、不改库（校验不该顺手修数据）：
+ *   ① 非法 core（不在 16 条里，`mentions` 合法）；
+ *   ② 自环 / 反向成环（`A part-of B` 且 `B part-of A`）；
+ *   ③ 端点已软删或不存在（`dao.danglingEdges`）；
+ *   ④ `mentions` 过期：库里条数 ≠ 按盘上正文现算的条数 —— **只给计数与建议**，
+ *      真重算要走 `wb_graph{action:'rebuild-mentions'}`（它会先删本组 script 边再重建）。
+ *
+ * 结果并进现有 `conflicts`/`workOrder`，不新增顶层字段（`wb_validate` 的返回结构不动）。
+ */
+function relationsHealth(context) {
+  const db = context.db
+  const conflicts = []
+  const workOrder = []
+  if (!db) return { conflicts, workOrder }
+  const groupId = context.groupId
+
+  // 名字缓存：软删的条目也还在 entries 里，报"已删除的甲"比报裸 sid 有用
+  const nameCache = new Map()
+  const nameFor = (sid) => {
+    if (nameCache.has(sid)) return nameCache.get(sid)
+    const name = dao.getEntryBySid(db, sid)?.name ?? '（已不存在的条目）'
+    nameCache.set(sid, name)
+    return name
+  }
+
+  // ① 非法 core：查 relations 全表（不用 v_graph_edges，否则端点死掉的脏行会隐身）
+  for (const row of dao.listDistinctCores(db, { groupId })) {
+    const core = String(row.core ?? '')
+    if (CORE_RELATIONS.includes(core)) continue
+    conflicts.push({
+      code: 'RELATION_ILLEGAL_CORE',
+      core,
+      count: Number(row.n ?? 0),
+      message: `关系 core「${core || '(空)'}」不在 16 条合法关系里（${row.n} 条边）`,
+    })
+    workOrder.push({
+      action: 'relink-relation',
+      core,
+      detail: `把这些边改成合法 core 或删掉；合法值：${CORE_RELATIONS.join(' / ')}`,
+    })
+  }
+
+  /**
+   * ② 自环 / 反向成环。
+   * 只看**手写关系**：`mentions` 天然可以双向（甲的正文提到乙、乙也提到甲），那不是环。
+   * 单次最多扫 5000 条 —— 超出的部分这次不判，与导出图谱同一个上限，不假装全知。
+   */
+  const edges = dao.listRelations(db, { groupId, includeMention: false, limit: 5000 })
+  const keyOf = (source, target, core) => `${source}\u0001${target}\u0001${core}`
+  const present = new Set(edges.map((row) => keyOf(row.source_sid, row.target_sid, row.core)))
+  const reported = new Set()
+  for (const row of edges) {
+    const from = nameFor(row.source_sid)
+    if (row.source_sid === row.target_sid) {
+      if (reported.has(`self\u0001${row.source_sid}\u0001${row.core}`)) continue
+      reported.add(`self\u0001${row.source_sid}\u0001${row.core}`)
+      conflicts.push({ code: 'RELATION_SELF_LOOP', name: from, core: row.core, message: `「${from}」自己连自己（${row.core}）` })
+      workOrder.push({ action: 'unlink-relation', name: from, detail: `删掉这条自环（${row.core}）` })
+      continue
+    }
+    if (SYMMETRIC.includes(row.core)) continue // 对称关系只存一条，没有"反向"
+    if (!present.has(keyOf(row.target_sid, row.source_sid, row.core))) continue
+    // 一对反向边会各命中一次：按"无序对 + core"去重，只报一条
+    const pair = [row.source_sid, row.target_sid].sort().join('\u0001')
+    const dedupe = `${pair}\u0001${row.core}`
+    if (reported.has(dedupe)) continue
+    reported.add(dedupe)
+    const to = nameFor(row.target_sid)
+    conflicts.push({
+      code: 'RELATION_CYCLE',
+      name: from,
+      other: to,
+      core: row.core,
+      message: `「${from}」与「${to}」互相指向（${row.core} 两个方向都有边），环里没有新信息`,
+    })
+    workOrder.push({ action: 'unlink-relation', name: from, detail: `「${from}」↔「${to}」的 ${row.core} 只留一条` })
+  }
+
+  // ③ 端点已软删或不存在：软删触发器本该连带删边，但老库/手工改的库不一定
+  for (const row of dao.danglingEdges(db)) {
+    if (row.group_id !== groupId) continue
+    const from = nameFor(row.source_sid)
+    const to = nameFor(row.target_sid)
+    conflicts.push({
+      code: 'RELATION_DANGLING',
+      name: from,
+      other: to,
+      core: row.core,
+      message: `「${from}」→「${to}」的 ${row.core} 边端点已软删或不存在（死边）`,
+    })
+    workOrder.push({ action: 'unlink-relation', name: from, detail: `删掉指向「${to}」的死边（${row.core}）` })
+  }
+
+  // ④ mentions 过期：只比计数，绝不落库（现算走 planMentions，与 rebuild 同一套判定）
+  try {
+    const stored = Number(dao.countRelations(db, { groupId, core: 'mentions' }) ?? 0)
+    const plan = planMentions(context)
+    const expected = plan.edges.length
+    if (stored !== expected) {
+      conflicts.push({
+        code: 'MENTIONS_STALE',
+        stored,
+        expected,
+        skippedShortNames: plan.skippedShortNames,
+        message: `提及边过期：库里 ${stored} 条，按盘上正文现算应为 ${expected} 条${plan.skippedShortNames > 0 ? `（另有 ${plan.skippedShortNames} 个单字名按规则跳过）` : ''}`,
+      })
+      workOrder.push({
+        action: 'rebuild-mentions',
+        detail: `正文改过但提及边没重算：跑 wb_graph{action:'rebuild-mentions'}（只重建本组 script 边，手写关系不受影响）`,
+      })
+    }
+  } catch (error) {
+    conflicts.push({ code: 'MENTIONS_UNCHECKED', message: `提及边没法核对：${String(error?.message ?? error)}` })
+  }
+
+  return { conflicts, workOrder }
 }
 
 export function validateWorldbook(context, { scope = 'chapter', sid = null, name = null, category = null, subPath = null, text = null, strictness = 'normal' } = {}) {
@@ -209,6 +336,41 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
     }
   }
 
+  // 图谱体检（P1-24）：只往既有的 conflicts / workOrder 里加，不动返回结构
+  const graphHealth = relationsHealth(context)
+  conflicts.push(...graphHealth.conflicts)
+  workOrder.push(...graphHealth.workOrder)
+
+  // 保真：被引用区间里的信息点有没有出现在正文（"临床化改写"唯一可自动检测的信号）
+  const fidelityTotal = { entries: 0, points: 0, missing: 0 }
+  for (const doc of scan.docs ?? []) {
+    let text = ''
+    try {
+      text = fs.readFileSync(path.join(context.dirs.docs, doc.fileName), 'utf8')
+    } catch {
+      continue
+    }
+    const result = checkFidelity(context, { markdown: text })
+    if (!result.checked) continue
+    fidelityTotal.entries += 1
+    fidelityTotal.points += result.points
+    fidelityTotal.missing += result.missing.length
+    if (result.missing.length === 0) continue
+    conflicts.push({
+      code: 'FIDELITY_GAP',
+      name: doc.title,
+      file: doc.fileName,
+      ratio: Number(result.ratio.toFixed(3)),
+      missing: result.missing.slice(0, 8),
+    })
+    if (!omissionNote(text)) conflicts.push({ code: 'NO_OMISSION_NOTE', name: doc.title, file: doc.fileName })
+    workOrder.push({
+      name: doc.title,
+      action: 'restore-or-declare',
+      detail: `原文有 ${result.missing.length} 个信息点没进正文：${describeGaps(result)}（覆盖率 ${(result.ratio * 100).toFixed(0)}%）。要么补回，要么加「未收录：…」写清删了什么`,
+    })
+  }
+
   const deterministic = {
     ok: (scan.errors ?? []).length === 0,
     files: scan.counts.files,
@@ -224,9 +386,11 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
     scope,
     deterministic,
     consistency,
+    fidelity: fidelityTotal,
     warnings: receiptWarnings,
     conflicts,
     workOrder,
     report: renderScanReport(scan),
   }
 }
+

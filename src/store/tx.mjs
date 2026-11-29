@@ -1,14 +1,25 @@
 // 写事务：`BEGIN IMMEDIATE` / `COMMIT` / 失败 `ROLLBACK`。
-//
-// 两条硬规则：
-//   1. **事务里不许碰 fs**（施工 §6.6）。写文件的顺序是先 txt 后库（写序 ④⑤），
-//      所以事务里的闭包只做 SQL。
-//   2. 用 IMMEDIATE 而不是 DEFERRED：抢写锁在事务**开始**就发生，
-//      否则两个写者会在 COMMIT 时才撞车，回执就成了 INTERNAL_ERROR 而不是 REV_CONFLICT。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-store-tx
+
+const IN_TX = new WeakSet()
+
+function assertSync(result, api) {
+  if (result && typeof result.then === 'function') {
+    throw new Error(`${api} 不接受 async 闭包：COMMIT 会在 await 之前执行，事务会失去原子性。`)
+  }
+}
+
 export function withWriteTx(db, fn) {
+  if (IN_TX.has(db)) {
+    const joined = fn()
+    assertSync(joined, 'withWriteTx')
+    return joined
+  }
   db.exec('BEGIN IMMEDIATE')
+  IN_TX.add(db)
   try {
     const result = fn()
+    assertSync(result, 'withWriteTx')
     db.exec('COMMIT')
     return result
   } catch (error) {
@@ -18,13 +29,8 @@ export function withWriteTx(db, fn) {
       /* 事务可能已被 SQLite 自动回滚 */
     }
     throw error
+  } finally {
+    IN_TX.delete(db)
   }
 }
 
-export function inTransaction(db) {
-  try {
-    return db.isTransaction === true
-  } catch {
-    return false
-  }
-}

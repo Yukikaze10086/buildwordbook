@@ -1,9 +1,6 @@
 // 组：**任务批次**（D-22）。单库 + `group_id`（D-24）。
-//
-//   · 组码 = `groups.gid`（'00' 默认组 … '99'），不进 codebook（P0-7）；
-//   · 默认组 `dir=''` = 各层根目录，**永不新建目录**；
-//   · 其它组的目录**惰性创建**（第一次投料/导出时才 mkdir，验收 31）；
-//   · 删组 = `archived_at` 置位 + 组内条目递归软删 + 目录保留（验收 34，硬删会被 FK 挡住）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-groups
+
 import { wbError, CODES } from './envelope.mjs'
 import { groupDirs, ensureGroupDirs } from '../workspace-layout.mjs'
 import * as dao from '../store/dao.mjs'

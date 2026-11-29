@@ -1,18 +1,6 @@
-/**
- * 自包含 HTML 渲染器。
- *
- * 页面**框架**（样式、布局、目录跳转、搜索定位、明暗主题）是固定文件：
- *   templates/worldbook.template.html
- * 本模块只负责把内容填进模板的占位符。改样式只改模板一处，
- * 所有世界书（含历史产物）下次渲染即同步——不要让 agent 逐份重写网页。
- *
- * 占位符：{{TITLE}} {{SIDE_META}} {{NAV}} {{BANNER}} {{BODY}} {{FOOTER}} {{DATA_JSON}}
- *
- * 两套条目模型并存：
- *   1. 四段式（推荐，见 src/entries.mjs）：名称 / 简介 / 详情 / 来源·引用·AI补充
- *   2. 四层式（历史产物）：canonical / candidates / supplements / notes + 引用索引
- * 两者可以出现在同一份世界书里，渲染时各显各的块。
- */
+// * 自包含 HTML 渲染器。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-render-html
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,21 +17,33 @@ export const DEFAULT_TEMPLATE_PATH = path.resolve(HERE, '..', '..', 'templates',
 const TEMPLATE_CACHE = new Map()
 
 /**
- * 读取固定模板（按路径缓存，测试里可传自定义路径）。
+ * 读取固定模板（按路径 + mtime 缓存，测试里可传自定义路径）。
+ *
+ * 为什么要 mtime：Host 是长驻进程，用户改完 `templates/*.html` 之后
+ * "下次渲染即同步"必须真的成立 —— 旧实现只按路径缓存，改模板得重启 DSH 才生效。
  * @param {string} [templatePath]
  */
 export function loadTemplate(templatePath = DEFAULT_TEMPLATE_PATH) {
   const file = path.resolve(templatePath)
-  if (TEMPLATE_CACHE.has(file)) return TEMPLATE_CACHE.get(file)
+  const cached = TEMPLATE_CACHE.get(file)
+  if (cached) {
+    try {
+      if (fs.statSync(file).mtimeMs === cached.mtimeMs) return cached.text
+    } catch {
+      /* 模板被删了：走下面的读取，让它抛真正的错误 */
+    }
+  }
   const text = fs.readFileSync(file, 'utf8')
-  TEMPLATE_CACHE.set(file, text)
+  let mtimeMs = 0
+  try {
+    mtimeMs = fs.statSync(file).mtimeMs
+  } catch {
+    /* 读得到但 stat 不到（极少见）：mtime 记 0，等于每次重读 */
+  }
+  TEMPLATE_CACHE.set(file, { text, mtimeMs })
   return text
 }
 
-/** 清掉模板缓存（模板被改动后调用）。 */
-export function clearTemplateCache() {
-  TEMPLATE_CACHE.clear()
-}
 
 /**
  * 把 `{{KEY}}` 占位符替换成内容。
@@ -186,7 +186,7 @@ function renderEntry(entry, refIndex, sourceLabels) {
   </header>
   ${renderSummary(entry)}
   ${renderDetail(entry, refIndex)}
-  ${renderSourcesBlock(entry, refIndex, sourceLabels)}
+  ${renderSourcesBlock(entry, refIndex, sourceLabels)}${renderOmission(entry)}
   ${renderAiSupplement(entry, refIndex)}
   ${renderFusionVersions(entry)}
   ${renderMentions(entry)}
@@ -248,7 +248,7 @@ function renderChildren(entry, refIndex, sourceLabels) {
   <h5 class="childTitle">${esc(c.title ?? key)}</h5>
   ${renderSummary(c)}
   ${renderDetail(c, refIndex)}
-  ${renderSourcesBlock(c, refIndex, sourceLabels)}
+  ${renderSourcesBlock(c, refIndex, sourceLabels)}${renderOmission(c)}
   ${renderAiSupplement(c, refIndex)}
   ${renderLayer('cand', '候选 · AI 忠实整理', c.candidates, refIndex)}
   ${renderLayer('supp', '补充 · AI 扩写', c.supplements, refIndex)}
@@ -324,6 +324,19 @@ function renderDetail(entry, refIndex) {
     )
   }
   return out.join('\n  ')
+}
+
+/**
+ * 「未收录」：这条设定相对原文删/改了哪些部分。
+ *
+ * 为什么放进成品：删减如果没有出现在读者能看到的地方，就等于没申报。
+ * 这一块默认**展开**（不同于 AI 补充）——它是警示，不是佐料。
+ */
+function renderOmission(entry) {
+  const text = String(entry?.omission ?? '').trim()
+  if (!text) return ''
+  // 前导换行：没有申报时连空白行都不多留一行（r1 逐字节等价性要求）
+  return `\n  <details class="omission" open><summary>未收录 · 与原文的差异</summary><div class="inner">${esc(text)}</div></details>`
 }
 
 /** AI 补充块：四段式的 aiSupplement，以及四层式里散落的 AI 内容统一入口 */
@@ -498,7 +511,7 @@ function renderDecision(entry, refIndex) {
 /** 时间标签：标明时间来自消息还是文件修改时间，避免读者误以为两者可直接比较 */
 function timeLabel(ref) {
   if (!ref?.time) return '（无时间信息）'
-  const t = formatTime(new Date(ref.time).toISOString())
+  const t = formatTime(safeIso(ref.time))
   return ref.timeSource === 'file-mtime' ? `${t}（文件修改时间）` : `${t}（消息时间）`
 }
 
@@ -568,7 +581,8 @@ function renderRefList(refs, refIndex) {
       )}</blockquote></li>`
     })
     .join('')
-  return `<details class="refbox"><summary>出处原文（${list.length}）</summary><div class="inner"><ul>${items}</ul></details>`
+  // `</div>` 收在 `.inner` 上：漏了它整块「出处原文」的 DOM 会一直开到后面的条目里去（P1-26）
+  return `<details class="refbox"><summary>出处原文（${list.length}）</summary><div class="inner"><ul>${items}</ul></div></details>`
 }
 
 /* ---------------------------------- 时间线 ---------------------------------- */
@@ -610,7 +624,7 @@ export function renderTimelineSection(rows) {
       const items = list
         .map(
           (row) => `<div class="tl-item">
-  <div class="tl-when">#${row.order + 1}${row.time ? ` · ${esc(formatTime(new Date(row.time).toISOString()))}` : ''}${
+  <div class="tl-when">#${row.order + 1}${row.time ? ` · ${esc(formatTime(safeIso(row.time)))}` : ''}${
             row.hasRevision ? '<span class="tl-flag">该条目含修订</span>' : ''
           }</div>
   <blockquote>${esc(row.quote)}</blockquote>
@@ -694,6 +708,17 @@ function shorten(text, max) {
   return t.length <= max ? t : `${t.slice(0, max)}…（完整原文见 IR 文件）`
 }
 
+/**
+ * 坏时间戳的兜底：`new Date('不是时间').toISOString()` 会抛 RangeError，
+ * 一抛就整页渲染失败（一个坏字段毁掉整本设定书）。转不出来就回 null，
+ * 由 `formatTime(null)` 统一显示「未知时间」。
+ */
+function safeIso(value) {
+  if (value === null || value === undefined || value === '') return null
+  const d = new Date(value)
+  return Number.isNaN(d.getTime()) ? null : d.toISOString()
+}
+
 function formatTime(iso) {
   if (!iso) return '未知时间'
   const d = new Date(iso)
@@ -709,3 +734,4 @@ function esc(s) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
 }
+

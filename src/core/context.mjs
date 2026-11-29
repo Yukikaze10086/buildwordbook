@@ -1,8 +1,6 @@
 // 工作区上下文：把「会话 → 工作区 → 组 → 路径 → 库」这条链一次算清。
-//
-// 一条重要设计：**库可以不存在**。2.1 的真相是 txt，库只是索引，
-// 所以只读路径在没有库的时候照样能答（扫目录 + 解析文件名），
-// 这也是迁移前/删库后仍可用的原因。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-context
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { layoutPaths } from '../workspace-layout.mjs'

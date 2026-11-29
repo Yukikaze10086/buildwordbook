@@ -1,14 +1,10 @@
-// 「来源清单」的读取与判层解析器（2.1 补：面板的「提交确认」会写这份文件）。
-//
-// 为什么单开一个文件：判层（一段「用户原文」是用户侧还是 AI 侧）必须只有**一份**实现 ——
-// `shortdoc.mjs` 里的 `buildRoleResolver()` 就是那份，这里只负责"文件在哪、读出来、喂给它"。
-//
-// 2.1 曾经的缺口：面板没有写清单的入口，`scanShortdocs()` 一直被传 `resolver: null`，
-// 于是每篇条目都警告「还没有已确认的来源清单，无法判定引用所属层」。
-// 现在 `提交确认` 写出 `工作区/工作日志/来源清单.json`，这里把它接上。
+﻿// 「来源清单」的读取与判层解析器（2.1 补：面板的「提交确认」会写这份文件）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-sources
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { buildRoleResolver } from '../shortdoc.mjs'
+import { extractDocxText } from '../adapters/docx.mjs'
 import { wbError, CODES } from './envelope.mjs'
 
 export const MANIFEST_FILE = '来源清单.json'
@@ -84,6 +80,9 @@ export function listSources(context, { limit = 200 } = {}) {
       role: source.role ?? 'user-material',
       group: source.group ?? null,
       kind: source.kind ?? 'file',
+      /** 字节数：agent 排读取顺序要用它，不该为此去开 shell */
+      bytes: source.bytes ?? null,
+      size: source.size ?? null,
       /** 这次确认时是"历史引用"还是"新增"（台账里没记录 = 这次第一次见） */
       status: times > 0 ? 'historical' : 'new',
       times,
@@ -146,3 +145,85 @@ function loadHistorySafely(context) {
     return { entries: [] }
   }
 }
+
+/* ------------------------------ 来源正文（读来源，不读条目） ------------------------------ */
+
+/**
+ * 把来源路径解析成盘上的真实文件。
+ *
+ * 为什么要它：条目里的「用户原文：大肥鱼仓库/投递/x.txt#12-40」只是一个字符串，
+ * 校验器得能真的按这个路径读到原文，否则"保真"无从谈起；而 docx 这类格式
+ * 必须有**唯一一份**转文本结果，否则每条引用各用各的行号（会话 a2e20055 里
+ * agent 自己用 python 转出来的行号与插件对不上，等于伪溯源）。
+ */
+export function resolveSource(context, rawPath) {
+  const rel = normalizePath(rawPath)
+  if (!rel) return null
+  const roots = [context.cwd, context.dirs?.inbox, context.dirs?.docs].filter(Boolean)
+  const tries = []
+  for (const root of roots) {
+    tries.push(path.join(root, rel))
+    tries.push(path.join(root, path.basename(rel)))
+  }
+  const abs = tries.find((candidate) => {
+    try {
+      return fs.statSync(candidate).isFile()
+    } catch {
+      return false
+    }
+  })
+  if (!abs) return null
+  const ext = path.extname(abs).toLowerCase()
+  return {
+    abs,
+    file: path.relative(context.cwd, abs).split(path.sep).join('/'),
+    kind: ext === '.docx' ? 'docx' : ext === '.html' || ext === '.htm' ? 'html' : 'text',
+    read() {
+      if (ext === '.docx') {
+        return extractDocxText(abs).text ?? ''
+      }
+      return fs.readFileSync(abs, 'utf8')
+    },
+  }
+}
+
+
+/**
+ * 读来源正文（`wb_sources{action:"text"}`）。
+ *
+ * 为什么要有这个工具：会话 a2e20055 为了把 1.6MB 的 docx 转成文本，
+ * 向用户申请了两次 danger-full-access 审批（python + pwsh）。插件本来就有 docx 解析器，
+ * 却只给面板用 —— agent 只能自己想办法，代价是两次打断 + 一套与插件不一致的行号。
+ */
+export function sourceText(context, { path: rawPath = null, from = null, to = null, maxChars = 12000 } = {}) {
+  const resolved = resolveSource(context, rawPath)
+  if (!resolved) {
+    throw wbError(CODES.NOT_FOUND, `读不到来源文件：${rawPath ?? '(未给 path)'}`, {
+      hint: '路径相对工作区；先 wb_sources{action:"list"} 看已确认来源的 path。',
+      data: { tried: [rawPath].filter(Boolean) },
+    })
+  }
+  const text = resolved.read()
+  const lines = text.split(/\r?\n/)
+  const start = from === null || from === undefined ? 1 : Math.max(1, Number(from))
+  const end = to === null || to === undefined ? lines.length : Math.min(lines.length, Number(to))
+  const slice = lines.slice(start - 1, Math.max(start, end)).join('\n')
+  const limit = Math.max(200, Math.min(60000, Number(maxChars) || 12000))
+  const clipped = slice.length > limit
+  return {
+    ok: true,
+    path: normalizePath(rawPath),
+    file: resolved.file,
+    kind: resolved.kind,
+    totalLines: lines.length,
+    range: `${start}-${Math.max(start, end)}`,
+    chars: text.length,
+    text: clipped ? slice.slice(0, limit) : slice,
+    truncated: clipped,
+    nextRange: clipped ? `${start + slice.slice(0, limit).split('\n').length - 1}-${Math.max(start, end)}` : null,
+    /** 行号以本工具为准：条目里的「用户原文」必须用同一套行号，否则就是伪溯源。 */
+    note: '行号以本工具返回的 range 为准；正文缓存只在会话内有效。',
+  }
+}
+
+

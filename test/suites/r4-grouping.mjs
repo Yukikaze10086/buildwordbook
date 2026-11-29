@@ -94,7 +94,7 @@ export const suite = {
         t.eq(dup?.groups?.includes('00') && dup?.groups?.includes(second.gid), true, '提示里写清是哪几个组')
 
         // ② 导出第二卷：产出目录里要有一份**只含本组**的库
-        const exported = await call(plugin, ws, 'wb_export', { format: 'json', outDir: '大肥鱼工作室/成品' }, 'sess-second')
+        const exported = await call(plugin, ws, 'wb_export_book', { format: 'json', outDir: '大肥鱼工作室/成品' }, 'sess-second')
         t.eq(exported.ok, true, '第二卷导出成功')
         t.eq(exported.data.group, second.gid, '回执标明导出的是第二卷')
         const storeRel = exported.data.store?.path

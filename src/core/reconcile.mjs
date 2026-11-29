@@ -1,12 +1,6 @@
 // 廉价对账（施工 §9.3 / P0-3 / P0-12）。
-//
-// 两级，**这个区分是安全边界**：
-//   · 只读级：只统计 drift 并回 INDEX_STALE，**永不写库**；
-//   · 落库级：必须先抢写租约；抢不到就跳过并记 warning（绝不硬写）。
-//
-// 另外两条：
-//   · 扫描根是**本组目录**（组 00 = 根，且只取文件、不递归，所以天然排除别组子目录）；
-//   · 新 sid 只允许在 `entry_key` 不存在时分配（含软删行），否则会出现"双 sid"。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-reconcile
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseBody, parseFileName } from '../shortdoc.mjs'
@@ -158,14 +152,20 @@ export function indexFile(context, { fileRel, text, stat, actor = 'external', re
 }
 
 /** 读前对账：有漂移才动库，且一定拿租约（拿不到就只报 INDEX_STALE）。 */
-export function prepareForRead(context) {
+/**
+ * 读之前先把漂移收进索引。
+ *
+ * `level`：默认 `'write'`（真的修索引）；面板的只读请求传 `'read'`
+ * —— 它只回报"索引落后 N 处"，**一行都不写**（GET 不该改盘）。
+ */
+export function prepareForRead(context, { level = 'write' } = {}) {
   const db = context.db
   if (!db) return { reconciled: false, drift: 0, warnings: [] }
   const scanned = scanDrift(context)
   const total = (scanned.drift?.length ?? 0) + (scanned.missing?.length ?? 0)
   if (total === 0) return { reconciled: false, drift: 0, warnings: [] }
-  const result = reconcile(context, { level: 'write' })
-  return { reconciled: !result.skipped, drift: total, warnings: result.warnings ?? [] }
+  const result = reconcile(context, { level })
+  return { reconciled: level === 'write' && !result.skipped, drift: total, warnings: result.warnings ?? [] }
 }
 
 /**
@@ -255,12 +255,15 @@ export function reconcile(context, { level = 'read', maxFiles = 400 } = {}) {
       files: scanned.files,
       drift: total,
       changed: scanned.drift.map((d) => d.file),
+      // 统一的"这次被收编的文件"集合（write 级用来看自己的目标有没有被外部改过）
+      driftedFiles: scanned.drift.map((d) => d.file),
+      deletedFiles: scanned.missing.slice(),
       missing: scanned.missing,
       warnings: total > 0 ? [warn('INDEX_STALE', `索引落后 ${total} 处（下次读会自动修）。`)] : [],
     }
   }
 
-  if (total === 0) return { level, skipped: false, files: scanned.files, drift: 0, changed: [], warnings: [] }
+  if (total === 0) return { level, skipped: false, files: scanned.files, drift: 0, changed: [], driftedFiles: [], deletedFiles: [], warnings: [] }
 
   // 落库级：必须抢租约；抢不到就跳过（P0-3）
   let lock
@@ -273,6 +276,8 @@ export function reconcile(context, { level = 'read', maxFiles = 400 } = {}) {
       files: scanned.files,
       drift: total,
       changed: [],
+      driftedFiles: scanned.drift.map((d) => d.file),
+      deletedFiles: scanned.missing.slice(),
       warnings: [warn('INDEX_STALE', `索引落后 ${total} 处；写租约在别人手里（${error.message}），本次不修。`)],
     }
   }
@@ -280,6 +285,7 @@ export function reconcile(context, { level = 'read', maxFiles = 400 } = {}) {
   const changed = []
   const warnings = []
   const errors = []
+  let partial = false
   try {
     for (const item of scanned.drift.slice(0, maxFiles)) {
       const fileName = path.basename(item.file)
@@ -304,10 +310,28 @@ export function reconcile(context, { level = 'read', maxFiles = 400 } = {}) {
       for (const row of rows) if (!row.deleted_at) dao.softDeleteEntry(db, row.sid, at)
       changed.push({ file: fileRel, reason: 'deleted' })
     }
-    if (changed.length > 0) dao.setMeta(db, 'last_reconcile', nowIso())
+    // 单次最多修 maxFiles 处：超出的必须**说出来**，否则"自愈入口"给了错误的安全感
+    const processed = Math.min(scanned.drift.length, maxFiles) + Math.min(scanned.missing.length, maxFiles)
+    partial = total > processed
+    if (partial) {
+      warnings.push(warn('PARTIAL_SCOPE', `这次只对账了 ${processed}/${total} 处（单次上限 ${maxFiles}），剩余 ${total - processed} 处下次读/写再补。`))
+    }
+    // 只有"全部对完"才记 last_reconcile —— 半截进度不能当成已对账
+    if (changed.length > 0 && !partial) dao.setMeta(db, 'last_reconcile', nowIso())
   } finally {
     lock.release()
   }
 
-  return { level, skipped: false, files: scanned.files, drift: total, changed, errors, warnings }
+  return {
+    level,
+    skipped: false,
+    files: scanned.files,
+    drift: total,
+    changed,
+    driftedFiles: scanned.drift.map((d) => d.file),
+    deletedFiles: scanned.missing.slice(),
+    partial,
+    errors,
+    warnings,
+  }
 }

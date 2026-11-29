@@ -1,4 +1,4 @@
-# Worldbook assistant · dsh-worldbook
+# Worldbook assistant · dsh-worldbook 2.1.0
 
 A DeepSeek Harness (DSH) plugin that turns conversations and source material into a **browsable, traceable**
 worldbuilding compendium.
@@ -9,54 +9,96 @@ English | [中文](README.zh.md)
 > The old single `worldbook` tool (49 actions) and the schema v3 database are no longer recognised.
 > Uninstall the old bundle first and run the migration script once — see [`安装说明.md`](安装说明.md).
 
+**Documentation map:**
+
+| Reader | Start here |
+|---|---|
+| Humans (install / use / workflows) | [`插件说明.md`](插件说明.md) (Chinese) |
+| Troubleshooting by symptom | [`常见问题.md`](常见问题.md) (Chinese) |
+| Agents / automation | [`AGENTS.md`](AGENTS.md) (Chinese) — tool contracts, panel & scripts, delegation limits |
+| Short agent skill | [`skills/worldbook/SKILL.md`](skills/worldbook/SKILL.md) |
+
 ## The problem
 
-Worldbuilding rots in three places: the material is buried in chat logs, a change in one place is forgotten in
-another, and nobody can tell the user's own words from what the model invented. This plugin makes the setting
-itself plain text, and derives everything else from it:
+Settings get buried in chat logs, a change in one place is forgotten in another, and nobody can tell the user's
+own words from what the model invented. This plugin makes the setting itself plain text and derives everything
+else from it:
 
 ```
-大肥鱼仓库/                    ← source material you drop in (read only)
+大肥鱼仓库/                     ← source material (read-only)
 大肥鱼工作室/工作区/设定条目/     ← one .txt per setting entity (the only source of truth)
-大肥鱼工作室/工作区/设定条目.db   ← index: which file, which lines, plus the revision ledger
-大肥鱼工作室/成品/              ← products: 世界书.html / .json / mind map / graph / timeline
+大肥鱼工作室/工作区/设定条目.db   ← index (which file, which lines) + revision ledger
+大肥鱼工作室/成品/               ← 世界书.html / .json / mind map / graph / timeline
 ```
 
 - **Body text is always read from the .txt**, never assembled from the database. Delete the database and no
-  setting is lost.
+  setting is lost (the ledger, however, lives only there).
 - **The .txt is written before the ledger**: a crash in between only leaves the index stale (`INDEX_STALE`),
   and the next read repairs it.
-- **The ledger lives in the database** (`revisions`) with before/after and a mandatory `reason`; `reset` never
-  deletes it.
+- **The ledger lives in the database** (`revisions`): before/after plus a mandatory `reason` on every write.
 
 ## Install
 
 ```bash
-# npm (recommended)
+# npm
 dsh plugin add dsh-worldbook
 
-# local directory (while developing)
-dsh plugin add /path/to/dsh-worldbook
+# local directory (development)
+dsh plugin add /absolute/path/to/dsh-worldbook
 
 # or: Settings → Plugins → Add plugin → pick the directory
 ```
 
-Takes effect in a **new session**. No CLI, no install scripts, no runtime dependencies.
+**Restart DSH afterwards** (server-side modules are not hot-reloaded), then open a new session.
+The panel lives in the DSH right sidebar as “世界书助手”. No daily CLI, no install scripts, **zero runtime
+dependencies**.
 
-## Ten tools
+## Tools (19 `wb_*`, four families)
+
+| Family | Tools |
+|---|---|
+| **Read / explore** | `wb_list` `wb_search` `wb_read` `wb_lineage` `wb_brief` `wb_sources` |
+| **Write (txt only)** | `wb_draft_write` `wb_draft_read` `wb_write` |
+| **Maintain (library)** | `wb_move` `wb_delete` `wb_restore` `wb_groups` `wb_graph_link` |
+| **Generate / inspect** | `wb_export_book` `wb_export_mindmap` `wb_export_graph` `wb_status` `wb_validate` |
 
 | Tool | What it does |
 |---|---|
-| `wb_read` | Read one entry by line range with a watermark (entry · file:lines · rev · chars); beyond 6000 chars it returns `nextRange` |
-| `wb_search` | `mode:content` searches body text (field, lines, snippet); `mode:index` browses the entry list |
-| `wb_write` | `create/update/section` writes, `move` renames or recategorises, `variant` records a parallel idea |
-| `wb_delete` | Soft delete into `草稿/.已删/`; recreating the same name reuses the original sid |
-| `wb_append` | Chunked append, at most 2000 characters per chunk |
-| `wb_export` | `html/json/markdown`, returns the path only and never touches an existing product when validation fails |
-| `wb_mindmap` | `html/mermaid/freemind/md/json` |
-| `wb_graph` | 16 core relations plus free domain labels; `query/link/unlink/stats/export/rebuild-mentions` |
-| `wb_evolution` | Timeline from the ledger, source events and variants: 萌发 / 扩充 / 定型 |
-| `wb_validate` | Deterministic checks and a work order; semantic judgement stays with the agent |
+| `wb_status` | Workspace status: entries / groups / products / manifest / feature switches / next step — run it first |
+| `wb_list` | List entries by category (rev / chars / child count) |
+| `wb_search` | `mode:content` searches body text; `mode:index` browses the entry list |
+| `wb_read` | Read one entry by line range; clean body, watermark/rev in receipt fields; `nextRange` beyond 6000 chars |
+| `wb_brief` | On-demand minimal injection: UID + one-line summary + relations, trimmed to a token budget |
+| `wb_sources` | Source ledger: confirmed sources / is-this-path-known / read source text (its line numbers are canonical) |
+| `wb_lineage` | Revision history / a full revision / evolution timeline |
+| `wb_draft_write` / `wb_draft_read` | Write and read decomposition drafts; aggregate by entity |
+| `wb_write` | `create/update/section/append/variant`; content only — rename/merge belongs to `wb_move` |
+| `wb_move` | Rename / recategorise / batch move / merge duplicates |
+| `wb_delete` / `wb_restore` | Soft delete into the recycle bin / restore |
+| `wb_groups` | Volumes: list / create / rename / archive (cannot change a session binding) |
+| `wb_graph_link` | Link / unlink / rebuild mentions (neighbours and export live in `wb_export_graph`) |
+| `wb_export_book` | Export html/json/markdown, path only; a failed validation never touches an existing product |
+| `wb_export_mindmap` | Mind map in five formats |
+| `wb_export_graph` | Graph export / neighbour query / stats |
+| `wb_validate` | Deterministic checks + `workOrder`; with `text` it only pre-checks, writes nothing |
+
+> The old aliases (`wb_append` / `wb_export` / `wb_mindmap` / `wb_graph` / `wb_evolution`) are **removed**.
+
+## Panel and workflows
+
+```
+Check workspace → Smart import → Scan sources → Confirm → Generate instruction
+   → paste it into the conversation; the agent writes entries with wb_* → validate
+   → “Regenerate” under Outputs → products
+```
+
+- **The panel cannot wake the agent**: it prepares material, writes the task brief and derives products;
+  the actual writing always happens in the conversation.
+- **Zero tokens** for scanning, confirming, task briefs, validation, derivation and the ledger; only the agent's
+  writing costs tokens.
+- Two workflows: **A direct** (cheapest) and **B decompose-then-aggregate** (more hallucination-resistant).
+  The tool layer enforces two-phase by default: an entry that cites `用户原文：path#lines` must have a draft
+  covering the same span, otherwise `NEEDS_DRAFT`.
 
 ## Entry document
 
@@ -76,35 +118,41 @@ AI 补充：
 大肥鱼仓库/投递/稿子.txt
 ```
 
-The file name carries the category: `种族与生命｜种族｜天使.txt` (separator is the **full-width** vertical
-bar). One entity per file; facets are `##` child blocks, with no limit on how many.
+- The first line `# name` must match the last filename segment.
+- One entity per file; facets are `##` child blocks, without limit.
+- Exactly five field names: 简介 / 详情 / 用户原文 / AI 补充 (`来源：` is the legacy spelling).
+- The filename carries the category, separated by the **full-width** bar: `种族与生命｜天使.txt`
+  (add a middle segment when you need one: `种族与生命｜种族｜天使.txt`).
 
 ## Three guarantees
 
-1. **No silent overwrite**: updating an existing entry requires `baseRev`, and a content hash mismatch returns
+1. **No silent overwrite**: updating an existing entry requires `baseRev`; a content-hash mismatch returns
    `REV_CONFLICT` plus a three-way diff under `工作区/工作日志/冲突/`.
 2. **No broken files**: every name segment is sanitised (rejects `/ \ : * ? " < > |`, the full-width bar,
-   control characters, `..`, trailing dots and Windows reserved names) and every write is prefix-checked with
-   `path.resolve`. Unparsable files are never overwritten.
-3. **No group leak**: group bindings live in the plugin data directory (not the workspace, where the agent could
-   edit them). Crossing groups returns `GROUP_FORBIDDEN`, never an empty result.
+   control characters, `..`, trailing dots, Windows reserved names) and every write is prefix-checked.
+   Unparsable files are never overwritten.
+3. **No group leak**: group bindings live in the plugin data directory (not the workspace). Crossing groups
+   returns `GROUP_FORBIDDEN`, never an empty result.
 
-## Groups
+## Groups (volumes)
 
-A group is one task's corpus. `00` is the default group (directories are the root); other groups live under
-`设定条目/<dir>/` and directories are created **lazily on first write**. A session is bound to exactly one group;
-with a single group the first call auto-binds and warns, with several groups a human picks in the panel.
+A group is one task batch. `00` is the default group (directories are the root); other groups live under
+`设定条目/<dir>/` and are created lazily on first write. A session is bound to exactly one group; with a single
+group the first call auto-binds and warns, with several groups a human picks in the panel.
+**Only the panel writes bindings**; `wb_groups` can create/rename/archive but cannot change the current group.
 
 ## Feature switches
 
-`工作区/工作日志/features.json`:
+`<workspace>/工作区/工作日志/features.json` (defaults):
 
 ```json
 { "read": true, "search": true, "write": true, "delete": true, "append": true,
-  "export": true, "mindmap": true, "graph": false, "evolution": false, "validate": false }
+  "export": true, "mindmap": false, "graph": false, "evolution": false,
+  "validate": false, "unrestricted": false }
 ```
 
-A disabled tool returns `FEATURE_DISABLED` and names the switch to turn on.
+A disabled tool returns `FEATURE_DISABLED` and names the switch. Changes apply immediately.
+Mind map / graph / evolution / validate also have panel-side toggles — **both** must be on.
 
 ## Migrating a 2.0 database
 
@@ -113,22 +161,21 @@ node scripts/migrate-2.1.0.mjs --workspace <workspace> --dry-run   # report only
 node scripts/migrate-2.1.0.mjs --workspace <workspace>             # switches only after the shadow check passes
 ```
 
-The old database is read-only throughout (byte-identical afterwards, then renamed `.bak-{ts}`); the ledger is
-imported with its original `rev` and recomputed 16-hex `entry_key`s. Exit codes: 0 ok / 1 validation failed
-(nothing switched) / 2 precondition unmet / 4 empty workspace.
+The old database is read-only throughout (renamed `.bak-{ts}` after a successful switch); the ledger is imported
+with its original `rev`. Exit codes: `0` ok / `1` validation failed (nothing switched) / `2` precondition unmet /
+`4` empty workspace.
 
 ## Compatibility
 
 | Item | Requirement |
 |---|---|
 | DSH | `>=0.2.0` |
-| Node | `>=22.5.0` (`node:sqlite` `DatabaseSync`) |
+| Node | `>=22.13.0` (`node:sqlite` `DatabaseSync`) |
 | Runtime dependencies | **none** |
 
-> **Pre-release hosts work too**: DSH evaluates `engines.dsh` with `includePrerelease` (that is the
-> behaviour in dsh-market's `verify.js` / `discovery-compatibility.js`), so a build like `0.2.2-rc.3`
-> does satisfy `>=0.2.0`. Different rule for ordinary **peerDependencies** ranges: those need an explicit
-> prerelease branch (`|| >=0.2.0-rc.1 <0.3.0-0`). This plugin has no dependencies, so it does not apply.
+> **Pre-release hosts work too**: DSH evaluates `engines.dsh` with `includePrerelease`, so a build like
+> `0.2.2-rc.3` satisfies `>=0.2.0`. Ordinary `peerDependencies` ranges would need an explicit prerelease
+> branch; this plugin has no dependencies, so it does not apply.
 
 ## Tests
 
@@ -136,6 +183,7 @@ imported with its original `rev` and recomputed 16-hex `entry_key`s. Exit codes:
 node test/run.mjs                  # every suite (exits 3 when nothing is selected)
 node test/run.mjs --batch R2       # one batch
 WB_SAMPLE_WORKSPACE=<2.0 workspace> node test/run.mjs --suite 迁移
+npm run verify                     # check + build + test
 ```
 
 `test-results.json` records `layer / kind / status / pass` per suite.
@@ -143,12 +191,13 @@ WB_SAMPLE_WORKSPACE=<2.0 workspace> node test/run.mjs --suite 迁移
 ## Layout
 
 ```
-index.js            registration and forwarding only (ten tools + the skill provider)
+index.js            registration and forwarding only (19 wb_* tools + skill provider + panel route)
 src/core/           the only place allowed to touch fs/db: identity → resolve → read → write → reconcile
-src/store/          pure DAO: schema v4 / ledger / transactions / the single connection factory
-src/                ported pure functions: shortdoc / render / mindmap / adapters / share-split
-skills/worldbook/   the agent-facing guide
-scripts/            migration script (not published)
+src/store/          pure DAO: schema v4 / ledger / transactions / single connection factory
+src/tool-catalog.mjs single source of truth for the tool matrix
+src/panel/          panel-only pipeline (scan / confirm / task / import)
+skills/worldbook/   concise agent guide
+scripts/            migration, build, syntax check (published with the bundle)
 test/               equivalence + acceptance + migration suites
 ```
 

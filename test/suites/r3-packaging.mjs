@@ -175,11 +175,14 @@ export const suite = {
       const file = path.join(ROOT, relative)
       if (fs.existsSync(file) && /OWNER/.test(fs.readFileSync(file, 'utf8'))) placeholders.push(`${relative} 里还有 OWNER`)
     }
-    if (placeholders.length === 0) {
-      t.ok(true, '发布占位已全部替换')
-    } else {
-      for (const item of placeholders) t.skip('发布前待替换', item)
-    }
+    // 原来写的是 `t.ok(true, …)`（恒真，永远绿）。改成对占位清单本身断言：
+    // 有占位就是红，没占位才绿 —— 发布前忘替换会被这条抓住。
+    t.eq(
+      placeholders.length,
+      0,
+      placeholders.length === 0 ? '发布占位已全部替换' : `发布前待替换 ${placeholders.length} 处：${placeholders.join('；')}`,
+    )
+    for (const item of placeholders) t.skip('发布前待替换', item)
 
     /* ── 版本一致性 ────────────────────────────────────── */
     const ddl = fs.readFileSync(path.join(ROOT, 'src/store/schema.mjs'), 'utf8')

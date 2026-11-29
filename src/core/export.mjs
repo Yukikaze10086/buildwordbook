@@ -1,8 +1,6 @@
 // 导出（施工 §9.9）。四条铁律：
-//   ① 校验不过 → INVALID_CONTENT，**已有成品的字节与 mtime 都不动**；
-//   ② 渲染到临时文件 → 原子 rename；
-//   ③ 只回 {path, bytes, entries}，不回正文；
-//   ④ `outDir` 未显式传 → 抛错（绝不默认建 out/）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-export
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'

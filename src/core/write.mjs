@@ -1,15 +1,6 @@
 // 写路径（施工 §6.4）——**写序不可换**。
-//
-// ① 取写租约  ② 读旧 txt + baseRev/hash 校验  ③ 校验（失败什么都不写）
-// ④ 写 txt（.tmp → fsync → rename，**真相此刻更新**）
-// ⑤ 库事务 BEGIN IMMEDIATE：upsert + 按 file 重算全部存活行 + 台账 + source_events + current_rev
-// ⑥ 放锁
-//
-// 崩溃矩阵：
-//   崩在 ③ 前      txt 旧 库 旧   无影响
-//   崩在 ④⑤ 之间   txt 新 库 旧   下次读对账按 mtime 重建；台账补 actor='repair'
-//   崩在 ⑤ 后      txt 新 库 新   一致
-// 硬规则：库失败**不回滚 txt**，回 ok:true + warnings[{code:'INDEX_STALE'}]。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-write
+
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -27,6 +18,8 @@ import { withWriteTx } from '../store/tx.mjs'
 import { wbError, CODES, warn } from './envelope.mjs'
 import { faulted, nowIso } from './fault.mjs'
 import { relPath } from './context.mjs'
+import { assertTwoPhase } from './two-phase.mjs'
+import { checkFidelity, describeGaps, omissionNote } from './fidelity.mjs'
 
 export const MAX_ENTRY_CHARS = 200_000
 export const MAX_APPEND_CHARS = 2000
@@ -211,7 +204,8 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
   const warnings = []
 
   // 写之前先把盘上的漂移收进索引：否则"手写的新文件"会被当成不存在而静默覆盖（18b）。
-  if (db) reconcile(context, { level: 'write' })
+  // 但"收编"不等于"允许覆盖"——记下这次被外部改过的文件，下面用 `driftItem` 拦（P0-4）。
+  const reconciled = db ? reconcile(context, { level: 'write' }) : null
 
   // ── 目标解析（子条目不能单独写：它住在父条目的文件里）──────────
   let row = locateTarget(db, { groupId, sid: target.sid, category: target.category, subPath: target.subPath, name: target.name })
@@ -247,6 +241,24 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
   const fileName = fileNameOf({ categoryId, subPath, name: entryName })
   const fileRel = fileRelOf(context, fileName)
   const fileAbs = fileAbsOf(context, fileName)
+
+  /**
+   * 目标文件刚被 reconcile 收编（= txt 在库外被改过）。
+   *
+   * 为什么必须在这里拦：`indexFile` 会把 `hash/mtime/size` 刷成盘上值，但**不动 `current_rev`**，
+   * 于是下面 288 行的 hash 守卫（`contentHash(oldBuffer) !== row.hash`）永远相等、永远放行 ——
+   * 一个带旧 baseRev 的写会把别人刚手改的正文整段覆盖，且台账里没有任何记录。
+   */
+  const driftItem = Array.isArray(reconciled?.changed) ? reconciled.changed.find((item) => item && item.file === fileRel) : null
+  if (row && driftItem && driftItem.reason === 'changed') {
+    const currentRev = Number(row.current_rev ?? 0)
+    const oldText = (readIf(fileAbs) ?? Buffer.from('')).toString('utf8')
+    const conflictFile = conflictPackage(context, { entryKey: row.entry_key, sid: row.sid, baseRev, currentRev, oldText, newText: markdown, reason })
+    throw wbError(CODES.REV_CONFLICT, `「${entryName}」的 txt 在库外被改过（这次写之前刚被索引收编）。`, {
+      hint: `先 wb_read 看最新正文与 rev（现在仍是 ${currentRev}），合并后再带 baseRev:${currentRev} 重写。`,
+      data: { currentRev, sid: row.sid, conflictFile, driftedFile: fileRel },
+    })
+  }
 
   // ── ① 写租约 ───────────────────────────────────────────────
   const lock = acquireLock({ lockFile: path.join(context.paths.logs, '.write.lock') })
@@ -314,6 +326,59 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
       nextText = normalizeText(next)
     } else {
       nextText = normalizeText(markdown)
+    }
+
+    // ── ②' 两段式闸门：先拆解，后聚合（失败什么都不写）────────
+    // 声明了「用户原文：路径#行区间」就必须有草稿覆盖同一段；没有就拒写。
+    // 放在这里是因为 nextText 已经是**写完之后的样子**（replace 与 section 都齐）。
+    const phase = assertTwoPhase(context, { markdown: nextText, entryName })
+    if (phase.missing && phase.missing.length > 0) {
+      // warn 档：照写，但把缺口摆在回执里——删减必须可见，不能只活在模型的脑子里。
+      const list = phase.missing.slice(0, 4).map((s) => (s.from === null ? s.path : `${s.path}#${s.from}-${s.to}`))
+      const more = phase.missing.length > list.length ? ' 等' : ''
+      warnings.push(
+        warn(
+          'TWO_PHASE_GAP',
+          `这条条目有 ${phase.missing.length} 段引用还没拆解：${list.join('、')}${more}。这些内容不可能是"整理后的原文"——要么先补草稿，要么在对话里说明删了什么。`,
+        ),
+      )
+    } else if (phase.checked && phase.spans > 0) {
+      warnings.push(warn('TWO_PHASE_OK', `溯源已对齐草稿：${phase.spans} 段引用，命中 ${phase.drafts.length} 份拆解稿。`))
+    }
+
+    // ── ②'' 保真：被引用区间里的信息点有没有落进正文 ──────────
+    // 闸门只管"顺序对不对"，这里管"内容还在不在"。删减必须可见，不能只活在模型的脑子里。
+    const fidelity = checkFidelity(context, { markdown: nextText })
+    if (fidelity.checked && fidelity.missing.length > 0) {
+      warnings.push(
+        warn(
+          'FIDELITY_GAP',
+          `来源区间里有 ${fidelity.missing.length} 个信息点没出现在正文：${describeGaps(fidelity)}（覆盖率 ${(fidelity.ratio * 100).toFixed(0)}%）。`,
+        ),
+      )
+      if (!omissionNote(nextText)) {
+        // 强制档 + 大面积失真 + 不申报 = 拒写。
+        // 判据只看"覆盖率"，不判内容对错：这是唯一能用机器守住"不许把用户原文换成另一种口径"的地方。
+        if (phase.mode === 'enforce' && fidelity.ratio < 0.6) {
+          const lost = Math.round((1 - fidelity.ratio) * 100)
+          throw wbError(
+            CODES.FIDELITY_LOSS,
+            `这条条目把被引用区间的内容删掉了 ${lost}%（覆盖率 ${(fidelity.ratio * 100).toFixed(0)}%）：${describeGaps(fidelity)}。`,
+            {
+              hint:
+                '要么把原文的信息点写回去，要么在条目里加一行「未收录：…」写清删了什么、为什么删。改写本身不是错，隐瞒改写才是。',
+              data: {
+                ratio: Number(fidelity.ratio.toFixed(3)),
+                missing: fidelity.missing.slice(0, 12),
+                spans: fidelity.spans,
+              },
+            },
+          )
+        }
+        warnings.push(
+          warn('NO_OMISSION_NOTE', '改/删了原文却没有「未收录：」申报——读者无法判断这条设定还是不是原文。'),
+        )
+      }
     }
 
     // ── ③ 校验（失败什么都不写）─────────────────────────────
@@ -474,9 +539,6 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
         })
       }
 
-      // 台账是 rev 的唯一真相（2026-11-27）：rev 由台账按"每条目"分配，
-      // 写入后再把 entries.current_rev 对齐到它，回执也回这个数 ——
-      // 以前回执取 revision.rev、库里写的是另一个算式，两边会在真实工作区里分叉。
       dao.updateEntry(db, topRow.sid, { current_rev: Number(revision.rev), updated_at: nowIso() })
       return { sid: topRow.sid, rev: Number(revision.rev) }
     })
@@ -794,3 +856,5 @@ export function mergeEntries(context, { target = {}, sources = [], reason, baseR
     revisionRev: Number(revision.rev ?? 0),
   }
 }
+
+

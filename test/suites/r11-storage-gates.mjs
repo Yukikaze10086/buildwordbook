@@ -18,6 +18,7 @@ export const suite = {
   batch: 'R11',
   async run(t) {
     const ws = await makeWorkspace({ name: 'storage-gates' })
+    let dbB = null
     try {
       const logs = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志')
       fs.mkdirSync(logs, { recursive: true })
@@ -32,6 +33,7 @@ export const suite = {
       const { deleteEntry } = await import('../../src/core/remove.mjs')
       const { linkRelation, graphStats } = await import('../../src/core/graph.mjs')
       const { withWriteTx } = await import('../../src/store/tx.mjs')
+      const { openStore } = await import('../../src/store/open.mjs')
 
       const ctxOf = (sessionId) =>
         contextForExec(
@@ -40,7 +42,14 @@ export const suite = {
           { mode: 'rw' },
         )
       const a = ctxOf('session-a')
-      const b = ctxOf('session-b')
+      /**
+       * 两个会话在进程内拿到的其实是**同一条**缓存连接（openStoreCached），
+       * 所以"双上下文"以前根本没测到双连接。这里显式再开一条连接，
+       * 让 ② 测的是"两连接写同一库"，而不是"同一个 db 对象被调用两次"。
+       */
+      dbB = openStore({ file: a.paths.store, create: false })
+      t.ok(dbB && dbB !== a.db, '第二条连接确实独立于 A 的缓存连接')
+      const b = { ...a, db: dbB, sessionId: 'session-b' }
 
       /* ── ① 事务回滚：关系删到一半抛错 → 一条都不该少 ── */
       const x = commitEntry(a, { action: 'create', target: { category: 'species', name: '事务甲' }, markdown: doc('事务甲', 'x'), reason: '建' })
@@ -60,16 +69,16 @@ export const suite = {
       t.eq(rolledBack?.message, '故意在事务里失败', '事务里的异常向上抛')
       t.eq(graphStats(a).byCore?.['part-of'] ?? 0, before, `回滚后边数不变（${before}）`)
 
-      /* ── ② 双上下文并发写：两个会话同时写同一工作区 ── */
+      /* ── ② 双连接交替写：A 走缓存连接，B 走独立连接 ── */
       const parallel = await Promise.all([
         Promise.resolve().then(() => commitEntry(a, { action: 'create', target: { category: 'artifact', name: '并发甲' }, markdown: doc('并发甲', 'a'), reason: '会话 A 写' })),
         Promise.resolve().then(() => commitEntry(b, { action: 'create', target: { category: 'artifact', name: '并发乙' }, markdown: doc('并发乙', 'b'), reason: '会话 B 写' })),
         Promise.resolve().then(() => commitEntry(a, { action: 'create', target: { category: 'artifact', name: '并发丙' }, markdown: doc('并发丙', 'c'), reason: '会话 A 再写' })),
         Promise.resolve().then(() => commitEntry(b, { action: 'create', target: { category: 'artifact', name: '并发丁' }, markdown: doc('并发丁', 'd'), reason: '会话 B 再写' })),
       ])
-      t.eq(parallel.every((item) => typeof item.sid === 'string'), true, '四个并发写全部成功')
+      t.eq(parallel.every((item) => typeof item.sid === 'string'), true, '四个交替写全部成功')
       t.eq(new Set(parallel.map((item) => item.sid)).size, 4, '得到四个不同 sid')
-      t.eq(parallel.every((item) => item.rev === 1), true, '每个新条目的 rev 都从 1 开始（不受并发影响）')
+      t.eq(parallel.every((item) => item.rev === 1), true, '每个新条目的 rev 都从 1 开始（不受另一条连接影响）')
 
       // 跨上下文读：B 立即能读到 A 刚写的那条
       const names = b.db.prepare('SELECT name FROM entries WHERE group_id=? AND deleted_at IS NULL ORDER BY name').all(b.groupId).map((row) => row.name)
@@ -106,6 +115,11 @@ export const suite = {
       t.ok(oldRows >= 3, `台账连续：写入 + 删除 + 复活后再写（${oldRows} 条）`)
       t.eq(recreated.rev > victim.rev, true, `复活后 rev 接着涨（${victim.rev} → ${recreated.rev}）`)
     } finally {
+      try {
+        dbB?.close()
+      } catch {
+        /* 已关 */
+      }
       ws.cleanup()
     }
   },

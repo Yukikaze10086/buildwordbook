@@ -69,7 +69,11 @@ export const suite = {
       // 重算提及：正文里互相提到 → mentions 边（不计入 query 默认视图）
       commitEntry(ctx, { action: 'update', target: { sid: a.sid }, baseRev: a.rev, markdown: docText('甲', '甲的正文提到乙。'), reason: '让甲提到乙' })
       const mentions = recomputeMentions(ctx)
-      t.ok(mentions !== undefined, '重算提及可执行')
+      // 甲/乙 都只有 1 个字：算法按"名字 ≥2 字"跳过（噪声与误判太多）。
+      // 原来断言 `mentions !== undefined` 是恒真的假绿 —— 这里钉住真实语义：
+      // 单字名一个都不该产出边，且要被计入 skippedShortNames。
+      t.ok(mentions.skippedShortNames >= 2, `单字条目名被跳过（skippedShortNames=${mentions.skippedShortNames}）`)
+      t.eq(mentions.inserted, 0, '单字名不产生 mentions 边')
 
       // 解除
       const partOfBefore = graphStats(ctx).byCore?.['part-of'] ?? 0
@@ -146,7 +150,8 @@ export const suite = {
       t.ok(Boolean(del), '删除接口可用')
       const gVictim = commitEntry(ctx, { action: 'create', target: { category: 'species', name: '恢复我' }, markdown: docText('恢复我', 'x'), reason: '建' })
       const d2 = deleteEntry(ctx, { sid: gVictim.sid, baseRev: gVictim.rev, reason: '软删测试' })
-      t.eq(d2.hard === false || d2.movedTo !== undefined, true, '删除是软删（进回收站）')
+      t.eq(d2.hard, false, '删除是软删（hard=false）')
+      t.ok(typeof d2.movedTo === 'string' && d2.movedTo.length > 0, `软删的文件进了回收站（movedTo=${d2.movedTo}）`)
       const restored = restoreEntry(ctx, { sid: gVictim.sid, reason: '恢复测试' })
       t.ok(Boolean(restored), '恢复接口可用')
       // 恢复后的 rev 一律现读（回执里的 rev 不一定等于条目当前 rev）

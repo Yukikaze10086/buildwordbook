@@ -1,12 +1,6 @@
 // 工作区布局：所有目录名的**唯一真相**。
-//
-// 2.1 的裁决（施工 §1 / 更新简报 §5）：`工作区/`、`成品/`、`分享链接/`、`设定条目/`、
-// `设定条目.db` **一个字都不改**；新增的是节点（草稿/工作日志/导出文件）与**组子目录**。
-//
-// 与 2.0 的差别（施工 §10「改后」）：
-//   - 删掉全部 `legacy.*` 别名与 10 条旧名探测/自动改名规则：2.1 是破坏性版本，不做兼容壳（D-4）；
-//   - 删掉状态机路径（state-paths）与 Windows ACL 修复（workspace-acl）；
-//   - **组**：组 00 = 根目录（`dir=''`），其它组 = 各层下同名子目录，**惰性创建**（D-22/D-26）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-workspace-layout
+
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -55,11 +49,6 @@ export const RESULTS_GRAPH_HTML = '知识图谱.html'
 export const RESULTS_EVOLUTION_MD = '演变时间线.md'
 export const EXPORT_FILES_DIR_NAME = '导出文件'
 export const AI_LIBRARY_DIR_NAME = 'AI文库'
-export const LIBRARY_CONTENT_DIR_NAME = '内容'
-export const LIBRARY_README_NAME = 'README.md'
-export const LIBRARY_INDEX_NAME = '思维导图.json'
-export const LIBRARY_BOOK_NAME = '世界书.json'
-
 /** 仓库里不参与采集的控制文件。 */
 export const CONTROL_FILES = new Set([
   LINKS_FILE_NAME,

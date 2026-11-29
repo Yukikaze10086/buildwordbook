@@ -1,7 +1,6 @@
 // 纯 DAO：**所有 SQL 只在这里**（禁止事项 14：一律 prepare + bind，禁止拼 SQL）。
-//
-// 签名约定：凡是有组概念的读，第一个参数里都显式带 `groupId`。
-// 这不是风格问题——P0-4 的越组读取就是从这里堵的。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-store-dao
+
 import { wbError, CODES } from '../core/envelope.mjs'
 
 const nowOf = (db) => {
@@ -20,22 +19,10 @@ export function setMeta(db, key, value) {
   return value
 }
 
-/** 单调计数器：码必须全库唯一（P0-7），所以用 meta 的计数器而不是"取最大值+1"。 */
-export function bumpCounter(db, key) {
-  const current = Number(getMeta(db, key) ?? 0)
-  const next = current + 1
-  setMeta(db, key, next)
-  return next
-}
-
 /* ------------------------------ groups ------------------------------ */
 
 export function getGroup(db, gid) {
   return db.prepare('SELECT * FROM groups WHERE gid=?').get(gid) ?? null
-}
-
-export function getGroupByName(db, name) {
-  return db.prepare('SELECT * FROM groups WHERE name=?').get(name) ?? null
 }
 
 export function listGroups(db, { includeArchived = true } = {}) {
@@ -69,19 +56,6 @@ export function nextGroupGid(db) {
 }
 
 /* ------------------------------ codebook ------------------------------ */
-
-export function getCode(db, scope, key) {
-  return db.prepare('SELECT code FROM codebook WHERE scope=? AND key=?').get(scope, key)?.code ?? null
-}
-
-export function putCode(db, { scope, key, code, createdAt }) {
-  db.prepare('INSERT INTO codebook(scope,key,code,created_at) VALUES (?,?,?,?)').run(scope, key, code, createdAt)
-  return code
-}
-
-export function listCodes(db, scope) {
-  return db.prepare('SELECT * FROM codebook WHERE scope=? ORDER BY code').all(scope)
-}
 
 /* ------------------------------ entries ------------------------------ */
 
@@ -225,11 +199,6 @@ export function hardDeleteEntry(db, sid) {
   db.prepare('DELETE FROM entries WHERE sid=?').run(sid)
 }
 
-export function allSidsEverUsed(db) {
-  const rows = db.prepare('SELECT sid FROM entries WHERE sid IS NOT NULL').all()
-  return new Set(rows.map((r) => r.sid))
-}
-
 /* ------------------------------ relations ------------------------------ */
 
 export function insertRelation(db, rel) {
@@ -276,6 +245,31 @@ export function countRelations(db, { groupId, core = null }) {
     ? 'SELECT COUNT(*) AS n FROM v_graph_edges WHERE group_id=? AND core=?'
     : 'SELECT COUNT(*) AS n FROM v_graph_edges WHERE group_id=?'
   return core ? db.prepare(sql).get(groupId, core).n : db.prepare(sql).get(groupId).n
+}
+
+/**
+ * 一次 GROUP BY 拿回本组全部 core 的边数（P2-7）。
+ *
+ * 为什么单独开一条：`graphStats` 原来按 core 逐个 `countRelations`，16 条关系就是 16 次
+ * 走视图 + JOIN 的全表扫描，图一大就很贵。这里只扫一遍，缺的 core 由调用方补 0。
+ *
+ * @returns {Record<string, number>} core → 边数（没边的 core 不在结果里）
+ */
+export function countRelationsByCore(db, { groupId }) {
+  const rows = db.prepare('SELECT core, COUNT(*) AS n FROM v_graph_edges WHERE group_id=? GROUP BY core').all(groupId)
+  const out = {}
+  for (const row of rows) out[row.core] = Number(row.n)
+  return out
+}
+
+/**
+ * 本组关系里出现过的 core 及条数（含 **v_graph_edges 看不见的**死边）。
+ *
+ * 为什么不用 `listRelations`：它 JOIN 活条目，端点软删的行会被过滤掉；
+ * 而"库里躺着一个非法 core"这种体检恰恰要看得见全部行，否则脏数据永远隐身。
+ */
+export function listDistinctCores(db, { groupId }) {
+  return db.prepare('SELECT core, COUNT(*) AS n FROM relations WHERE group_id=? GROUP BY core ORDER BY core').all(groupId)
 }
 
 /** 提及边重算：**只清本组**（P0-11）。 */
@@ -449,11 +443,6 @@ export function listSourceEvents(db, { entryKey = null, groupId = null, limit = 
   return db.prepare(`SELECT * FROM source_events${where} ORDER BY at, kind, ref LIMIT ?`).all(...params)
 }
 
-export function countSourceEvents(db, { groupId = null } = {}) {
-  const sql = groupId ? 'SELECT COUNT(*) AS n FROM source_events WHERE group_id=?' : 'SELECT COUNT(*) AS n FROM source_events'
-  return groupId ? db.prepare(sql).get(groupId).n : db.prepare(sql).get().n
-}
-
 /* ------------------------------ import_issues ------------------------------ */
 
 export function insertIssue(db, issue) {
@@ -466,15 +455,6 @@ export function insertIssue(db, issue) {
     issue.origin ?? 'build',
     issue.created_at ?? new Date().toISOString(),
   )
-}
-
-export function listIssues(db, { origin = null, limit = 200 } = {}) {
-  if (origin) return db.prepare('SELECT * FROM import_issues WHERE origin=? ORDER BY id DESC LIMIT ?').all(origin, limit)
-  return db.prepare('SELECT * FROM import_issues ORDER BY id DESC LIMIT ?').all(limit)
-}
-
-export function clearIssues(db, origin) {
-  return db.prepare('DELETE FROM import_issues WHERE origin=?').run(origin).changes
 }
 
 /* ------------------------------ 统计 ------------------------------ */

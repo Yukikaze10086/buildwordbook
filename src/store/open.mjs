@@ -1,9 +1,6 @@
 // **唯一**允许 `new DatabaseSync` 的地方（禁止事项 18）。
-//
-// 四个 PRAGMA 都是**每连接**设置，漏一个就静默失效：
-//   journal_mode=WAL（写并发）、foreign_keys=ON（软删级联/关系端点）、
-//   busy_timeout=5000（别人在写时等 5 秒而不是立刻 BUSY）、
-//   recursive_triggers=ON（软删父 → 触发器继续级联子）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-store-open
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -12,17 +9,10 @@ import { wbError, CODES } from '../core/envelope.mjs'
 
 const BUSY_TIMEOUT_MS = 5000
 
-function configure(db, { readOnly }) {
+function configure(db) {
   db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
   db.exec('PRAGMA foreign_keys = ON')
   db.exec('PRAGMA recursive_triggers = ON')
-  if (!readOnly) {
-    try {
-      db.exec('PRAGMA journal_mode = WAL')
-    } catch {
-      // 只读介质/网络盘上 WAL 可能失败：退化成默认 journal，不因此中断
-    }
-  }
 }
 
 /**
@@ -36,7 +26,7 @@ export function openStore({ file, readOnly = false, create = true, now } = {}) {
   if (create && !readOnly) fs.mkdirSync(path.dirname(file), { recursive: true })
 
   const db = new DatabaseSync(file, { readOnly })
-  configure(db, { readOnly })
+  configure(db)
 
   if (!readOnly && create && !exists) {
     ensureSchema(db, { now })

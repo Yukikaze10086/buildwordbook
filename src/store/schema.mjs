@@ -1,9 +1,6 @@
 // schema v4 —— 施工文件 §5 的 DDL，**原样**。这里不发明任何一张表。
-//
-// 三条不许改的写法（都是实测踩出来的）：
-//   1. `revisions.sid` 不加外键（加了之后 DELETE FROM entries 直接失败）；
-//   2. 父子**分开**的部分唯一索引，顶层必须含 `section_path`；
-//   3. `schema_version` 必须是 4（2.0 也是 3 但结构不同，同号会静默跳过迁移）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-store-schema
+
 import { wbError, CODES } from '../core/envelope.mjs'
 
 export const SCHEMA_VERSION = 5
@@ -67,7 +64,10 @@ CREATE TABLE IF NOT EXISTS relations (
   group_id   TEXT NOT NULL,
   source_sid TEXT NOT NULL REFERENCES entries(sid) ON DELETE CASCADE,
   target_sid TEXT NOT NULL REFERENCES entries(sid) ON DELETE CASCADE,
-  core       TEXT NOT NULL,
+  -- core 白名单（P2-6）。**只对新建库生效**：CREATE TABLE IF NOT EXISTS 碰到老表直接跳过，
+  -- SQLite 也不支持给已有表加 CHECK —— 已有库里的脏 core 只能靠 wb_validate 的
+  -- RELATION_ILLEGAL_CORE 体检报出来，不会因为我们改了这段 DDL 就自动消失。
+  core       TEXT NOT NULL CHECK (core IN ('part-of','kind-of','instance-of','derives-from','depends-on','causes','influences','opposes','aligns','locates','precedes','equivalent','similar-to','used-for','capable-of','mentions')),
   label      TEXT NOT NULL DEFAULT '',
   reason     TEXT NOT NULL DEFAULT '',
   origin     TEXT NOT NULL DEFAULT 'agent' CHECK (origin IN ('agent','script','user')),
@@ -80,6 +80,11 @@ CREATE INDEX IF NOT EXISTS idx_rel_source ON relations(source_sid);
 CREATE INDEX IF NOT EXISTS idx_rel_target ON relations(target_sid);
 CREATE INDEX IF NOT EXISTS idx_rel_core   ON relations(core, label);
 CREATE INDEX IF NOT EXISTS idx_rel_grp    ON relations(group_id, core);
+-- 与 idx_rel_grp **同列**：图谱统计（按组取各 core 的边数）两个名字都能用。
+-- 保留两条是按任务书要求落地；真要去重，删掉本条即可（idx_rel_grp 覆盖同样的查询）。
+-- 和上面的 CHECK 不同，**索引对老库也生效**：ensureSchema 版本匹配时会再跑一遍 DDL，
+-- CREATE INDEX IF NOT EXISTS 会把缺的索引补上；CHECK 补不了，只能新建库才有。
+CREATE INDEX IF NOT EXISTS idx_rel_group  ON relations(group_id, core);
 
 CREATE TABLE IF NOT EXISTS revisions (
   -- rev 是「每条条目自己的版本号」（1,2,3…），不是全库自增序号（2026-11-27 修正）。
@@ -180,21 +185,43 @@ const META_SEED = [
 
 /**
  * 建表 + 灌初始值。**幂等**。
- * 注意：`INSERT OR IGNORE` 只用于 meta/默认组这类"没有身份"的行；
+ *
+ * 打开顺序是硬约定（2026-11-27 修）：
+ *   1. **先判版本，再动笔**。旧库（2.0 的 v3 / 不认识的库）连 `PRAGMA journal_mode` 都不跑 ——
+ *      否则用户在跑迁移脚本之前，旧库已经被切成 WAL、被灌了 meta/groups 行，
+ *      而回执的 hint 还写着"旧库与 txt 全程只读"（自相矛盾）。
+ *   2. v4 → v5 就地迁移：DDL → 迁移 → **再跑一次 DDL**。迁移的 `DROP TABLE revisions`
+ *      会连带删掉 `trg_rev_reason_not_empty`，不补回来这个进程就丢了库级约束。
+ *   3. 版本匹配时照旧跑一遍 DDL：索引/视图/触发器都是 `IF NOT EXISTS`，等于幂等补全。
+ *
+ * `INSERT OR IGNORE` 只用于 meta/默认组这类"没有身份"的行；
  * 条目永远不用 `INSERT OR REPLACE`（会让 sid 漂）。
  */
 export function ensureSchema(db, { now = () => new Date().toISOString() } = {}) {
-  db.exec(DDL)
-  const insertMeta = db.prepare('INSERT OR IGNORE INTO meta(key,value) VALUES (?,?)')
-  for (const [key, value] of META_SEED) insertMeta.run(key, value)
-  db.prepare('INSERT OR IGNORE INTO groups(gid,name,dir,created_at) VALUES (?,?,?,?)').run('00', '未分组', '', now())
-  // v4 → v5：revisions.rev 从"全库自增"改成"每条目独立"，就地迁移（幂等、单事务）
-  const preRow = db.prepare("SELECT value FROM meta WHERE key='schema_version'").get()
-  if (Number(preRow?.value ?? 0) === 4) migrateV4toV5(db, now)
-  // 2.0 留下的库：schema_version 是 3，但结构不同 → 必须**拒绝继续**，不许自动迁移（§6.6）
-  const row = db.prepare("SELECT value FROM meta WHERE key='schema_version'").get()
-  const version = Number(row?.value ?? 0)
+  const tableCount = Number(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'").get()?.n ?? 0)
+  const hasMeta = Boolean(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='meta'").get())
+  if (tableCount === 0) {
+    db.exec(DDL)
+    seedRows(db, now)
+    return db
+  }
+  if (!hasMeta) {
+    // 有表但没有 meta：不是我们认识的结构，同样**一行都不写**
+    throw wbError(CODES.SCHEMA_TOO_OLD, '这个库的结构不认识（没有 meta 表）。', {
+      hint: '不要原地升级：先备份整个工作区，再运行 `node scripts/migrate-2.1.0.mjs --workspace <工作区>`。',
+    })
+  }
+
+  const version = schemaVersionOf(db)
+  if (version === 4) {
+    db.exec(DDL)
+    migrateV4toV5(db, now)
+    db.exec(DDL)
+    seedRows(db, now)
+    return db
+  }
   if (version !== SCHEMA_VERSION) {
+    // 2.0 的 v3 / 未知版本 / 更新的版本：没有 DDL、没有种子、没有 WAL 切换
     throw wbError(
       CODES.SCHEMA_TOO_OLD,
       `库版本是 ${version || '未知'}，本版只认 ${SCHEMA_VERSION}。`,
@@ -207,7 +234,16 @@ export function ensureSchema(db, { now = () => new Date().toISOString() } = {}) 
       },
     )
   }
+  db.exec(DDL)
+  seedRows(db, now)
   return db
+}
+
+/** meta 种子 + 默认组（幂等）。 */
+function seedRows(db, now) {
+  const insertMeta = db.prepare('INSERT OR IGNORE INTO meta(key,value) VALUES (?,?)')
+  for (const [key, value] of META_SEED) insertMeta.run(key, value)
+  db.prepare('INSERT OR IGNORE INTO groups(gid,name,dir,created_at) VALUES (?,?,?,?)').run('00', '未分组', '', now())
 }
 
 /**
@@ -223,8 +259,12 @@ function migrateV4toV5(db, now) {
     db.prepare("UPDATE meta SET value=? WHERE key='schema_version'").run(String(SCHEMA_VERSION))
     return
   }
-  db.exec('BEGIN')
+  // IMMEDIATE：抢写锁在事务**开始**就发生（与 tx.mjs 的约定一致）。
+  // 用 DEFERRED 时两个进程会一路跑到 COMMIT 才撞车，回执就变成"版本太旧"而不是"有人在写"。
+  db.exec('BEGIN IMMEDIATE')
   try {
+    // 上次崩在"COMMIT 前、回滚也失败"时可能残留半张表：先清掉，否则 CREATE 会永久失败
+    db.exec('DROP TABLE IF EXISTS revisions_v5')
     db.exec(`CREATE TABLE revisions_v5 (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       rev INTEGER NOT NULL,
@@ -267,8 +307,19 @@ function migrateV4toV5(db, now) {
     } catch {
       /* 回滚失败就让它抛原错误 */
     }
-    throw wbError(CODES.SCHEMA_TOO_OLD, `库升级 v4 → v5 失败：${error.message}`, {
-      hint: '先备份 设定条目.db；这是就地迁移，失败时库保持 v4 不变。',
+    // 迁移失败不等于"版本太旧"：磁盘满 / 另一个进程持锁 都会走到这里。
+    // node:sqlite 把 SQLite 的错误放在 code/errcode/errstr/message 几处，统一拼起来判。
+    const text = `${error?.code ?? ''} ${error?.errstr ?? ''} ${error?.errcode ?? ''} ${error?.message ?? ''}`
+    const locked = /BUSY|LOCKED/i.test(text)
+    const io = /FULL|IOERR|READONLY|CORRUPT|DISK/i.test(text)
+    const code = locked ? CODES.LOCKED : io ? CODES.INTERNAL_ERROR : CODES.SCHEMA_TOO_OLD
+    throw wbError(code, `库升级 v4 → v5 失败：${error.message}`, {
+      hint: locked
+        ? '另一个进程正在写这个库：关掉另一个 DSH 窗口（或等它结束）后重试。'
+        : io
+          ? '磁盘/权限问题：先备份 设定条目.db，修好磁盘或权限再重试。'
+          : '先备份 设定条目.db；这是就地迁移，事务已回滚，库仍是 v4。仍失败就把报错发给维护者。',
+      data: { cause: error?.code ?? null, errstr: error?.errstr ?? null },
     })
   }
   void now

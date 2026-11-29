@@ -147,7 +147,7 @@ export const suite = {
       try {
         const config = configFor(ws)
         const post = (body) => handlePanelRequest({ method: 'POST', body: { cwd: ws.cwd, sessionId: ws.sessionId, ...body }, config })
-        const ready = await post({ action: 'check_workspace' })
+        const ready = await post({ action: 'status', init: true })
         t.eq(ready.body.ok, true, 'check_workspace 走通')
         t.eq(ready.body.result.ready, true, '目录齐备时 ready=true')
         t.ok(ready.body.result.layout?.total >= 8, '回执带目录骨架总数（不是一句"已就绪"）')
@@ -160,7 +160,7 @@ export const suite = {
         t.includes(broken.body.result.layout.missingLabels.join('、'), '成品', '指出缺的是「成品」')
 
         // 2.0 的 check_workspace / prepare_workspace 语义 = **建齐目录**（幂等），所以要真的补回来
-        const prepared = await post({ action: 'prepare_workspace' })
+        const prepared = await post({ action: 'status', init: true })
         t.eq(prepared.body.result.ready, true, 'prepare_workspace 补建后 ready 回到 true')
         t.eq(fs.existsSync(ws.paths.results), true, '成品目录真的补回来了')
         t.ok((prepared.body.result.created ?? []).length >= 1, '回执说明本次补建了哪几项')

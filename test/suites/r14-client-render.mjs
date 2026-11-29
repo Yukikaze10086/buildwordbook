@@ -218,6 +218,24 @@ export const suite = {
     t.ok(typeof body === 'string' && body.length > 1000, '能取出 client.js 的工厂体（花括号配平）')
     if (!body) return
 
+    /**
+     * 心跳白名单守卫（2026-11-28 用户要求）。
+     *
+     * 3 秒一次的 `progress` 心跳**只负责时段与进度**。它以前把 `p` 里的东西全往
+     * `result` 里塞，甚至在 `result` 为 null 时造一个半截 result —— 顶部"数据没加载到"横幅
+     * 就是被它反复制造出来的。这里把白名单钉住：出现 ok/phase/ready/settings 之类就红。
+     */
+    const heartbeat = source.match(/const HEARTBEAT_KEYS = \[([\s\S]*?)\]/)
+    t.ok(Boolean(heartbeat), '心跳有显式白名单（HEARTBEAT_KEYS）')
+    if (heartbeat) {
+      const keys = [...heartbeat[1].matchAll(/'([^']+)'/g)].map((match) => match[1])
+      for (const forbidden of ['ok', 'phase', 'ready', 'layout', 'settings', 'features', 'products', 'docs', 'groups', 'workspace', 'fileStatus']) {
+        t.eq(keys.includes(forbidden), false, `心跳白名单不含 ${forbidden}（它不负责这些）`)
+      }
+      t.ok(keys.includes('offpeak'), '心跳白名单里有 offpeak（时段是它的正职）')
+    }
+    t.eq(/inventory:\s*p\.inventory\s*\?\?\s*null/.test(source), false, '心跳不再用 `inventory: p.inventory ?? null` 清空清单')
+
     const runtime = createRuntime()
     const require = (id) => {
       if (id === 'react') return runtime.React
@@ -273,8 +291,12 @@ export const suite = {
         return {
           ok: true,
           workspace: 'D:/tmp/ws',
-          data: {
+          // 服务端真实形状是 `{ ok, workspace, result }`：pickPayload 优先读 result，
+          // 用 data 包着会让面板读到包装壳（phase / onboarding 全部失效）。
+          result: {
             phase: 'confirmed',
+            /** 首次安装：引导应为未看状态（服务端逻辑归 r25；这里验"真的弹出来"） */
+            onboarding: { seen: false },
             group: { gid: '00', name: '未分组', dir: '' },
             groupProducts: [{ gid: '00', name: '未分组', book: true, mindmap: true, graph: true, resultsDir: '大肥鱼工作室/成品' }],
             counts: { entries: 2, all: 2 },
@@ -295,13 +317,41 @@ export const suite = {
       if (action === 'pipeline') {
         return {
           ok: true,
-          data: {
+          // 同 status：服务端真实形状是 { ok, result }，pickPayload 只读 result；
+          // 且 loadPipeline 要求 result.ok 为真，否则整条结果被丢弃（清单永远不出现）
+          result: {
+            ok: true,
             phase: 'confirmed',
             confirmed: [{ path: '大肥鱼仓库/投递/a.txt' }],
             fresh: [],
             historical: [],
             ledger: { total: 1 },
-            inventory: { entries: [{ id: 'file:a.txt', label: 'a.txt', relPath: '大肥鱼仓库/投递/a.txt', role: 'user-material', checked: true, selectable: true }] },
+            inventory: {
+              // 按组分节 + 组内全选 + 清单内建组（2026-11-29）：没有 groups 的话这条渲染路径根本不会执行
+              groups: [
+                {
+                  gid: '00',
+                  name: '未分组',
+                  count: 1,
+                  newCount: 1,
+                  historyCount: 0,
+                  entries: [{ id: 'file:a.txt', label: 'a.txt', relPath: '大肥鱼仓库/投递/a.txt', role: 'user-material', checked: true, selectable: true }],
+                },
+                {
+                  // 第二个组：用来验"展开的组沉到清单底部"（2026-11-30）
+                  gid: '01',
+                  name: '第二卷',
+                  count: 1,
+                  newCount: 0,
+                  historyCount: 1,
+                  entries: [{ id: 'file:b.txt', label: 'b.txt', relPath: '大肥鱼仓库/投递/b.txt', role: 'user-material', checked: false, selectable: true }],
+                },
+              ],
+              entries: [
+                { id: 'file:a.txt', label: 'a.txt', relPath: '大肥鱼仓库/投递/a.txt', role: 'user-material', checked: true, selectable: true },
+                { id: 'file:b.txt', label: 'b.txt', relPath: '大肥鱼仓库/投递/b.txt', role: 'user-material', checked: false, selectable: true },
+              ],
+            },
             hasInventory: true,
             hasManifest: true,
             settings: { warnings: false },
@@ -363,10 +413,120 @@ export const suite = {
     }
     t.ok(Boolean(tree), '面板渲染出元素树')
 
+    /**
+     * 首次安装引导（2026-11-29）：`onboarding.seen === false` 时应自动弹出，
+     * 并且四步里的第一步是「导入」。这里在**默认视图（流程页）**上断，切到世界书页之前。
+     */
+    const modalTitles = findAll(tree, (node) => String(node?.props?.className ?? '') === 'wb-modalTitle').map(textOf)
+    t.ok(modalTitles.some((title) => title.includes('新手上路')), '首次安装应弹出新手引导')
+    t.ok(modalTitles.some((title) => title.includes('导入')), '引导第一步是「导入」')
+    const onboardButtons = findAll(tree, (node) => node.type === 'button').map(textOf)
+    t.includes(onboardButtons, '下一步', '引导有「下一步」')
+    t.includes(onboardButtons, '跳过 ✕', '引导可以跳过')
+    // 步骤条（2026-11-30 改版）：四步一眼看全，当前一步高亮
+    const stepChips = findAll(tree, (node) => /^wb-stepChip/.test(String(node?.props?.className ?? '')))
+    t.eq(stepChips.length, 4, '引导顶部有四步步骤条')
+    t.eq(stepChips.filter((node) => String(node.props.className).includes('on')).length, 1, '当前步骤高亮，且只有一个')
+    t.match(textOf(stepChips[0]), /1.*导入/, '第一步是「导入」')
+
+    // 点一下「下一步」，应走到第二块「面板介绍」（验步骤机，不只是验首屏）
+    const nextBtn = findAll(tree, (node) => node.type === 'button' && textOf(node) === '下一步')[0]
+    if (nextBtn?.props?.onClick) {
+      nextBtn.props.onClick()
+      for (let pass = 0; pass < 3; pass += 1) {
+        runtime.resetCounters()
+        runtime.effects.length = 0
+        tree = expand({ type: bodyComponent, props: { sessionId: 'render-smoke' } }, runtime)
+        for (const effect of runtime.effects) {
+          try {
+            effect()
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+      t.ok(textOf(tree).includes('面板介绍'), '点「下一步」应走到「面板介绍」')
+    }
+
+    // ── 待确认清单：面板内浮动大页（2026-11-30 定稿）──
+    //
+    // 用户否掉了"在滚动流里贴底"的方案：两个组同时展开时先展开的仍会被挤出视野。
+    // 现在整块清单脱离载入区：点开 → 绝对定位铺满 .wb-body；上半是展开的组，
+    // 下半是"其余分组"的胶囊（点一下展开、本身也是拖放目标）。
+    const byClass = (name) => findAll(tree, (node) => String(node?.props?.className ?? '') === name)
+    const rerender = () => {
+      for (let pass = 0; pass < 3; pass += 1) {
+        runtime.resetCounters()
+        runtime.effects.length = 0
+        tree = expand({ type: bodyComponent, props: { sessionId: 'render-smoke' } }, runtime)
+        for (const effect of runtime.effects) {
+          try {
+            effect()
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    }
+
+    t.eq(byClass('wb-sheet').length, 0, '清单默认不展开（不占载入区高度）')
+    const sheetTrigger = byClass('wb-ddHead wb-ddHeadBtn')[0]
+    t.ok(Boolean(sheetTrigger), '载入区应有清单入口（.wb-ddHeadBtn）')
+    if (sheetTrigger?.props?.onClick) {
+      sheetTrigger.props.onClick()
+      rerender()
+      t.eq(byClass('wb-sheet').length, 1, '点开入口应出现面板内浮动大页')
+      t.eq(byClass('wb-sheetMain').length, 1, '大页上半是主区（展开的组）')
+      t.eq(byClass('wb-sheetDock').length, 1, '大页下半是停靠区（其余分组）')
+      // 必须是定位外壳 .wb-shell 的子节点（不是可滚动的 .wb-body）：绝对定位相对它铺满，
+      // 面板内容滚动时大页也不会跟着跑
+      const bodyNode = byClass('wb-shell')[0]
+      t.ok(
+        Boolean(bodyNode) && findAll(bodyNode, (node) => String(node?.props?.className ?? '') === 'wb-sheet').length === 1,
+        '大页挂在 .wb-shell 里（局限在面板内且不随滚动偏移）',
+      )
+      t.eq(byClass('wb-dockChip').length, 2, '未展开的组以胶囊形式停在底部')
+
+      // 提交确认回退到载入区那颗按钮（清单开着时它就地变成「提交确认」），大页头部不再有它
+      const sheetHeadText = textOf(byClass('wb-sheetHead')[0])
+      t.notOk(sheetHeadText.includes('提交确认'), '大页头部不再放「提交确认」')
+      t.includes(sheetHeadText, '收起', '大页头部只留收起')
+      const confirmBtn = findAll(tree, (node) => node?.type === 'button').map(textOf).filter((label) => label === '提交确认')
+      t.eq(confirmBtn.length, 1, '载入区那颗按钮应就地变成「提交确认」（且只有一个）')
+      t.eq(byClass('wb-dd wb-details wb-grpBox').length, 0, '没有展开组时主区是空的')
+
+      const chips = byClass('wb-dockChip')
+      if (chips[0]?.props?.onClick) {
+        chips[0].props.onClick()
+        rerender()
+        t.eq(byClass('wb-dockChip').length, 1, '展开一组后停靠区少一个胶囊')
+        t.eq(byClass('wb-dd wb-details wb-grpBox').length, 1, '展开的组出现在主区')
+        // 「全选本组」行吸顶：组内条目滚很长时它还在顶上
+        const selectAllRow = findAll(tree, (node) => String(node?.props?.className ?? '') === 'wb-row wb-allRow')
+        t.eq(selectAllRow.length, 1, '展开的组里「全选本组」行带吸顶类')
+        const restChip = byClass('wb-dockChip')[0]
+        t.ok(typeof restChip?.props?.onDrop === 'function', '停靠区胶囊本身就是拖放目标（不展开也能归类）')
+      }
+    }
+
+    const clientCss = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+    t.match(clientCss, /\.wb-sheet\{position:absolute;left:0;right:0;top:40%;bottom:0/, '大页从载入区底边开始（默认 40%，打开时按锚点实测覆盖）')
+    t.includes(clientCss, "key: 'loadEnd'", '载入区末尾要有 0 高度锚点（量它的位置决定大页 top）')
+    t.includes(clientCss, 'style: sheetTop > 0', '大页打开时应使用实测 top')
+    // 组框固定：主区不滚，组内列表自己滚，组名与全选不动
+    t.match(clientCss, /\.wb-sheetMain\{flex:1;min-height:0;overflow:hidden/, '主区不滚动（否则组名会被拉走）')
+    t.match(clientCss, /\.wb-grpBox\{flex:1;min-height:0;display:flex;flex-direction:column/, '每个组框按剩余空间等分并固定')
+    t.match(clientCss, /\.wb-grpBox>\.wb-list\{flex:1;min-height:0;overflow:auto/, '只有组内条目列表滚动')
+    t.match(clientCss, /\.wb-sheetDock\{flex:none;height:20%/, '停靠区占大页下方五分之一')
+    t.match(clientCss, /\.wb-dockChips\{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column/, '分组列表竖排且可滚动')
+    t.match(clientCss, /\.wb-allRow\{position:sticky;top:0/, '「全选本组」要吸顶')
+    t.match(clientCss, /\.wb-shell\{position:relative;flex:1;min-height:0/, '.wb-shell 必须是定位外壳（不滚动的父级）')
+
     const buttons = findAll(tree, (node) => node.type === 'button')
     const labels = buttons.map(textOf)
     t.includes(labels, '刷新', '顶部有「刷新」')
     t.includes(labels, '世界书', '顶部有「世界书」')
+
 
     // 切到世界书页（点顶部那个按钮），再渲染一轮
     const toggle = buttons.find((node) => textOf(node) === '世界书')
@@ -481,3 +641,10 @@ export const suite = {
     t.eq(allLabels.includes('打开文件夹'), false, '渲染树里没有「打开文件夹」按钮')
   },
 }
+
+
+
+
+
+
+

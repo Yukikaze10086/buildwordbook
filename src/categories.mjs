@@ -1,16 +1,11 @@
 // 分类的兼容层。
-//
-// `shortdoc.mjs`（原样移植）是七分类的唯一真相；这里只多一件事：
-// 把 v2.2 的旧分类 `detail` 读成 `other`。
-// 为什么单独成文件：让 `render/html.mjs` 的改动**只有 import 两行**，
-// 而不是去动 shortdoc 那个资产文件。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-categories
+
 import { CATEGORIES, CATEGORY_IDS, categoryById } from './shortdoc.mjs'
 
 export { CATEGORIES, CATEGORY_IDS, categoryById }
 
-/** 只允许**读**的旧分类：v2.2 的 detail。 */
-export const LEGACY_CATEGORY_IDS = Object.freeze(['detail'])
-
+/** 旧的 detail 分类 → other（只读映射，渲染与统计用；不写回文件）。 */
 const LEGACY_TO_OTHER = Object.freeze({ detail: 'other' })
 
 /** 旧分类 id → 现分类 id（渲染与统计用；不写回文件）。 */

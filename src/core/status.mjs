@@ -1,7 +1,6 @@
 // 工作区状态（`wb_status`）：一眼回答"现在有几条、哪些组、产物出没出、下一步该干什么"。
-//
-// 为什么让 agent 也需要它：全自动托管的场景里，agent 没有面板可看；它必须能自己判断
-// "清单确认了没有 / 该写还是该导出 / 哪个能力是关的"。这些都是**事实**，不该靠猜。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-status
+
 import fs from 'node:fs'
 import path from 'node:path'
 import * as dao from '../store/dao.mjs'
@@ -42,7 +41,10 @@ export function workspaceStatus(context) {
   if (!pipeline.hasManifest) next = '还没有确认过的来源：请用户在面板「载入」里生成清单并提交确认（工具面不替人挑选来源）。'
   else if (!counts || Number(counts.entries) === 0) next = '来源已确认但还没有条目：wb_list 看空目录 → wb_write{action:"create"} 建第一条。'
   else if (!products.book) next = '条目有了、成品还没出：wb_validate{scope:"chapter"} 过一遍，再 wb_export_book{format:"html"}。'
-  else next = '成品已出：继续增量（wb_search{status:"new"} 找新增来源）或 wb_export_book 重新导出。'
+  // 指路必须是**能直接跑通**的调用：`wb_search` 的 schema 里没有 `status` 参数
+  // （`new`/`history` 是清单里的字段，不是搜索参数），写 `wb_search{status:"new"}`
+  // 只会回 INVALID_CONTENT，把 agent 带进死胡同。看目录用 `mode:"index"`。
+  else next = '成品已出：继续增量（wb_search{mode:"index"} 看目录，再对着清单里还没落成条目的来源补写）或 wb_export_book 重新导出。'
 
   return {
     cwd: context.cwd,

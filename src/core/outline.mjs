@@ -1,12 +1,7 @@
-// 条目文档的**行区间**计算（纯函数，不碰 fs）。
-//
-// 这是 2.1 相对 2.0 多出来的一块：`wb_read` 要按行区间切 txt，
-// 而 `shortdoc.parseBody` 只回内容、不回行号。规则与 parseBody 完全一致：
-//   · 行首 `# `  → 顶层条目
-//   · 行首 `## ` → 子条目
-//   · 行首 `^(简介|详情|用户原文|来源|AI 补充)：` → 字段起点
-//   · 块内一个字段/块的行区间 = 起点 … 下一个起点前一行（去掉尾部空行）
-const FIELD_RE = /^(简介|详情|用户原文|来源|AI\s?补充)\s*[：:]\s*(.*)$/
+﻿// 条目文档的**行区间**计算（纯函数，不碰 fs）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-outline
+
+const FIELD_RE = /^(简介|详情|用户原文|来源|AI\s?补充|未收录)\s*[：:]\s*(.*)$/
 
 const normalizeField = (raw) => {
   const stripped = raw.replace(/\s/g, '')
@@ -113,3 +108,4 @@ export function briefOf(summary, { max = 120 } = {}) {
   const text = String(summary ?? '').replace(/\s+/g, ' ').trim()
   return text.length > max ? `${text.slice(0, max)}…` : text
 }
+

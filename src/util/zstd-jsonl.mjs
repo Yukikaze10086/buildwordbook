@@ -1,10 +1,6 @@
-/**
- * 多帧 zstd + JSONL 读取器。
- *
- * 为什么不能直接 zstdDecompressSync 整个文件：DSH 的会话日志是**追加式多帧 zstd**，
- * 解压整个缓冲区只会得到第一帧（实测只拿到会话头 192 字节）。
- * 因此这里按帧魔数扫描，逐帧解压后拼接。
- */
+// * 多帧 zstd + JSONL 读取器。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-util-zstd-jsonl
+
 import fs from 'node:fs'
 import zlib from 'node:zlib'
 
@@ -48,21 +44,4 @@ export function readTextAuto(path) {
     return decodeZstdFrames(buf)
   }
   return { text: buf.toString('utf8'), frames: 0, skipped: 0 }
-}
-
-/** JSONL 解析：坏行不抛错，计入 badLines 并保留原文，便于诊断 */
-export function parseJsonl(text) {
-  const events = []
-  const badLines = []
-  const lines = text.split('\n')
-  for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i]
-    if (!raw.trim()) continue
-    try {
-      events.push(JSON.parse(raw))
-    } catch {
-      badLines.push({ line: i + 1, raw: raw.slice(0, 200) })
-    }
-  }
-  return { events, badLines }
 }

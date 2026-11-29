@@ -1,17 +1,10 @@
 // 按需提炼的**极简知识图谱注入**（`wb_brief`）—— 2026-11-27 用户点名要的那件事。
-//
-// 背景（来自那份分享链接的分析）：把整本设定灌进上下文既贵又降智；纯"关系 + UID"又不给简介，
-// 模型会张冠李戴、不知道该不该查库。可行形态是**三段式**：
-//
-//   [UID] 名称｜一句话简介          ← 语义锚点（知道这是谁、什么状态）
-//   A --[关系]--> B                ← 关系（只保留两端都在本次范围内的边）
-//   需要细节 → agent 拿 UID 去 wb_read  ← 按需拉取，不常驻
-//
-// 并且必须**按预算裁剪**：先砍关系，再砍简介，最后砍节点 —— 保证注入块永远塞得进剩余上下文。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-brief
+
 import * as dao from '../store/dao.mjs'
 import { estimateTokens } from '../estimate.mjs'
 import { wbError, CODES } from './envelope.mjs'
-import { displayId } from './identity.mjs'
+import { displayId, parseDisplayId } from './identity.mjs'
 import { searchEntries } from './search.mjs'
 
 const DEFAULT_BUDGET = 800
@@ -57,7 +50,9 @@ export function buildBrief(context, args = {}) {
   }
 
   for (const sid of Array.isArray(args.sids) ? args.sids : []) {
-    const row = dao.getEntryBySidInGroup(db, String(sid), groupId)
+    // sids 也认 displayId（P1-6）：names 分支早就比 displayId 了，sids 分支却只认裸 sid，
+    // 于是 hint 里说的"按 displayId 调"在这条路上照样落空
+    const row = dao.getEntryBySidInGroup(db, parseDisplayId(sid)?.sid ?? String(sid), groupId)
     if (row && !row.deleted_at) add(row, 'sid')
   }
   for (const name of Array.isArray(args.names) ? args.names : []) {
@@ -124,7 +119,6 @@ export function buildBrief(context, args = {}) {
       }
     }
   }
-
 
   const edges = []
   if (withRelations) {

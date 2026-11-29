@@ -22,6 +22,16 @@ const ROOT = path.resolve(HERE, '..')
 const SUITE_DIR = path.join(HERE, 'suites')
 const RESULTS_FILE = path.join(ROOT, 'test-results.json')
 
+/**
+ * 先删旧的 test-results.json（2026-11-27 加的护栏）。
+ *
+ * 教训：runner 在 loadSuites 阶段崩溃（比如某个模块 import 时 ReferenceError）时，
+ * 上一次成功的结果文件会留在原地 —— `cat test-results.json` 看到的是一份**假绿**。
+ * 这次就是这么被骗了一轮：拆文件后 panel-legacy 缺一个 import，连跑三次都显示 31/31 全绿。
+ * 删掉之后，崩溃就等于"没有结果文件"，任何消费方都必须自己判断。
+ */
+fs.rmSync(RESULTS_FILE, { force: true })
+
 const VALID_LAYERS = new Set(['port', 'core', 'store', 'tools', 'panel', 'infra'])
 const VALID_KINDS = new Set(['ported', 'rewritten', 'new', 'retire'])
 

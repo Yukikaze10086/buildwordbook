@@ -1,19 +1,6 @@
-/**
- * 条目梳理规则（四段式契约）。
- *
- * 一个条目只有四样东西，agent 只需按这个形状整理，剩下的交给脚本：
- *
- *   1. 条目名称 —— 这条设定叫什么
- *   2. 条目简介 —— 一句话说清它是什么
- *   3. 条目详情 —— 设定本身（可多段）
- *   4. 条目的来源、引用、AI 补充 —— 它从哪来、原文怎么说、AI 添了什么
- *
- * 本模块把作者写的东西（中英文键名都认）规范化成渲染器要的结构，
- * 并做**结构性校验**：名称、详情、来源一样都不能少，AI 内容必须待在 AI 补充里。
- *
- * 与四层式（canonical / candidates / supplements / notes + 引用索引）的关系：
- * 两者并存，可以做进同一份世界书；四段式不依赖引用索引，所以能脱离采集流程单独渲染。
- */
+// * 条目梳理规则（四段式契约）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-entries
+
 
 /**
  * 六个内容类 + 其他（与 src/shortdoc.mjs 的 CATEGORIES 单一真相保持一致）。
@@ -37,15 +24,10 @@ export const ENTRY_CATEGORIES = Object.freeze([
 
 export const ENTRY_CATEGORY_IDS = Object.freeze(ENTRY_CATEGORIES.map((c) => c.id))
 
-/** 旧分类 id：只允许读，不允许新写（条目文档校验根本不接受）。 */
-export const LEGACY_ENTRY_CATEGORY_IDS = Object.freeze(['detail'])
-
-/** 四段式条目的默认落点（工作室里），以及依次尝试的候选文件名。 */
-export const ENTRY_FILE = '条目.json'
-export const ENTRY_FILE_CANDIDATES = Object.freeze([ENTRY_FILE, 'entries.json', 'worldbook.entries.json'])
-
-/** 四段式来源的层级取值。 */
+/** 四段式来源的层级取值（validateEntry 用它判 `sources[].kind`）。 */
 export const SOURCE_KINDS = Object.freeze(['user', 'ai', 'unknown'])
+
+// 旧分类 id（detail）的只读映射只在 shortdoc.mjs 留一份；这里原来那张是重复的，已删。
 
 const AI_KINDS = Object.freeze(['supplement', 'candidate', 'note'])
 
@@ -227,116 +209,6 @@ export function normalizeEntry(raw, index = 0) {
 }
 
 /**
- * 把作者写的文档规范化为世界书结构。
- *
- * 接受三种形状，都是「条目名称/简介/详情/来源·引用·AI补充」这一套规则：
- *   A. { title, sections: [{ name, category, entries: [...] }] }   —— 推荐
- *   B. { title, entries: [...] }                                   —— 平铺，按 entry.section 归组
- *   C. [ {...}, {...} ]                                            —— 纯条目数组
- */
-export function normalizeEntriesDocument(doc, { title } = {}) {
-  const warnings = []
-  const isArray = Array.isArray(doc)
-  const root = isArray ? {} : doc && typeof doc === 'object' ? doc : {}
-  if (!isArray && (doc === null || typeof doc !== 'object')) {
-    warnings.push('输入不是对象也不是数组，按空世界书处理。')
-  }
-
-  // 标题优先级：调用方显式指定 > 文档自己的 title > 兜底。
-  // 注意调用方只有在**真的指定了**标题时才应该传，否则会把文档标题盖掉。
-  const docTitle = asText(title) || asText(pick(root, 'title').value) || '世界观设定书'
-  const generatedAt = new Date().toISOString()
-
-  // —— 收集原始分区 ——
-  let rawSections = []
-  if (isArray) {
-    rawSections = [{ name: '条目', category: 'other', entries: doc }]
-  } else {
-    const sectionsField = pick(root, 'sections')
-    if (sectionsField.found) {
-      rawSections = asArray(sectionsField.value).map((s, i) => {
-        const so = s && typeof s === 'object' ? s : {}
-        return {
-          name: asText(pick(so, 'sectionName').value) || `第 ${i + 1} 节`,
-          category: pick(so, 'category').value,
-          entries: asArray(pick(so, 'entries').value),
-        }
-      })
-    } else {
-      const entriesField = pick(root, 'entries')
-      const list = asArray(entriesField.value)
-      // 平铺条目：按 entry.section / entry.category 归组
-      const groups = new Map()
-      for (const e of list) {
-        const eo = e && typeof e === 'object' ? e : {}
-        const secName = asText(pick(eo, 'sectionName').value) || '条目'
-        if (!groups.has(secName)) groups.set(secName, { name: secName, category: pick(eo, 'category').value, entries: [] })
-        groups.get(secName).entries.push(e)
-      }
-      rawSections = [...groups.values()]
-      if (rawSections.length === 0) rawSections = [{ name: '条目', category: 'other', entries: [] }]
-    }
-  }
-
-  // —— 规范化 ——
-  const seenKeys = new Set()
-  const sections = rawSections.map((sec) => {
-    const cat = normalizeCategory(sec.category)
-    if (!cat.known && sec.entries.length > 0) {
-      warnings.push(
-        `分区「${sec.name}」没有声明 category（或取值认不出），已归入「其他」；` +
-          `要放进别的分区请写 ${ENTRY_CATEGORY_IDS.join(' / ')} 之一。`,
-      )
-    }
-    const entries = sec.entries.map((raw, i) => {
-      const entry = normalizeEntry(raw, i)
-      let key = entry.key
-      let n = 2
-      while (seenKeys.has(key)) key = `${entry.key}-${n++}`
-      seenKeys.add(key)
-      return { ...entry, key }
-    })
-    return { name: sec.name, category: cat.id, entries }
-  })
-
-  const worldbook = {
-    title: docTitle,
-    generatedAt,
-    policy: simplePolicy(),
-    sources: collectSources(sections),
-    sections,
-  }
-  return { worldbook, warnings }
-}
-
-/** 把所有条目的来源去重汇总，供页脚「语料来源」列表使用。 */
-export function collectSources(sections) {
-  const seen = new Map()
-  for (const sec of sections) {
-    for (const e of sec.entries ?? []) {
-      for (const s of e.sources ?? []) {
-        const id = s.url || s.path || s.title
-        if (!id || seen.has(id)) continue
-        seen.set(id, { id, title: s.title, url: s.url || undefined, path: s.path || undefined, kind: s.kind })
-      }
-    }
-  }
-  return [...seen.values()]
-}
-
-/** 四段式世界书的权威性规则（写进页面页脚，让读者一眼看到判据）。 */
-export function simplePolicy() {
-  return {
-    entry: '每个条目由四部分组成：条目名称 / 条目简介 / 条目详情 / 来源·引用·AI 补充',
-    authority: '条目详情只写用户侧材料支撑的设定；AI 的扩写、整理与推理一律进「AI 补充」',
-    sources: '每个条目都要列出它用到的全部来源，不得只列第一条',
-    quotes: '引用是原文片段，读者可据此回查；引用应指向具体来源',
-    aiSupplement: 'AI 补充必须标明是扩写（supplement）/ 忠实整理（candidate）/ 推理（note）',
-    children: '子条目与父条目同构（简介 / 详情 / 来源 / AI 补充），只嵌套一层',
-  }
-}
-
-/**
  * 结构性校验。返回 { ok, errors, warnings, stats }。
  * 不抛错：CLI 与工具自行决定是否 fail。
  */
@@ -442,14 +314,4 @@ export function validateEntriesDocument(worldbook) {
 
   if (stats.entries === 0) warnings.push('世界书没有任何条目')
   return { ok: errors.length === 0, errors, warnings, stats }
-}
-
-/**
- * 一步到位：规范化 + 校验。
- * @returns {{worldbook: object, validation: object, warnings: string[]}}
- */
-export function buildEntriesWorldbook(doc, { title } = {}) {
-  const { worldbook, warnings } = normalizeEntriesDocument(doc, { title })
-  const validation = validateEntriesDocument(worldbook)
-  return { worldbook, validation, warnings }
 }

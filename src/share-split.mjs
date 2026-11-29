@@ -1,17 +1,6 @@
-/**
- * 分享链接 → 本地资料文件的**公共实现**（渲染 / 落盘 / 登记）。
- *
- * 为什么要有这一层：同一个转换有两个入口，而它们的输入形状不同 ——
- *   · `ops.splitShareSources()`（面板「扫描并生成清单」触发）：**还没有 IR**，
- *     只有分享适配器刚取回来的 `session.messages`（每条带 kind / turn）；
- *   · `scripts/split-share.mjs`（已有 IR 时补拆/重拆）：输入是 `separation.json`
- *     的分桶（baseline / baselineCandidate / supplement / notes）。
- * 两条入口若各写一份渲染逻辑，迟早会漂移出两种文件格式。所以只留这一份。
- *
- * 产出（一个链接两个文件，命名沿用仓库既有习惯 `<名字>.txt` / `<名字>-附件.txt`）：
- *   用户轮        → role `user-material`，可被条目文档 `用户原文：` 引用
- *   AI 正文与推理 → role `assistant-output`，只能进条目文档的「AI 补充」
- */
+// * 分享链接 → 本地资料文件的**公共实现**（渲染 / 落盘 / 登记）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-share-split
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { estimateTokens } from './estimate.mjs'
@@ -79,14 +68,6 @@ export function safeName(text) {
     .slice(0, 60)
 }
 
-/** 从 URL 或裸 id 里取出 shareId。 */
-export function shareIdOf(input) {
-  const raw = String(input ?? '').trim()
-  const m = /\/share\/([A-Za-z0-9_-]+)/.exec(raw)
-  if (m) return m[1]
-  return /^[A-Za-z0-9_-]+$/.test(raw) ? raw : null
-}
-
 /** 文件名前缀：显式指定 > 真标题 > shareId（占位标题不配当文件名）。 */
 export function shareName({ shareId, title, override }) {
   const forced = safeName(override)
@@ -126,34 +107,6 @@ export function collectFromMessages(messages = []) {
     }
     ;(bucket === 'user' ? user : ai).push(item)
   })
-  user.sort(sortKey)
-  ai.sort(sortKey)
-  return { user, ai, skipped }
-}
-
-/** IR 路径：从 `separation.json` 的分桶里取。 */
-export function collectFromIr(ir, shareId) {
-  const take = (list, layer) =>
-    (list ?? [])
-      .filter((m) => m?.ref?.source === 'deepseek-share' && m.ref.shareId === shareId)
-      .map((m) => ({
-        turn: m.turn,
-        order: m.order ?? 0,
-        rank: SECTION[layer]?.rank ?? 9,
-        section: SECTION[layer]?.name ?? layer,
-        label: KIND_LABEL[m.kind] ?? layer,
-        text: String(m.text ?? ''),
-      }))
-
-  const user = take(ir.baseline, 'baseline')
-  const ai = [
-    ...take(ir.baselineCandidate, 'baselineCandidate'),
-    ...take(ir.supplement, 'supplement'),
-    ...take(ir.notes, 'notes'),
-  ]
-  const skipped = [...(ir.dropped ?? []), ...(ir.needsReview ?? [])].filter(
-    (m) => m?.ref?.source === 'deepseek-share' && m.ref.shareId === shareId,
-  ).length
   user.sort(sortKey)
   ai.sort(sortKey)
   return { user, ai, skipped }
@@ -288,14 +241,6 @@ export function writeShareDocs({ outDir, name, docs }) {
   return out
 }
 
-/** 产出这两个文件的落点路径（不写盘，用于「是否已拆过」的判断）。 */
-export function shareFilePaths({ outDir, name }) {
-  return {
-    user: path.join(outDir, `${name}.txt`),
-    ai: path.join(outDir, `${name}-附件.txt`),
-  }
-}
-
 /**
  * 这个链接**已经拆过没有**？直接读目录里每个 `.txt` 的开头几行找「来源链接：」那一行。
  *
@@ -347,76 +292,6 @@ function normPathKey(p) {
   return path.resolve(String(p ?? '')).replace(/\\/g, '/').toLowerCase()
 }
 
-/**
- * 把拆出来的文件登记进来源清单（B 方案的关键一步）。
- *
- * 已存在同路径条目时**只刷新客观信息、绝不覆盖人填过的 role/confirmed**
- * （与 manifest.mjs 的 mergeManifest 同一条原则）。例外一条：条目还是**启发式原样**
- * （未确认，且 `role === suspectedRole`）时，用这里更准的预设角色纠正它 ——
- * 否则扫描会把「用户轮」文件按 Markdown 密度猜成 AI 侧。
- *
- * 清单还不存在时**新建一份最小清单**（随后的「扫描并生成清单」会以它为 previous 合并）：
- * 实测不建的话，全新工作区第一次拆分等于白登记 —— 角色在扫描时被启发式覆盖。
- *
- * 默认只预设角色、`confirmed: false`：确认这件事由人在面板点「提交确认」。
- */
-export function registerShareSources({ manifestPath, entries, confirm = false }) {
-  if (!manifestPath) return { skipped: '没有给出来源清单路径' }
-
-  let manifest = null
-  let created = false
-  if (fs.existsSync(manifestPath)) {
-    try {
-      manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-    } catch (error) {
-      return { skipped: `来源清单不是合法 JSON：${error.message}` }
-    }
-  }
-  if (!manifest || !Array.isArray(manifest.sources)) {
-    manifest = {
-      title: '世界书语料来源',
-      note: '请逐条核对 role 并把 confirmed 改为 true；未确认的条目不会入库。',
-      roles: Object.values(SOURCE_ROLES),
-      sources: [],
-    }
-    created = true
-  }
-
-  const byPath = new Map()
-  for (const s of manifest.sources) if (s?.path) byPath.set(normPathKey(s.path), s)
-
-  const added = []
-  const existing = []
-  const corrected = []
-  const stamp = new Date().toISOString()
-  let dirty = created
-
-  for (const e of entries) {
-    const hit = byPath.get(normPathKey(e.path))
-    if (hit) {
-      existing.push(e.name)
-      if (hit.name !== e.name || hit.bytes !== e.bytes) {
-        hit.name = e.name
-        hit.bytes = e.bytes
-        dirty = true
-      }
-      const untouched = hit.confirmed !== true && (!hit.suspectedRole || hit.role === hit.suspectedRole)
-      if (untouched && hit.role !== e.role) {
-        hit.role = e.role
-        hit.note = e.note
-        corrected.push(e.name)
-        dirty = true
-      }
-      continue
-    }
-    manifest.sources.push(confirm ? { ...e, confirmed: true, confirmedAt: stamp } : { ...e, confirmed: false })
-    added.push(e.name)
-    dirty = true
-  }
-  if (dirty) fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8')
-  return { added, existing, corrected, created, path: manifestPath, confirm }
-}
-
 /** 组装两个文件对应的清单条目（角色已定，其余客观信息来自实际写出的文件）。 */
 export function shareSourceEntries({ written, docs, url }) {
   const byKind = new Map(written.map((w) => [w.path.endsWith('-附件.txt') ? 'ai' : 'user', w]))
@@ -440,26 +315,6 @@ export function shareSourceEntries({ written, docs, url }) {
       role: SHARE_ROLE_AI,
       note: `由分享链接 ${url} 拆分（AI 侧 ${aiFile.count} 条）；AI 侧来源，不得进「用户原文」`,
     })
-  }
-  return out
-}
-
-/**
- * 「已拆过、直接复用」时给这两个文件组装清单条目。
- *
- * 为什么复用也要登记：清单可能被重建或清空（换工作区、手工删掉、重扫），
- * 那时预设角色会丢，用户轮文件又会被启发式猜成 AI 侧。登记一次的成本是两次 stat。
- */
-export function shareEntriesForExisting({ url, user, ai }) {
-  const name = path.basename(String(user ?? '')).replace(/\.txt$/i, '')
-  const relBase = name ? `${REPO_DIR_NAME}/${REPO_LINKS_DIR_NAME}/${name}` : ''
-  const out = []
-  for (const [file, role, note] of [
-    [user, SHARE_ROLE_USER, `由分享链接 ${url} 拆分（用户轮）；条目文档可写 \`${relBase}.txt #起-止\``],
-    [ai, SHARE_ROLE_AI, `由分享链接 ${url} 拆分（AI 侧）；AI 侧来源，不得进「用户原文」`],
-  ]) {
-    if (!file || !fs.existsSync(file)) continue
-    out.push({ path: file, name: path.basename(file), bytes: fs.statSync(file).size, role, note })
   }
   return out
 }

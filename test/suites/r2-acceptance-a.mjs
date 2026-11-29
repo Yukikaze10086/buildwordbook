@@ -76,7 +76,7 @@ export const suite = {
         const file = fileName(CAT.species, '天使')
         fs.writeFileSync(path.join(ws.paths.docs, file), docText({ title: '天使' }), 'utf8')
         const read = readEntry(ws.context, { category: 'species', name: '天使' })
-        t.match(read.markdown, /^<!-- 天使 · /, '验收2 手写 txt 下次 read 可见（带水印）')
+        t.match(read.watermark, /^<!-- 天使 · /, '验收2 手写 txt 下次 read 可见（水印移到 watermark 字段）')
         t.includes(read.markdown, '# 天使', '验收2 读到正文')
         t.ok(read.ref.sid, '验收2 读前对账已分配 sid')
 
@@ -209,7 +209,7 @@ export const suite = {
         t.ok(result.changed.length >= 3, '验收8 重建索引扫到 3 篇')
         const afterIds = beforeIds.map((sid) => dao.getEntryBySid(ws.context.db, sid)?.sid ?? null)
         t.eq(afterIds, beforeIds, '验收45 reset 后从台账恢复的 sid 与 reset 前一致')
-        t.eq(result.warnings.length >= 0, true, '验收8 重建后无悬挂告警')
+        t.eq(dao.danglingEdges(ws.context.db).length, 0, '验收8 重建后没有悬挂边（原来断言的是 warnings.length >= 0，恒真）')
       } finally {
         ws.cleanup()
       }
@@ -343,7 +343,7 @@ export const suite = {
         }
         const parentRead = readEntry(ws.context, { sid: parent.sid })
         const parentSlice = lines.slice(parentRead.provenance.lines[0] - 1, parentRead.provenance.lines[1]).join('\n')
-        t.eq(parentRead.markdown.split('\n').slice(1).join('\n'), parentSlice, '验收19 wb_read 与 txt 区间逐字节一致')
+        t.eq(parentRead.markdown, parentSlice, '验收19 wb_read 与 txt 区间逐字节一致（markdown 只含正文）')
       } finally {
         ws.cleanup()
       }

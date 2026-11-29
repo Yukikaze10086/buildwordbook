@@ -1,10 +1,6 @@
 // 身份层：名字校验、文件名投影、sid、码、display_id。
-//
-// 这里是 P0-8 / P0-9 的落点：2.0 的 `fileNameOf` **零净化**，
-// 一个含 `..\` 的名字能一路 join 到工作区外面去写文件。2.1 的规则：
-//   · 每**一段**都过 safeSegment（分类名、每级子路径、条目名）；
-//   · 拒收的文件名用哈希，绝不用未通过校验的 name；
-//   · 写盘前做 `path.resolve` 前缀断言（assertInside）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-identity
+
 import crypto from 'node:crypto'
 import path from 'node:path'
 import { CATEGORIES, categoryById } from '../categories.mjs'
@@ -118,11 +114,6 @@ export function newSid(db, { attempts = 32 } = {}) {
     return sid
   }
   throw wbError(CODES.INTERNAL_ERROR, '分配 sid 失败：连续 32 次撞码。', { hint: '库太大或随机源异常；重试一次，仍失败就报告。' })
-}
-
-/** 组码就是 groups.gid，不进 codebook（P0-7）。 */
-export function ensureGroupCode(db, gid) {
-  return String(gid)
 }
 
 /**

@@ -13,7 +13,7 @@
     "url": "https://github.com/Yukikaze10086/dsh-worldbook/issues"
   },
   "engines": {
-    "node": ">=22.5.0",
+    "node": ">=22.13.0",
     "dsh": ">=0.2.0"
   },
   "exports": {
@@ -26,6 +26,7 @@
   "icon": "./icon.svg",
   "files": [
     "dist",
+    "src",
     "index.js",
     "client.js",
     "templates",
@@ -37,6 +38,10 @@
     "icon.svg",
     "README.md",
     "README.zh.md",
+    "AGENTS.md",
+    "插件说明.md",
+    "常见问题.md",
+    "CHANGELOG.md",
     "安装说明.md",
     "LICENSE"
   ],
@@ -50,11 +55,13 @@
     "sqlite"
   ],
   "scripts": {
+    "check": "node scripts/check-syntax.mjs",
     "build": "node scripts/build-dist.mjs",
-    "pretest": "node scripts/build-dist.mjs",
+    "pretest": "node scripts/check-syntax.mjs && node scripts/build-dist.mjs",
     "test": "node test/run.mjs",
+    "verify": "node scripts/check-syntax.mjs && node scripts/build-dist.mjs && node test/run.mjs",
     "migrate": "node scripts/migrate-2.1.0.mjs",
-    "prepack": "node scripts/build-dist.mjs"
+    "prepack": "node scripts/check-syntax.mjs && node scripts/build-dist.mjs && node test/run.mjs"
   },
   "dsh": {
     "bundle": {

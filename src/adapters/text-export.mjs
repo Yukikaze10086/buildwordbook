@@ -1,14 +1,6 @@
-/**
- * 文本导出适配器。
- *
- * 处理本地已导出的对话文本/网页。实测语料存在三种形态，必须区别对待：
- *   marked      带 `▶ USER:` / `▶ ASSISTANT:` 标记 → 角色可确定性判定
- *   share-copy  分享页整页复制（带「来自分享的对话」页头）→ 剥页头后角色仍需判定
- *   unmarked    裸粘贴，无任何标记 → **角色不可判定，绝不猜测**
- *
- * 设计铁律：角色判不出来时，输出 kind = UNMARKED（默认不进正文、进 needs-review），
- * 并把判定责任显式交回给 agent/用户，而不是用启发式猜一个然后污染基准层。
- */
+// * 文本导出适配器。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-adapters-text-export
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { ROLE, KIND, makeMessage, makeSession, makeAttachment } from '../ir.mjs'
@@ -52,26 +44,6 @@ export function detectMode(text) {
   return 'unmarked'
 }
 
-/** 从 HTML 里抽取正文文本（剥脚本、样式、标签） */
-export function htmlToText(html) {
-  return html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<\/(p|div|li|h[1-6]|tr|section|article|blockquote)>/gi, '\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-}
-
 /** 文件修改时间（本地来源能拿到的最接近「编辑时间」的信号） */
 function fileTime(filePath) {
   try {
@@ -79,32 +51,6 @@ function fileTime(filePath) {
   } catch {
     return null
   }
-}
-
-/** 采集一个本地文本/网页导出 */
-export function ingestTextFile(filePath) {
-  const ext = path.extname(filePath).toLowerCase()
-  const title = path.basename(filePath)
-  const time = fileTime(filePath)
-  if (ext === '.docx' || ext === '.doc') {
-    if (ext === '.doc') {
-      throw new Error(`${filePath}：旧版 .doc 二进制格式不支持，请另存为 .docx 后重试。`)
-    }
-    const { text } = extractDocxText(filePath)
-    return {
-      session: buildUnmarked(text, { filePath, title, encoding: 'utf-8', mode: 'docx', time }),
-      mode: 'docx',
-    }
-  }
-  const { text: rawText, encoding } = readTextFile(filePath)
-  const isHtml = ext === '.html' || ext === '.htm'
-  const text = isHtml ? htmlToText(rawText) : rawText
-  const mode = isHtml ? 'html' : detectMode(text)
-
-  if (mode === 'marked') {
-    return { session: parseMarked(text, { filePath, title, encoding, time }), mode }
-  }
-  return { session: buildUnmarked(text, { filePath, title, encoding, mode, time }), mode }
 }
 
 /** 解析带角色标记的导出 */

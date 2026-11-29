@@ -1,9 +1,6 @@
 // 目录视图（`wb_list`）：把"有哪些条目"一次列清楚 —— 比 search 的 index 模式更适合"先看全景"。
-//
-// 为什么要单独的 list 而不是让 search 兼着做：
-//   · search 的心智是"找某个东西"，它的返回里带片段/行区间，对"看清结构"是噪音；
-//   · list 只回**结构**：组 → 分类 → 小节 → 条目（带 rev/字数），一次就能看清整本书的形状。
-// 只读，不碰盘、不改库。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-list
+
 import * as dao from '../store/dao.mjs'
 import { wbError, CODES } from './envelope.mjs'
 import { displayId } from './identity.mjs'

@@ -1,18 +1,6 @@
-/**
- * 工作区语料自动发现。
- *
- * 约定（用户侧的极简工作流）：
- *   1. 在工作区里建一个「语料」文件夹，把你的设定资料丢进去；
- *   2. 要抓的网页写成一行一个链接，放进工作区的「网页链接.txt」。
- * 插件运行时（每个会话创建）自动发现这两处并开始工作。
- *
- * 边界（与内核一致，不越权）：
- *   · 语料文件夹里的文件**不自动入库**——先生成 `worldbook.sources.json` 核对表，
- *     逐条把 `confirmed` 改为 true 后才进任何层。这是设计取舍，不是缺陷：
- *     实测存在「用户笔记 + AI 扩写」混在同一个文件里的情况，自动判据会误判。
- *   · 网页链接**不参与入库判定**（它们没有文件形态的角色问题），直接进采集；
- *     非 DeepSeek 分享的普通网页按设计进「待判」，不会污染基准层。
- */
+// * 工作区语料自动发现。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-workspace-corpus
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { REPO_DIR_NAME, LINKS_FILE_NAME as LAYOUT_LINKS, CONTROL_FILES as LAYOUT_CONTROL } from './workspace-layout.mjs'
@@ -142,16 +130,5 @@ export function discoverCorpus(cwd, opts = {}) {
     /** 是否有可做的活：两者都空就不打扰用户。 */
     hasWork: anyFiles || anyLinks,
     hint: corpusHint(cwd),
-  }
-}
-
-/** 供工具/测试复用的契约说明 */
-export function describeCorpusContract() {
-  return {
-    corpusDir: CORPUS_DIR_NAME,
-    linksFile: LINKS_FILE_NAME,
-    ingestibleExt: [...INGESTIBLE_EXT],
-    autoIngest: false,
-    note: '语料文件必须经核对表 confirmed:true 才入库；网页链接直接采集（普通网页进待判）。',
   }
 }

@@ -1,8 +1,6 @@
 // 读（施工 §6.3）：**数据源是 txt**，按行区间现读切片。
-//
-// 铁律：禁止从 DB 拼正文（禁止事项 1）。库只告诉我们「哪个文件、第几行」。
-// 第一行水印原样输出，不做美化：
-//   <!-- 天使 · 世界地理｜天使.txt:12-40 · rev 7 · 1200/3400 字 -->
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-read
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseBody } from '../shortdoc.mjs'
@@ -19,7 +17,13 @@ import { relPath } from './context.mjs'
 export const DEFAULT_MAX_CHARS = 6000
 export const ALLOWED_FIELDS = Object.freeze(['简介', '详情', '用户原文', '来源', 'AI 补充'])
 
-function normalizeFieldName(raw) {
+/**
+ * 字段名归一：「来源」就是「用户原文」，「AI补充」就是「AI 补充」。
+ * **建 map 与查字段必须走同一个函数**——以前 map 用文档里的原始字段名，
+ * 于是 fields:["来源"] 能通过白名单校验、却永远 get 不到（P1-4）。
+ * 导出给 replaceField 一类按字段名定位的写路径复用，保证读写的名字口径一致。
+ */
+export function normalizeFieldName(raw) {
   const text = String(raw ?? '').replace(/\s/g, '')
   if (text === 'AI补充') return 'AI 补充'
   if (text === '来源') return '用户原文'
@@ -29,7 +33,7 @@ function normalizeFieldName(raw) {
 function blockFields(text, block) {
   const map = new Map()
   for (const field of block.fields ?? []) {
-    map.set(field.name, sliceLines(text, field.startLine, field.endLine))
+    map.set(normalizeFieldName(field.name), sliceLines(text, field.startLine, field.endLine))
   }
   return map
 }
@@ -39,7 +43,7 @@ function watermarkOf({ row, file, lines, rev, shown, total }) {
 }
 
 /**
- * @returns {{markdown, ref, rev, provenance, warnings}}
+ * @returns {{markdown, watermark?, ref, rev, provenance, warnings}} markdown 只有正文，水印单独放在 watermark（brief 模式下没有）
  */
 export function readEntry(context, { sid = null, name = null, category = null, subPath = null, detail = 'full', fields = null, maxChars = DEFAULT_MAX_CHARS, range = null } = {}) {
   if (!['brief', 'full', 'children'].includes(detail)) {
@@ -168,10 +172,7 @@ export function readEntry(context, { sid = null, name = null, category = null, s
     nextRange = { start_line: startLine + consumedLines - 1 }
   }
 
-  const markdown = [
-    watermarkOf({ row, file: relPath(context, abs), lines: [startLine, endLine], rev: row.current_rev, shown: shown.length, total }),
-    shown,
-  ].join('\n')
+  const watermark = watermarkOf({ row, file: relPath(context, abs), lines: [startLine, endLine], rev: row.current_rev, shown: shown.length, total })
 
   const warnings = [...prepared.warnings]
   if (context.featuresBroken) warnings.push({ code: 'FEATURES_BROKEN', message: 'features.json 解析失败，已按默认开关运行。' })
@@ -179,7 +180,9 @@ export function readEntry(context, { sid = null, name = null, category = null, s
   if (row.scanned) warnings.push({ code: 'UNINDEXED', message: '这条还没有进索引（只按 txt 现读）：写它之前先让对账或 wb_write 建索引。' })
 
   return {
-    markdown,
+    markdown: shown,
+    // brief 只回摘要、没有正文，水印对它没有意义；rev/lines/file 另有字段，不靠这串字面量
+    ...(detail === 'brief' ? {} : { watermark }),
     ref: { sid: row.sid, displayId: displayId(row) },
     rev: row.current_rev,
     has_children: hasChildren,
@@ -202,13 +205,4 @@ function findChildSid(context, parentSid, name) {
   const db = context.db
   if (!db) return null
   return dao.findChildEntry(db, { groupId: context.groupId, parentSid, name })?.sid ?? null
-}
-
-/** 只读级对账 + 特征校验：所有"读类"工具入口都先调它（漂移只报不写）。 */
-export function assertReadable(context) {
-  const { features } = readFeatures(context.paths.features)
-  if (!features.read) {
-    throw wbError(CODES.FEATURE_DISABLED, '能力「read」当前是关闭的。', { hint: '把 features.json 的 "read" 改成 true。' })
-  }
-  return features
 }

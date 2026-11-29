@@ -1,13 +1,6 @@
-/**
- * 规范化对话 IR —— 采集阶段全部保留并打标，分离阶段按标过滤。
- * 设计原则：这里的每个字段都必须是「可溯源」的，绝不生成无出处的文本。
- *
- * 四层结构（v0.4，据 D6 决策）：
- *   BASELINE            ★ 用户基准：用户手写输入 + 用户提供的资料文件
- *   BASELINE_CANDIDATE  ◇ 基准候选：AI 对用户资料的**忠实整理**（不能自动产生，须 agent 判定）
- *   SUPPLEMENT          + AI 原创扩写
- *   NOTE                · AI 推理过程
- */
+// * 规范化对话 IR —— 采集阶段全部保留并打标，分离阶段按标过滤。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-ir
+
 
 /** 消息角色 */
 export const ROLE = Object.freeze({
@@ -50,33 +43,6 @@ export const LAYER = Object.freeze({
   DROPPED: 'dropped', // 不进正文
 })
 
-/** 唯一权威层：只有这两个 kind 允许进 BASELINE，这是权威性铁律的落点 */
-export const BASELINE_KINDS = new Set([KIND.USER_INPUT, KIND.USER_MATERIAL])
-
-/** 基准候选层只允许这一个 kind */
-export const CANDIDATE_KINDS = new Set([KIND.ASSISTANT_RESTATE])
-
-/** kind → layer 的唯一映射表 */
-export const KIND_TO_LAYER = Object.freeze({
-  [KIND.USER_INPUT]: LAYER.BASELINE,
-  [KIND.USER_MATERIAL]: LAYER.BASELINE,
-  [KIND.ASSISTANT_RESTATE]: LAYER.BASELINE_CANDIDATE,
-  [KIND.ASSISTANT_TEXT]: LAYER.SUPPLEMENT,
-  [KIND.ASSISTANT_REASONING]: LAYER.NOTE,
-  [KIND.RUNTIME_INJECTION]: LAYER.DROPPED,
-  [KIND.ASSISTANT_TOOL]: LAYER.DROPPED,
-  [KIND.SYSTEM]: LAYER.DROPPED,
-  [KIND.UNMARKED]: LAYER.DROPPED, // 默认不进正文，必须显式判定后才可升级
-  [KIND.ATTACHMENT]: LAYER.DROPPED, // 附件引用不是陈述，挂在宿主消息上
-})
-
-/** 需要人工/agent 判定、不能自动进正文的种类 */
-export const NEEDS_REVIEW = new Set([KIND.UNMARKED])
-
-export function classifyKind(kind) {
-  return KIND_TO_LAYER[kind] ?? LAYER.DROPPED
-}
-
 /** 一条消息 */
 export function makeMessage({ role, kind, text = '', attachments = [], ref = {}, time = null, turn = null, meta = {} }) {
   return { role, kind, text, attachments, ref, time, turn, meta }
@@ -90,22 +56,4 @@ export function makeSession({ id, title = '', sourceKind, sourcePath = null, sou
 /** 附件引用 */
 export function makeAttachment({ name, size = null, digest = null, path = null, signedPath = null, isImage = false }) {
   return { name, size, digest, path, signedPath, isImage }
-}
-
-/** 统计一组消息，用于剔除报告与验收 */
-export function summarize(messages) {
-  const byLayer = {}
-  let totalChars = 0
-  for (const m of messages) {
-    const layer = classifyKind(m.kind)
-    const chars = (m.text ?? '').length
-    totalChars += chars
-    byLayer[layer] ??= { count: 0, chars: 0, byKind: {} }
-    byLayer[layer].count += 1
-    byLayer[layer].chars += chars
-    byLayer[layer].byKind[m.kind] ??= { count: 0, chars: 0 }
-    byLayer[layer].byKind[m.kind].count += 1
-    byLayer[layer].byKind[m.kind].chars += chars
-  }
-  return { totalMessages: messages.length, totalChars, byLayer }
 }

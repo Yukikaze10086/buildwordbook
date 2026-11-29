@@ -1,33 +1,6 @@
-/**
- * 世界书助手 —— 浏览器半包（右侧栏页签）。
- *
- * 面板结构（2.1.0：四组设置 + 三块流程，投料流水线已按施工 §1 删除）：
- *   ① 载入 —— [检查工作区 / 打开仓库] + **当前组选择器**（D-25：组绑定只由面板写）
- *   ✅ 校验 —— 「校验整组」（verify_store → wb_validate 同一套 core）+ 校验报告
- *   ③ 产出 —— 条目文档 / 世界书 / 思维导图 三行入口（条目文档与 AI文库 已灰掉并注明原因）
- *   ⚙ 设置 —— 四组：**提示词 → 普通设置 → 高级设置 → 其他**
- *              普通 = 路径与维护 / 索引与台账 / 结果（校验并渲染）
- *              高级 = 10 个功能开关（真写 features.json）+ 阶段记录
- *
- * 与 2.0 面板的关系：UI 是 2.0 的逐字副本（`client.legacy-2.0.js`），但**动作名与载荷**
- * 由 Host 的 `src/server/panel-legacy.mjs` 翻译回 2.1 的十个动作。2.1 明确不再提供的
- * 13 个动作（投料流水线 / 峰谷计费 / 任务书 / 单条导出 …）在这里一律 `disabled` +
- * 一行原因，`run()` 里还有一道兜底闸，绝不把注定失败的请求发出去。
- *
- * 会话（= 工作区）**每次请求现读**：页签是 keepMounted 的，切工作区不会重新挂载，
- * 只信 props 会把上一个会话的 id 发给 Host，于是 `resolveWorkspace()` 解析出旧工作区、
- * 去那里建目录。DOM 上的 `data-sidebar-right-session` 才是权威来源（见 currentSessionId）。
- *
- * 路径显示的两套口径必须分清：值本身是 Host 现算的**绝对路径**；
- * 界面上显示「相对工作区」，复制按钮给绝对路径。
- *
- * 约束与取舍：
- *   - 纯 JS，无构建步骤；React 只从浏览器模块表取（只 require('react')）。
- *   - 面板**只置状态、只跑确定性脚本**（POST api/worldbook）。
- *     它不会、也无法自动唤醒 agent —— 规格第 6 节。正文由会话里的 agent 用 wb_* 工具写。
- *   - 颜色只用 --dsw-alias-*；状态一律带文字，不只靠颜色。
- *   - 打开本地**目录**走 open-in-app；打开**文件**走 Session Remote 的 openWorkspacePath。
- */
+﻿// 世界书助手 —— 浏览器半包（右侧栏页签）。
+// 结构：三块流程（载入 / 校验 / 产出）+ 设置六张卡（提示词 / 基础 / 高级 / 能力开关 / 面板 / 普通）。
+// 为什么这么排、与 2.0 的差异、会话与路径的两套口径，见 docs/代码解析.md#client
 window.__ModuleLoader__.load({
   id: 'dsh-worldbook',
   factory(require) {
@@ -35,6 +8,61 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const ROUTE = 'api/worldbook' // 文档相对形式（不带前导斜杠）
+    /**
+     * 面板入口候选（按可信度排序）。
+     *
+     * 为什么要看 DSH 的启动信息：桌面端渲染进程不一定与 HTTP 服务同源，
+     * 只靠 location.origin 拼出来的地址可能压根没有这个路由（表现为"无响应"）。
+     * 宿主把启动信息注在 window 的启动对象里，凡是看着像服务地址的字符串都试一次；
+     * 然后才是同源绝对路径与文档相对路径。
+     *
+     * 实现刻意只用字符串判断（不写正则/模板字面量）：客户端渲染冒烟用的是
+     * "花括号配平"式提取，正则与模板会把它带偏，机器好读比语法糖重要。
+     */
+    function apiTargets() {
+      const out = []
+      const push = (url) => {
+        const value = String(url == null ? '' : url).trim()
+        if (value && out.indexOf(value) < 0) out.push(value)
+      }
+      const trimSlash = (text) => {
+        let end = text.length
+        while (end > 0 && (text[end - 1] === '/' || text[end - 1] === ' ')) end -= 1
+        return text.slice(0, end)
+      }
+      const looksLikeBase = (key) => {
+        const lower = String(key).toLowerCase()
+        const words = ['api', 'base', 'origin', 'host', 'server', 'gateway', 'url', 'endpoint']
+        for (const word of words) if (lower.indexOf(word) >= 0) return true
+        return false
+      }
+      const visit = (node, depth) => {
+        if (!node || typeof node !== 'object' || depth > 4 || out.length >= 2) return
+        for (const key of Object.keys(node)) {
+          if (out.length >= 2) return
+          const value = node[key]
+          if (typeof value === 'string' && value.slice(0, 7) === 'http://' && looksLikeBase(key)) {
+            push(trimSlash(value) + '/api/worldbook')
+          } else if (typeof value === 'string' && value.slice(0, 8) === 'https://' && looksLikeBase(key)) {
+            push(trimSlash(value) + '/api/worldbook')
+          } else if (value && typeof value === 'object') {
+            visit(value, depth + 1)
+          }
+        }
+      }
+      try {
+        visit(typeof window !== 'undefined' ? window.__DSH_BOOT__ : null, 0)
+      } catch {
+        /* 宿主没注入就跳过 */
+      }
+      try {
+        push(new URL('/api/worldbook', window.location.origin).toString())
+      } catch {
+        /* 没有 location（测试环境）就只用相对路径 */
+      }
+      push(ROUTE)
+      return out
+    }
     const TAB_SLOT = 'sidebar.right.pane.tab'
     const TITLE_SLOT = 'sidebar.right.pane.tab.title'
     const TAB_ID = 'dsh-worldbook/pane'
@@ -54,28 +82,11 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-27.47'
+    const CLIENT_BUILD = '2026-11-30.62'
     const displayName = (v) =>
       typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
     /** 拿不到 Host 版本之前的占位（首帧）。 */
     const DISPLAY_NAME = BASE_NAME
-
-    /**
-     * 用户留空时自动填入的默认提示词。**与 Host 侧 DEFAULT_PROMPT 同口径**（`src/ops.mjs`）。
-     *
-     * ⚠️ v1.6.4 重写：上一版整段在讲四层式（`canonical` / `baselineDecision` /
-     * `action=run` 校验渲染）。那是备用路径，而这里让用户一点就把它填进文本框 ——
-     * 等于教 agent 走一条已经由脚本派生的老路。现在改成当前主路径的要点。
-     */
-    const DEFAULT_PROMPT =
-      '按工单与已确认来源生成世界观设定书，走条目文档两阶段这条主路径。\n' +
-      '1. 以「引用历史.md」为增量依据：历史引用过的视为已有设定，保留并修订；新增引用作为新内容补充，不要推倒重写。\n' +
-      '2. 一个条目实体 = 一篇条目文档，实体内部的侧面写成 ## 子条目（数量不限）。\n' +
-      '3. 阶段①先出草稿时间线（用 scan_temp_docs 建台账）；阶段②先 plan_batches 再按实体融合。\n' +
-      '4. 「用户原文：」只能是用户侧来源的定位符；AI 引入的新内容一律进「AI 补充：」。\n' +
-      '5. 写库用写动作，每条都要带 reason；改之前先 read_doc 拿 rev，写的时候带 baseRev。\n' +
-      '6. 写完跑 scan_docs 看报告改到没有错误，再跑 verify_entities 复查。\n' +
-      '7. 成品由脚本零 token 派生（export_docs / mindmap），不要自己写 HTML/CSS。'
 
     /**
      * W-16：只留**真实会出现的四个**阶段。
@@ -90,9 +101,8 @@ window.__ModuleLoader__.load({
       task_ready: '任务书已生成',
     }
 
-    /** 结果区里可复制的目标：启动指令 / 工单 / 提示词。 */
+    /** 结果区里可复制的目标：启动指令 / 提示词。 */
     const COPY_LAUNCH = 'launch'
-    const COPY_WORKORDER = 'workorder'
     const COPY_PROMPT = 'prompt'
 /** 2026-11-26：产出区的「设定校验」卡复制的那段指令 */
 const COPY_VERIFY = 'verify'
@@ -110,9 +120,126 @@ function readLocalSettings() {
     return {}
   }
 }
+/**
+ * 最近一次**请求失败**的现场（落 localStorage，刷新后还在）。
+ *
+ * 为什么单独记：面板拿不到数据时，`state` 只活在内存里，用户一刷新就没了；
+ * 而"按钮为什么不变成智能导入"这类问题，唯一线索就是那一次请求的 HTTP/错误原文。
+ * 记下来之后「诊断信息」里能直接看到，不必再开控制台。
+ */
+const LAST_FAIL_KEY = 'dsh-worldbook:last-fail'
+/**
+ * 新手引导看过没有（2026-11-29）。
+ *
+ * 两份来源，任一为"看过"就不弹：
+ *   · 服务端 `dataDir/onboarding.json`（profile 级，换浏览器也记得）；
+ *   · 本机 localStorage（服务端还没回来之前先别闪一下）。
+ */
+const ONBOARD_KEY = 'dsh-worldbook:onboarded'
+function readOnboardFlag() {
+  try {
+    return typeof window !== 'undefined' && window.localStorage?.getItem?.(ONBOARD_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+function markOnboardFlag() {
+  try {
+    window.localStorage?.setItem?.(ONBOARD_KEY, '1')
+  } catch {
+    /* 存不进去不影响引导本身 */
+  }
+}
+
+/**
+ * 「未知的面板动作」几乎只有一种成因：**面板是新的，插件服务端还是旧的**。
+ *
+ * 面板（client.js）由宿主按请求读盘，所以改完就生效；而插件服务端（src/**）是宿主启动时
+ * 加载进内存的 ESM 模块 —— 不重启就不会重新读。撞上时用户看到的是一句"未知的面板动作"，
+ * 完全联想不到"要重启"，所以这里把结论直接写进提示里。
+ */
+function explainStaleAction(text) {
+  const message = String(text ?? '')
+  if (!message.includes('未知的面板动作')) return text
+  return `${message} —— 面板已更新、插件服务端还是启动时加载的旧代码：**重启 DSH（或重载插件）**后才认这个动作；这不是操作失误。`
+}
+
+/**
+ * 新手引导的正文（2026-11-29）。
+ *
+ * 分四步，对应插件真正的使用顺序：**导入 → 面板 → 设置 → 交活**。
+ * 每条都写成"点哪里、会发生什么"，不写抽象说明——引导页最容易犯的错就是把文档抄一遍。
+ */
+const ONBOARD_STEPS = [
+  {
+    key: 'import',
+    title: '导入',
+    lead: '第一步：把要整理成世界书的资料放进工作区。',
+    bullets: [
+      '资料放 `大肥鱼仓库/投递/`（扁平放，分组稍后再归）；链接写 `大肥鱼仓库/链接清单.txt`，一行一个。',
+      '也可以点「智能导入」：拖文件、一次粘贴多条链接、顺手建几个「语料组」。',
+      '放好后点「检查工作区 → 生成清单」，每份来源会标出 新增/历史、角色、体量；判层不对可以在清单里改。',
+    ],
+  },
+  {
+    key: 'panel',
+    title: '面板介绍',
+    lead: '第二步：认清四个区域，知道每一下点击在干什么。',
+    bullets: [
+      '引导行四步：① 检查工作区 → ② 智能导入 → ③ 生成清单 → ④ 提交确认（当前走到哪一步会高亮）。',
+      '「提交确认」把勾选的来源写成 `来源清单.json`（这一份是"哪段算用户原文"的唯一依据）+ 引用台账。',
+      '清单里支持按组「全选本组」、直接新建组、把条目拖到别的组改归类（只改归类，不动文件）。',
+      '右侧产物四格：世界书 / 设定条目 / 思维导图 / 知识图谱；顶栏 刷新 · 世界书 · 设置 · 引导。',
+    ],
+  },
+  {
+    key: 'settings',
+    title: '设置介绍',
+    lead: '第三步：三张卡决定这本书"有多严"。',
+    bullets: [
+      '提示词与引用口径：要不要「用户原文」溯源、AI 引入的内容怎么写进「AI 补充」。',
+      '先拆解再生成：勾上后，写条目必须先有覆盖同一段来源的拆解草稿，否则 `wb_write` 直接拒写。',
+      '高级功能：思维导图 / 知识图谱 / 演变史 / 严格校验；面板设置：警告、工作日志、自动打开、峰谷时段。',
+    ],
+  },
+  {
+    key: 'run',
+    title: '开始使用',
+    lead: '第四步：生成任务书，交给 agent —— 记住它只有两种合法结局。',
+    bullets: [
+      '点「生成任务书」后，复制给 agent 的只有两句话（明细都在任务书文件里，不会再让你复制几百行）。',
+      '改写或省略**必须申报**：条目里写「未收录：…」；校验器会比对被引用区间的数值/引语/感官词，删多了会被拒。',
+      '处理不了就停下来说 `REFUSED + 原因`，不要改写用户原文 —— 拒绝是诚实的，静默改写会让整本书失去置信度。',
+    ],
+  },
+]
+function rememberFailure(detail) {
+  try {
+    if (typeof window === 'undefined') return
+    window.localStorage?.setItem?.(LAST_FAIL_KEY, JSON.stringify({ at: new Date().toISOString().slice(11, 19), ...detail }))
+  } catch {
+    /* 存不进去就算了，不能因此让请求失败变得更糟 */
+  }
+}
+function readLastFailure() {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage?.getItem?.(LAST_FAIL_KEY) : null
+    const parsed = raw ? JSON.parse(raw) : null
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+function clearLastFailure() {
+  try {
+    window.localStorage?.removeItem?.(LAST_FAIL_KEY)
+  } catch {
+    /* ignore */
+  }
+}
 
     /**
-     * 来源角色（与 Host 侧 src/manifest.mjs 的 SOURCE_ROLES 一一对应）。
+     * 来源角色（与 Host 侧 src/source-roles.mjs 的 SOURCE_ROLES 一一对应）。
      * 面板只做**纠正**：脚本给的自动判据实测会误判，最终以用户选的为准。
      */
     const ROLE_OPTIONS = [
@@ -124,26 +251,13 @@ function readLocalSettings() {
       ['exclude', '排除'],
     ]
 
-    /** 提示词预设片段：点一下追加到文本框末尾。 */
-    const PROMPT_SNIPPETS = [
-      ['强调增量', '以引用历史为增量依据：历史引用过的内容视为既有设定，在其基础上修订，不要推倒重写。'],
-      ['分两阶段', '先按「宁可碎不可漏」拆分，再按「同一实体 + 同一侧面 = 一条」融合；重复内容合并成一条，不要逐条照搬。'],
-      ['严守来源', '「用户原文」里的定位符必须是已确认的用户侧来源；AI 引入的新内容一律写进「AI 补充」。'],
-      ['标注推测', '凡是你推断出来的（阶段划分、数值范围、机制因果），都要在「AI 补充」里用「推理：」标出。'],
-    ]
-
-    /**
-     * 2.1 **不再提供**的面板动作 → 一句人话原因。
-     *
-     * 这份表与 Host 的 `src/server/panel-legacy.mjs`（`RETIRED_ACTIONS`）一一对应，
-     * 两处都要有：Host 侧保证旧缓存/手写请求也拿到一条**说得清**的回执；
-     * 客户端侧保证按钮**根本点不到**，并在旁边显示原因（用户要求：灰掉 + 一行原因，不许点了报错）。
-     *
-     * 动作三态表见 `开发文档/03-迁移与对齐/对齐-2.0面板与2.1接口.md`。
-     */
     /**
      * 2.1 **不再提供**的面板动作 → 一句人话原因。必须与 Host 的
-     * `src/server/panel-legacy.mjs`（`RETIRED_ACTIONS`）**一模一样**（9 条）。
+     * `src/server/index.mjs`（`RETIRED_ACTIONS`）**一模一样**（9 条）；r16 有一条守卫
+     * 比对两张表的键集合，漂了就会红。
+     *
+     * 为什么要两处都有：Host 侧保证旧缓存/手写请求也拿到一条说得清的回执；
+     * 客户端侧保证按钮**根本点不到**，并在旁边显示原因（用户要求：灰掉 + 一行原因，不许点了报错）。
      *
      * 注意：`scan_sources` / `confirm` / `task` **不在**这里 —— 用户 2026-11-25 要求把
      * 「检查工作区 → 生成清单 → 提交确认」三步工作流接回来，它们现在是真能用的
@@ -190,7 +304,10 @@ function readLocalSettings() {
 .wb-btn.primary{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}
 .wb-btn.primary:disabled{border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-quaternary)}
 .wb-btn.big{height:32px;flex:1;font:var(--dsw-font-xs-13)}
+.wb-shell{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 .wb-body{flex:1;min-height:0;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:10px}
+/* 大页打开时锁住面板滚动：载入区不动，大页的 top 才不会跟着滑块漂 */
+.wb-bodyNoScroll{overflow:hidden}
 .wb-zone{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);padding:8px 10px}
 /* 区标题加左侧色条：面板里区块多，靠它一眼分辨「这一块从哪开始」 */
 .wb-zoneHead{margin:0 0 8px;padding-left:8px;border-left:3px solid var(--dsw-alias-state-business-primary);font:var(--dsw-font-xs-13);font-weight:600;display:flex;align-items:center;gap:6px}
@@ -205,6 +322,10 @@ function readLocalSettings() {
 .wb-pair>.wb-zone{flex:1 1 146px;min-width:146px;min-height:0;display:flex;flex-direction:column}
 /* 执行概览与运行方案同宽同阈值（146 + 146 + 8 ≈ 300px） */
 .wb-pair>.wb-zone--info{flex:1 1 146px;min-width:146px}
+/* 执行概览：纵向 flex，状态行用 margin-top:auto 贴住这一格底部。
+   并排时 auto 边距吃掉剩余高度；窄面板切竖排时每格高度自适应，auto 自然为 0 也贴底。 */
+.wb-pair>.wb-zone--info{display:flex;flex-direction:column}
+.wb-pair>.wb-zone--info>.wb-statusline{margin-top:auto}
 .wb-pairBody{flex:1 1 auto;min-height:0;max-height:260px;overflow:auto}
 /* 并排列里不再叠一层内部滚动条：外层 .wb-pairBody 已经在滚了 */
 .wb-pairBody .wb-list{max-height:none;overflow:visible}
@@ -237,6 +358,9 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 /* v1.3 载入区：三控件等宽 + 工作流两步一行（走过的步骤标蓝） */
 .wb-actions.wb-three{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:0}
 .wb-actions.wb-three>.wb-btn{width:100%;min-width:0;padding:0 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 导入浮层顶部只剩两个入口（创建组 / 打开仓库），等宽两列 */
+.wb-actions.wb-two{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-top:0}
+.wb-actions.wb-two>.wb-btn{width:100%;min-width:0;padding:0 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-flow{margin:0 0 8px;padding:6px 8px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);
   color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxxs-11);line-height:1.95}
 .wb-flowLine{display:block}
@@ -431,6 +555,31 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-choice.off{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-layer-2)}
 /* ── 悬浮导入面板（H5 式浮层）：自己的浮层，不挤占窄栏 ── */
 .wb-overlay{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);padding:16px}
+/* ── 待确认清单：面板内浮动大页（2026-11-30 定稿）──
+   .wb-sheet 绝对定位铺满 .wb-body（载入区），上半是展开的组、下半是"其余分组"胶囊。
+   这样清单不再撑高载入区，点开即占满面板；关掉回到原来的固定高度。 */
+.wb-sheet{position:absolute;left:0;right:0;top:40%;bottom:0;z-index:6;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm) var(--dsw-radius-sm) 0 0;box-shadow:0 -8px 24px rgba(0,0,0,.16);overflow:hidden}
+.wb-sheetHead{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:.5px solid var(--dsw-alias-border-l3);flex:none}
+/* 引导页：步骤条 + 强调行（2026-11-30 用户要求"更清晰直观"） */
+.wb-stepBar{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 4px}
+.wb-stepChip{height:22px;line-height:22px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);cursor:pointer;user-select:none;transition:color .12s,border-color .12s,background .12s}
+.wb-stepChip:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l1)}
+.wb-stepChip.done{color:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary)}
+.wb-stepChip.on{color:var(--dsw-alias-bg-base);background:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}
+.wb-onboardLead{margin:2px 0 0;padding:6px 0 6px 10px;border-left:3px solid var(--dsw-alias-state-business-primary);font-weight:600;line-height:1.6}
+.wb-onboardList{margin:0;padding-left:18px;line-height:2;font-size:inherit}
+.wb-sheetTitle{font:var(--dsw-font-xs-13);font-weight:600}
+.wb-sheetMain{flex:1;min-height:0;overflow:hidden;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+/* 主区不滚：每个展开的组是一块固定框，只有组内条目列表滚动 —— 组名与「全选本组」不动 */
+.wb-grpBox{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.wb-grpBox>.wb-list{flex:1;min-height:0;overflow:auto;margin-top:0}
+.wb-sheetDock{flex:none;height:20%;min-height:56px;display:flex;flex-direction:column;overflow:hidden;border-top:.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);padding:6px 10px}
+.wb-dockHead{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.wb-dockChips{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:3px}
+.wb-allRow{position:sticky;top:0;z-index:2;background:var(--dsw-alias-bg-base);border-bottom:.5px solid var(--dsw-alias-border-l3)}
+.wb-dockChip{width:100%;height:24px;flex:none;padding:0 8px;text-align:left;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wb-dockChip:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l1)}
+.wb-ddHeadBtn{cursor:pointer;user-select:none}
 .wb-modal{display:flex;flex-direction:column;width:min(760px,94vw);height:min(640px,88vh);background:var(--dsw-alias-bg-base);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);box-shadow:0 12px 40px rgba(0,0,0,.35);overflow:hidden}
 .wb-modalHead{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:.5px solid var(--dsw-alias-border-l3);flex:none}
 .wb-modalTitle{font:var(--dsw-font-xs-13);font-weight:600}
@@ -443,15 +592,17 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-fileList{display:flex;flex-direction:column;gap:2px;max-height:140px;overflow:auto;margin-top:2px}
 .wb-grp{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);padding:8px;display:flex;flex-direction:column;gap:6px}
 .wb-grpHead{display:flex;align-items:center;gap:6px}
+/* 窄栏（面板 <300px 量级）：组块里的链接行竖排，否则两个输入框被挤成一条缝 */
+@media (max-width:560px){.wb-grp .wb-row{flex-wrap:wrap}.wb-grp .wb-row>.wb-input{flex:1 1 100%}}
 .wb-modalFoot{display:flex;align-items:center;gap:6px;padding:8px 10px;border-top:.5px solid var(--dsw-alias-border-l3);flex:none}
 .wb-tonePeak{color:var(--dsw-alias-state-error-primary);font-weight:600}
 .wb-toneOffpeak{color:var(--dsw-alias-state-success-primary);font-weight:600}
-/* 主按钮 + 右侧下拉（同一个控件，两半） */
 /* 载入区两个控件平分一行：留 6px 间距，与其它行控件一致（用户 2026-11-27） */
 .wb-split{display:flex;align-items:center;gap:6px}
 .wb-split .wb-btn{height:28px}
-/* 清单的展开不再用 caret 按钮，统一为 .wb-dd.compact */
-.wb-split .wb-btn.primary{border-top-right-radius:0;border-bottom-right-radius:0}
+/* 两个按钮各自独立（清单早已并入 .wb-dd 折叠面板，右边没有下拉了）：
+   显式给四角圆角，不留"左边圆右边方"的半截效果。 */
+.wb-split .wb-btn.primary{border-radius:var(--dsw-radius-sm)}
 /* 执行概览的状态行与里程碑 */
 .wb-statusline{display:flex;align-items:center;gap:6px;padding:5px 7px;border-left:3px solid var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-layer-2);border-radius:0 var(--dsw-radius-sm) var(--dsw-radius-sm) 0;font:var(--dsw-font-xxs-12)}
 .wb-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
@@ -693,7 +844,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         return '原因：宿主还没加载新版插件（路由 404）—— 重启 DSH 后再刷新。'
       }
       if (code === 'WORKSPACE_UNRESOLVED') return '原因：没定位到工作区 —— 把这个会话开在世界书工作区目录里，或点「检查工作区」。'
-      if (code === 'FEATURE_DISABLED') return '原因：相关能力被关掉了 —— 去「设置 → 高级功能」里打开。'
+      if (code === 'FEATURE_DISABLED') return '原因：相关能力被关掉了 —— 去「设置 → 面板设置 → 能力开关」里打开。'
       if (detail) {
         const meta = [http ? `HTTP ${http}` : null, result?.ms ? `${result.ms}ms` : null]
           .filter(Boolean)
@@ -701,7 +852,12 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         return `原因：${detail}${code ? `（${code}）` : ''}${meta ? `〔${meta}〕` : ''}`
       }
       const raw = result?.body ? ` 原始响应：${String(result.body).slice(0, 120)}` : ''
-      return `原因：请求发出去了但没有拿到可用数据（${result?.httpStatus ? `HTTP ${result.httpStatus}` : '无响应'}${result?.ms ? ` · ${result.ms}ms` : ''}）。${raw}`
+      const why = result?.error ? ` 错误原文：${String(result.error).slice(0, 160)}` : ''
+      const authHint =
+        Number(result?.httpStatus) === 401
+          ? '这是**鉴权没过**：请求被拦在插件路由之前（401 unauthorized）。请用 DSH 给出的那个带 token 的地址打开页面，别自己手敲 127.0.0.1 端口。'
+          : '宿主可能还没重启，或插件没加载（重启 DSH 后再点刷新）。'
+      return `原因：请求发出去了但没有拿到可用数据（${result?.httpStatus ? `HTTP ${result.httpStatus}` : '无响应'}${result?.ms ? ` · ${result.ms}ms` : ''}）。${authHint}${why}${raw}`
     }
 
     /** 上一次观察到的会话 id：用来检测「切了工作区」。 */
@@ -723,14 +879,8 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
     async function callAction(action, extra = {}, sessionId) {
       const delays = [0, 400, 1200]
       const TIMEOUT_MS = 8000
-      // 相对 + 绝对两条路径轮换：绝对路径在子路由页面上才解析得对
-      const targets = [ROUTE]
-      try {
-        const abs = new URL('/api/worldbook', window.location.origin).toString()
-        if (!targets.includes(abs)) targets.push(abs)
-      } catch {
-        /* 没有 location（测试环境）就只用相对路径 */
-      }
+      // 候选入口：宿主注入的服务地址 → 同源绝对 → 文档相对（见 apiTargets）
+      const targets = apiTargets()
       let last = null
       for (const delay of delays) {
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
@@ -773,8 +923,10 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           }
           // 服务端明确说鉴权失败/路由不存在：重试无意义，直接回
           if (data.ok === false && ['UNAUTHORIZED', 'NOT_FOUND', 'INVALID_ACTION'].includes(data.code)) {
+            rememberFailure({ action, targets, httpStatus: res.status, code: data.code, error: data.message ?? null })
             return { ...data, httpStatus: res.status }
           }
+          clearLastFailure()
           return { ...data, httpStatus: res.status, ms }
         } catch (error) {
           if (timer) clearTimeout(timer)
@@ -791,10 +943,15 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         if (sawNonJson) {
           last = sawNonJson
           // 4xx 不重试（重试也不会变），5xx 才继续下一轮
-          if (sawNonJson.httpStatus && sawNonJson.httpStatus < 500) return last
+          if (sawNonJson.httpStatus && sawNonJson.httpStatus < 500) {
+            rememberFailure({ action, targets, httpStatus: sawNonJson.httpStatus, error: sawNonJson.error, body: sawNonJson.body })
+            return last
+          }
         }
       }
-      return last ?? { ok: false, httpStatus: 0, error: '请求失败（没有可用响应）' }
+      const finalFailure = last ?? { ok: false, httpStatus: 0, error: '请求失败（没有可用响应）' }
+      rememberFailure({ action, targets, httpStatus: finalFailure.httpStatus ?? 0, error: finalFailure.error })
+      return finalFailure
     }
 
     /**
@@ -1515,8 +1672,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           action,
           {
             cwd: workspaceRef.current ?? undefined,
-            /** 只读查看覆盖：服务端只对只读动作认它（写路径不受影响） */
-            viewCwd: viewCwd ?? undefined,
             ...extra,
           },
           sidOf(),
@@ -1530,6 +1685,20 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const liveSession = domSessionId(elRef.current)
 
       const [state, setState] = React.useState({ busy: null, error: null, phase: 'idle', result: null })
+      /**
+       * 心跳专用的**旁路状态**（时段 / 进度）。
+       *
+       * 为什么单独一格：这些信息每 3 秒变一次，而 `result` 代表"上一次动作的真实回执"。
+       * 两者混在一个对象里，就会出现"心跳把回执覆盖成半成品"这类毛病。
+       */
+      const [live, setLive] = React.useState(null)
+      /** 纯本地的秒级节拍：只为了让「还剩多久变价」这类倒计时重算，不发任何请求 */
+      const [, setClockTick] = React.useState(0)
+      /**
+       * 心跳重启钩子（2026-11-28）：用户点「刷新」或「检查工作区」之后，
+       * 立刻取一次服务端时段、并重新起 1 秒倒计时，保证"从现在开始数"。
+       */
+      const heartbeatRef = React.useRef(null)
       /**
        * 面板设置**本地权威**（localStorage）。服务端那份只是"给 agent 看的口径来源"，
        * 这里存的是用户点出来的真实偏好 —— 立刻生效、刷新/重启都还在。
@@ -1545,6 +1714,16 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       })
       /** 最近一次服务端同步的结果（设置页诊断行用它说明"到底存没存上"） */
       const [syncInfo, setSyncInfo] = React.useState(null)
+      /**
+       * 「自检」结果：点一下就知道"面板 → 宿主"这条链通不通。
+       *
+       * 为什么要有：用户报"检查工作区后按钮没变成智能导入"时，唯一判据是
+       * `state.phase`，而 phase 只能来自服务端回执 —— 回执没到，按钮就永远不变。
+       * 光看界面分不清是"没拿到数据"还是"拿到了但没渲染"，所以把原始三件事摊开：
+       * HTTP 状态 / 耗时 / 回执里的 phase 与 error 原文。
+       */
+      const [probeInfo, setProbeInfo] = React.useState(null)
+      const [probeBusy, setProbeBusy] = React.useState(false)
       const patchLocalSettings = React.useCallback((patch) => {
         setLocalSettings((prev) => {
           const next = { ...prev, ...patch }
@@ -1561,17 +1740,59 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const [roles, setRoles] = React.useState({})
       /** 清单是否展开（= 「生成清单」按钮是否已变成「提交确认」） */
       const [inventoryOpen, setInventoryOpen] = React.useState(false)
+      /**
+       * 待确认清单里"展开了哪几组"（数组顺序 = 展开顺序）。
+       *
+       * 展开的组会被排到清单**底部**（见下面的 orderedInvGroups），拖拽时目标就在手边；
+       * 最后展开的那个在最下面，也就离鼠标最近。
+       */
+      const [openGids, setOpenGids] = React.useState([])
+      /**
+       * 大页的定位（2026-11-30 用户要求"贴着载入区底部展开"）：
+       * 在载入区末尾放一个 0 高度的锚点，量它到 `.wb-shell` 的偏移，直接写成大页的 top。
+       * 量不到（测试桩没有 DOM）就退回 CSS 里的 40% 默认值。
+       */
+      const shellRef = React.useRef(null)
+      const loadEndRef = React.useRef(null)
+      const bodyScrollRef = React.useRef(null)
+      const [sheetTop, setSheetTop] = React.useState(0)
+      /**
+       * 展开某个组之后，它会被挪到清单底部 —— 顺手把它滚进视野，否则用户点完还得自己找。
+       * 只滚最后展开的那个；测试桩没有 DOM，忽略即可。
+       */
+      React.useEffect(() => {
+        const last = openGids[openGids.length - 1]
+        if (!last) return
+        try {
+          const el = typeof document !== 'undefined' ? document.getElementById(`wb-inv-${last}`) : null
+          if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
+        } catch {
+          /* 没有 DOM 的环境（单测桩）：忽略 */
+        }
+      }, [openGids.join(',')])
       /** 运行方案：light / full / incremental */
       const [runMode, setRunMode] = React.useState('full')
       /** 条目文档的「快速打开窗口」 */
       const [docsQuickOpen, setDocsQuickOpen] = React.useState(false)
-      /** 悬浮导入面板：是否打开、当前页签、语料组、链接行、正在导入 */
+      /** 悬浮导入面板：是否打开、语料组块、正在导入 */
       const [importOpen, setImportOpen] = React.useState(false)
-      const [importTab, setImportTab] = React.useState('file')
-      /** 默认那一块（不填名字 = 落到当前组）；「创建分组」才生成「新建语料组N」 */
-      const [importGroups, setImportGroups] = React.useState([{ id: 0, name: '', files: [] }])
-      const [importLinks, setImportLinks] = React.useState([{ url: '', name: '', group: '' }])
+      /**
+       * 组是**容器**（用户 2026-11-28）：一个块里同时装组名、文件、链接。
+       * 链接不再是一串独立的行（各带一个组下拉），而是挂在各自组的 `links` 里。
+       */
+      const [importGroups, setImportGroups] = React.useState([{ id: 0, name: '', files: [], links: [{ url: '', name: '' }] }])
       const [importBusy, setImportBusy] = React.useState(null)
+      /** 浮层内的提示（`notice` 画在面板正文里，被浮层盖住时看不见） */
+      const [importHint, setImportHint] = React.useState(null)
+      /**
+       * 待确认清单里的重组操作（2026-11-29）：
+       *   · 新组名 + 正在提交的标记；
+       *   · 被拖动的条目 id / 当前悬停的组 gid —— 只用于高亮落点，真正归组走服务端 `regroup`。
+       */
+      const [newGroupName, setNewGroupName] = React.useState('')
+      const [regroupBusy, setRegroupBusy] = React.useState(null)
+      const [draggingId, setDraggingId] = React.useState(null)
+      const [dragOverGid, setDragOverGid] = React.useState(null)
       /** ③ 产出区的四个格：book / docs / map / graph */
       const [prodTab, setProdTab] = React.useState('book')
       /** 运行方案里选的目标组（任务书按它出，并把会话绑过去） */
@@ -1579,13 +1800,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       /** 世界书页的四个格 + 当前"看哪个组"（只看，不改当前组） */
       const [wbTab, setWbTab] = React.useState('book')
       const [wbGid, setWbGid] = React.useState(null)
-      /**
-       * 只读「查看工作区」（2026-11-27 用户需求：面板要能看别的工作区的成品/条目）。
-       * null = 跟随会话；字符串 = 只看这个目录。**写入永远落在会话工作区**，
-       * 服务端也只对只读动作认这个参数（GET 快照 / list_shortdocs / read_shortdoc）。
-       */
-      const [viewCwd, setViewCwd] = React.useState(null)
-      const [viewOptions, setViewOptions] = React.useState([])
       /**
        * 页内搜索（2026-11-27 用户指定：世界书页统一布局，左 75% 搜索框、右 25% 组下拉）。
        * 只搜**当前这一格**已经渲染出来的内容，命中处滚动到屏幕中间并加高亮框；
@@ -1671,6 +1885,13 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
        */
       const [peakAsk, setPeakAsk] = React.useState(null)
       /**
+       * 新手引导（2026-11-29）：首次安装弹一次，分「导入 → 面板介绍 → 设置介绍 → 开始使用」四步。
+       * 是否"已经看过"由服务端 profile 标记（`dataDir/onboarding.json`）与本机 localStorage 共同决定，
+       * 顶栏「引导」按钮可以随时重看。
+       */
+      const [onboardOpen, setOnboardOpen] = React.useState(false)
+      const [onboardClosed, setOnboardClosed] = React.useState(false)
+      const [onboardStep, setOnboardStep] = React.useState(0)      /**
        * 重建索引的进度/结果（v1.3）。
        * 迁移是**一条链**（建库 → 导入 → 验证），所以要有地方报告「现在走到第几步」——
        * 只给一个转圈的话，用户不知道慢在哪一步、也不知道失败在哪一步。
@@ -1686,8 +1907,39 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const [, tick] = React.useState(0)
 
       React.useEffect(() => {
-        const t = setInterval(() => tick((n) => n + 1), 1000)
-        return () => clearInterval(t)
+        /**
+         * 页面不可见时**不做**这每秒一次的全量重渲染（2026-11-27）。
+         *
+         * tick 的唯一作用是"让渲染期读到的 liveSession 有机会被发现变化"，而面板挂在
+         * keepMounted 的页签上 —— 用户切走之后，每秒重渲染整棵面板树纯属白烧 CPU；
+         * 后台标签页还会被浏览器节流成随机时刻，反而更抖。
+         * 恢复可见时立刻补一次，"切了会话要重置面板"这条判断不会因此漏掉。
+         */
+        const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+        /**
+         * 1 秒一次的**会话探测**，不是"每秒重渲染"（2026-11-28 修）。
+         *
+         * 旧实现每秒 `tick(n+1)` 一次，等于把整棵面板树重渲染一遍 —— 面板挂在 keepMounted
+         * 页签上，用户离开时它还在烧 CPU，而且任何"渲染期读 state"的地方都会被这种节奏
+         * 反复触发。现在只在**会话 id 真的变了**的时候才 bump 一次；读 DOM 属性本身是零成本的。
+         */
+        const sessionSeen = { current: typeof document !== 'undefined' ? domSessionId(elRef.current) : null }
+        const t = setInterval(() => {
+          if (hidden()) return
+          const next = domSessionId(elRef.current)
+          if (next === sessionSeen.current) return
+          sessionSeen.current = next
+          tick((n) => n + 1)
+        }, 1000)
+        const onVisible = () => {
+          if (typeof document === 'undefined' || document.visibilityState !== 'visible') return
+          tick((n) => n + 1)
+        }
+        if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', onVisible)
+        return () => {
+          clearInterval(t)
+          if (typeof document !== 'undefined' && document.removeEventListener) document.removeEventListener('visibilitychange', onVisible)
+        }
       }, [])
 
       /**
@@ -1700,9 +1952,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         if (!importOpen) return undefined
         const onKeyDown = (ev) => {
           if (ev.key !== 'Escape') return
-          const dirty =
-            importLinks.some((link) => String(link?.url ?? '').trim() || String(link?.name ?? '').trim()) ||
-            importGroups.some((group) => (group.files ?? []).length > 0)
+          const dirty = importGroups.some(
+            (group) =>
+              (group.files ?? []).length > 0 ||
+              (group.links ?? []).some((link) => String(link?.url ?? '').trim() || String(link?.name ?? '').trim()),
+          )
           if (dirty && typeof window !== 'undefined' && typeof window.confirm === 'function') {
             if (!window.confirm('还有没导入的内容，确定关掉吗？')) return
           }
@@ -1710,7 +1964,51 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         }
         window.addEventListener('keydown', onKeyDown)
         return () => window.removeEventListener('keydown', onKeyDown)
-      }, [importOpen, importLinks, importGroups])
+      }, [importOpen, importGroups])
+
+      /**
+       * 拖拽接管（2026-11-28 用户要求）：浮层开着时，拖进来的文件由面板处理。
+       *
+       * 为什么挂在 window 的**捕获段**：DSH 自己的拖入监听也在这两个节点上，
+       * 不抢在它前面 preventDefault / stopPropagation，文件就变成"用户输入附件"，
+       * 插件这块虚线框永远收不到（用户原话：成了一个滚木功能）。
+       *
+       * 为什么落点内**直接取文件**、而不是放行给 .wb-drop 的 onDrop：
+       * 捕获段一 stopPropagation，事件就到不了 React 根容器，onDrop 根本不会触发，
+       * "挡住 DSH" 与 "交给 onDrop" 只能留一个 —— 留挡住 DSH。onDrop 保留作兜底。
+       */
+      React.useEffect(() => {
+        if (!importOpen) return undefined
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        const TYPES = ['dragenter', 'dragover', 'dragleave', 'drop']
+        const zoneOf = (target) =>
+          target && typeof target.closest === 'function' ? target.closest('.wb-drop, [data-wb-drop]') : null
+        const onDrag = (ev) => {
+          // 一律挡默认行为：浏览器会把拖进来的 pdf/图片直接当页面打开
+          if (typeof ev.preventDefault === 'function') ev.preventDefault()
+          const zone = zoneOf(ev.target)
+          const stop = () => {
+            if (typeof ev.stopPropagation === 'function') ev.stopPropagation()
+          }
+          if (!zone) {
+            stop()
+            // 拖到框外不要静默吞掉：说一句，别让人以为面板没反应
+            if (ev.type === 'drop') setImportHint('请把文件拖到组下面的虚线框内 —— 松手在框外不算导入。')
+            return
+          }
+          if (ev.type === 'dragover' && ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy'
+          if (ev.type !== 'drop') return
+          stop()
+          const gid = Number(zone.getAttribute ? zone.getAttribute('data-wb-group') : NaN)
+          if (!Number.isFinite(gid)) return
+          setImportHint(null)
+          void addFilesToGroup(gid, ev.dataTransfer?.files)
+        }
+        for (const type of TYPES) window.addEventListener(type, onDrag, true)
+        return () => {
+          for (const type of TYPES) window.removeEventListener(type, onDrag, true)
+        }
+      }, [importOpen])
 
       /**
        * 切了工作区就重置面板。
@@ -1732,7 +2030,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         setDocsQuickOpen(false)
         // 换了工作区：这两个"选中的组"必须清掉，否则会拿着上一个工作区的 gid 去查
         setWbGid(null)
-        setViewCwd(null) // 查看覆盖也跟着会话走，不跨会话残留
         setRunGroup(null)
         /**
          * 也把**面板记住的工作区**清掉：会话变了要重新按新会话解析一次。
@@ -1781,7 +2078,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           phase: p?.phase ?? s.phase,
           // 路由把操作结果包在 result 里；这里同时接纳两种形状，并保住任务文件信息
           result: mergeResult(s.result, p),
-          error: data.ok === false ? data.error ?? p?.error ?? data.message ?? '执行失败' : null,
+          error: data.ok === false ? explainStaleAction(data.error ?? p?.error ?? data.message ?? '执行失败') : null,
         }))
         const entries = p?.inventory?.entries
         if (Array.isArray(entries)) {
@@ -1844,7 +2141,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           setDocFile(null)
           setDocsTree(null)
           setWorldbook(null)
-          setViewCwd(null)
           setWbGid(null)
           void loadBook()
           void loadDocs()
@@ -1853,10 +2149,12 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         }
         setState((s) => ({
           ...s,
-          phase: p?.phase ?? 'idle',
+          // 回执没带 phase 时**保留上一次**，不要退回 idle：否则任何一次残缺响应都会把
+          // 「智能导入」按钮打回「检查工作区」（3 秒心跳一次，用户会以为"点了没用"）
+          phase: p?.phase ?? s.phase,
           // status 不带 task：合并保留，避免刷新抹掉刚生成的启动指令
           result: mergeResult(s.result, p),
-          error: data.ok === false ? data.message ?? data.error : null,
+          error: data.ok === false ? explainStaleAction(data.message ?? data.error) : null,
         }))
         const entries = p?.inventory?.entries
         if (Array.isArray(entries)) {
@@ -1873,16 +2171,23 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         }
         // 只在用户还没动过文本框时回填，避免覆盖正在输入的内容
         if (!promptTouched && typeof p?.prompt === 'string') setPrompt(p.prompt)
+        /**
+         * ③ 用户点了「刷新」= 重新对齐一次时间轴（2026-11-28 用户要求）：
+         * 立刻向宿主取一次当前时段，并从这一刻重新起 1 秒倒计时节拍。
+         * 为什么不在 refresh 里塞 offpeak 就完事：`changeAt` 是绝对时刻，
+         * 本地倒计时需要"从刚拿到的这一秒"开始走，否则显示会有半拍偏差。
+         */
+        heartbeatRef.current?.()
       }, [promptTouched])
 
       /**
        * 校验整组（2.0 的 `verify_store` → 2.1 的 `wb_validate` 同一套 core）。
        *
-       * 定义在视图分支**之前**：⚙ 设置（普通设置 → 结果）与 ② 校验两处都要用它，
+       * 定义在视图分支**之前**：⚙ 设置（维护仓库 → 结果）与 ② 校验两处都要用它，
        * 而设置视图在流程视图之前就 return 了 —— 放在后面的区块里会落进 TDZ。
        */
       const validateAll = React.useCallback(async () => {
-        const data = await run('verify_store')
+        const data = await run('validate', { scope: 'chapter' })
         const p = pickPayload(data) ?? {}
         if (p.ok === false && !p.text) {
           setNotice(`校验失败：${p.error ?? p.hint ?? '未知原因'}`)
@@ -1900,7 +2205,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           const parts = [`sessionId=${encodeURIComponent(sid ?? '')}`]
           // 回带 Host 上次给的工作区（不带 cwdExplicit：优先级仍是"会话优先"，换工作区点到刷新就跟过去）
           if (workspaceRef.current) parts.push(`cwd=${encodeURIComponent(workspaceRef.current)}`)
-          if (viewCwd) parts.push(`viewCwd=${encodeURIComponent(viewCwd)}`)
           const target = `${ROUTE}?${parts.join('&')}`
           const res = await fetch(target, { headers: { accept: 'application/json' } })
           const data = await res.json()
@@ -1916,9 +2220,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
            * 那一侧（世界书视图 / 以条目查看）拿到的是别的路径，而靠 POST 才学 cwd 的那一侧
            * （状态机）拿到的是对的。两条通道各认一个工作区，症状就是"整本有、条目空"。
            */
-          // 「查看工作区」候选（只读）：GET 回执带回来，用于下拉列表
-          if (Array.isArray(data?.viewCandidates)) setViewOptions(data.viewCandidates)
-          if (typeof data?.viewCwd === 'string' || data?.viewCwd === null) setViewCwd(data.viewCwd ?? null)
           const learned = data?.products?.cwd ?? data?.selectedCwd
           if (typeof learned === 'string' && learned !== '') workspaceRef.current = learned
         } catch {
@@ -1946,11 +2247,15 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           setState((s) => ({
             ...s,
             result: mergeResult(s.result, {
-              offpeak: p.offpeak ?? null,
+              // 这一次读盘**成功了**，所以 ok 为真 —— 否则首次加载期间
+              // "面板数据还没加载到"的横幅会被这条部分结果顶出来
+              ok: true,
+              offpeak: p.offpeak ?? s.result?.offpeak ?? null,
               settings: p.settings ?? s.result?.settings,
               promptLibrary: p.promptLibrary ?? s.result?.promptLibrary,
-              inventory: p.inventory ?? null,
-              confirmed: p.confirmed ?? 0,
+              // 清单只在服务端真的读到时才同步；"这次没带"不等于"清单没了"
+              ...(p.inventory ? { inventory: p.inventory } : {}),
+              confirmed: p.confirmed ?? s.result?.confirmed ?? 0,
               hasManifest: p.hasManifest === true,
             }),
           }))
@@ -1988,7 +2293,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               setProducts(null)
             }
           }
-          const docsData = await send('list_shortdocs', { group: gid ?? undefined })
+          const docsData = await send('list', { group: gid ?? undefined })
           if (!alive) return
           const r = docsData?.result ?? {}
           setDocsTree(r.tree ? { ...r.tree, docsDir: r.docsDir ?? null, exists: r.exists !== false } : { total: 0, categories: [], docsDir: null, exists: true })
@@ -2001,52 +2306,170 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       }, [view, wbTab, wbGid])
 
       /**
-       * 区域2 的进度心跳（每 3 秒）：只读、很便宜（几个 stat + 两个 COUNT）。
-       * 面板自己的状态由 busy 现算，这里拿的是"客观进度 + agent 推断/上报的节点"。
+       * 区域2 的进度心跳（每 3 秒）。
+       *
+       * **它只负责"时段 + 进度"**（用户 2026-11-28 明确要求）：offpeak / headline / milestones /
+       * counts / writing / reported / confirmed —— 这些是"随时在变、且只读"的信息。
+       *
+       * 旧实现把 `p` 里能拿到的都往 `result` 里塞（`inventory` 一律写成 null 或最新值），
+       * 并且在 `result` 还是 null 时**造出一个半截 result**（没有 ok / phase）。后果：
+       *   · 顶部"面板数据还没加载到"横幅被这条心跳反复制造出来；
+       *   · 任何一次真实回执晚到，都会被心跳先写进去的半成品覆盖前提。
+       * 现在：只在 `result` 已经存在时按**白名单**合并；否则单独存进 `live`，不碰 result。
        */
+      const HEARTBEAT_KEYS = [
+        'headline',
+        'nowMs',
+        'offpeak',
+        'milestones',
+        'counts',
+        'lastWriteAt',
+        'productAt',
+        'writing',
+        'confirmed',
+        'hasInventory',
+        'reported',
+        'progressPath',
+      ]
       React.useEffect(() => {
         let alive = true
         const pull = async () => {
           const data = await send('progress')
           if (!alive) return
           const p = pickPayload(data)
-          if (p?.ok) {
-            setState((s) => ({
-              ...s,
-              result: mergeResult(s.result, {
-                progress: p,
-                inventory: p.inventory ?? null,
-                // 心跳也带 offpeak：每 3 秒按**服务端**口径刷新（它有节假日表；本地那份只是兜底）
-                offpeak: p.offpeak ?? s.result?.offpeak ?? null,
-                confirmed: p.confirmed ?? s.result?.confirmed ?? 0,
-              }),
-            }))
-          }
+          if (!p?.ok) return
+          setLive(p)
+          setState((s) => {
+            // 还没有真回执：心跳不造 result（否则横幅会永远挂着"数据没加载到"）
+            if (!s.result) return s
+            const patch = { progress: p }
+            for (const key of HEARTBEAT_KEYS) {
+              if (p[key] !== undefined) patch[key] = p[key]
+            }
+            // 清单只在**服务端真的读到**时才同步，绝不因为"这次没带"就清空
+            if (p.inventory) patch.inventory = p.inventory
+            return { ...s, result: { ...s.result, ...patch } }
+          })
         }
         void pull()
-        // 每秒看一眼：跨过「下一次变价」那一刻立刻补一次（时段是实时的，不能等 3 秒的心跳）
-        let lastChangeAt = null
-        const timer = setInterval(() => {
+        /**
+         * 后台标签页一律跳过（2026-11-27）。
+         *
+         * `progress` 每 3 秒要打一次面板通道（几个 stat + 两个 COUNT），页面看不见了
+         * 还照打，等于白烧服务端与电量。恢复可见时下面那个监听器会立刻补一次。
+         */
+        const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+        /**
+         * ① **时段不靠轮询**（2026-11-28 用户提问后重构）。
+         *
+         * 北京时间 = 本机时钟 + 固定 +8；峰谷规则是一张固定表；节假日表在面板设置里
+         * （客户端本地就有）。所以倒计时只需要一个**纯本地**的 1 秒节拍让渲染重算，
+         * 一次网络请求都不发 —— 不需要"定时问宿主要现在几点"。
+         *
+         * ② 进度才需要问宿主，但它只随「agent 写条目 / 清单变化」而变：
+         * 20 秒一次 + 动作后立刻刷 + 回到前台补一次就够。原来 3 秒一次是纯空转，
+         * 而且那条心跳会把半成品写进 `result`（顶部"数据没加载到"就是它造出来的）。
+         */
+        const clockTimer = { id: null }
+        const startClock = () => {
+          if (clockTimer.id) clearInterval(clockTimer.id)
+          clockTimer.id = setInterval(() => {
+            if (hidden()) return
+            setClockTick((n) => (n + 1) % 1000000)
+          }, 1000)
+        }
+        startClock()
+        const progressTimer = setInterval(() => {
+          if (hidden()) return
           void pull()
-        }, 3000)
-        const flipTimer = setInterval(() => {
-          const at = stateRef.current?.offpeak?.changeAt
-          if (!Number.isFinite(at)) return
-          if (at === lastChangeAt) return
-          if (Date.now() < at) return
-          lastChangeAt = at
+        }, 20000)
+        /**
+         * 对外暴露的"重置心跳"：刷新 / 检查工作区之后调用 ——
+         * 取一次最新时段，并把 1 秒节拍从当前这一秒重新起算（倒计时从"现在"开始数）。
+         */
+        heartbeatRef.current = () => {
           void pull()
-        }, 1000)
+          startClock()
+          setClockTick((n) => (n + 1) % 1000000)
+        }
+        /** 回到前台：立刻重算倒计时，并补一次进度（后台攒下的那段不该再等 20 秒） */
+        const onVisible = () => {
+          if (typeof document === 'undefined' || document.visibilityState !== 'visible') return
+          setClockTick((n) => (n + 1) % 1000000)
+          void pull()
+        }
+        if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', onVisible)
         return () => {
           alive = false
-          clearInterval(timer)
-          clearInterval(flipTimer)
+          if (clockTimer.id) clearInterval(clockTimer.id)
+          heartbeatRef.current = null
+          clearInterval(progressTimer)
+          if (typeof document !== 'undefined' && document.removeEventListener) document.removeEventListener('visibilitychange', onVisible)
         }
       }, [])
 
       const stateRef = React.useState(() => ({ current: null }))[0]
       const result = state.result ?? {}
       stateRef.current = result
+
+      /**
+       * 清单大页的开关提前算（2026-11-30）。
+       *
+       * 为什么提前：下面那段"量载入区底边"的 effect 是 hook，必须在所有视图分支 return 之前，
+       * 且四个视图的 hook 数量必须一致（r4-panel 有硬校验，违反就会"切页面黑屏"）。
+       */
+      const sheetInventory = result.inventory
+      const sheetHasPending = Boolean(sheetInventory) && !sheetInventory?.confirmedAt
+      const sheetListOpen = sheetHasPending && inventoryOpen
+      const sheetEntryCount = Array.isArray(sheetInventory?.entries) ? sheetInventory.entries.length : 0
+
+      /**
+       * 量「载入区底边」→ 大页从这里开始展开。
+       *
+       * 为什么测量而不是固定百分比：载入区高度随内容变（引导行 / 按钮文案 / 清单入口），
+       * 百分比要么盖住按钮、要么留条缝。打开时把面板滚回顶部并锁住滚动，量一次即可。
+       */
+      React.useEffect(() => {
+        if (!sheetListOpen) return
+        const measure = () => {
+          try {
+            const shell = shellRef.current
+            const anchor = loadEndRef.current
+            if (!shell || !anchor || typeof anchor.getBoundingClientRect !== 'function') return
+            const top = anchor.getBoundingClientRect().bottom - shell.getBoundingClientRect().top
+            if (Number.isFinite(top) && top > 0) setSheetTop(Math.round(top))
+          } catch {
+            /* 没有 DOM（单测桩）：保持 CSS 默认值 */
+          }
+        }
+        const body = bodyScrollRef.current
+        if (body) body.scrollTop = 0
+        measure()
+        const onResize = () => measure()
+        try {
+          window.addEventListener?.('resize', onResize)
+        } catch {
+          /* 没有 window */
+        }
+        return () => {
+          try {
+            window.removeEventListener?.('resize', onResize)
+          } catch {
+            /* ignore */
+          }
+        }
+      }, [sheetListOpen, sheetEntryCount])
+
+      /**
+       * 首次安装 → 自动展开引导。
+       *
+       * 这里不用 effect 而用**渲染期派生**：服务端 `seen === false` + 本机没记过 + 本次还没关掉。
+       * 原因：effect 要等下一轮渲染才生效，首屏会先画一遍空面板；派生式在同一轮就出结果，
+       * 也不会因为 `undefined`（服务端还没回包）误弹。
+       */
+      const onboardSeenOnServer = result?.onboarding?.seen
+      const showOnboard =
+        onboardOpen || (!onboardClosed && onboardSeenOnServer === false && !readOnboardFlag())
       const phase = state.phase
       const busy = state.busy
       /** 2.1 没有投料流水线，`inventory` / `discovery` 恒为空 —— 保留读取点只为不炸旧载荷。 */
@@ -2107,6 +2530,17 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const AUTO_OPEN_DELAY_MS = 3000
       const openFolderSoon = (dir, what) => {
         if (typeof dir !== 'string' || dir === '') return
+        /**
+         * 「自动打开文件夹」是面板设置里可关的一项（`settings.autoOpen`，默认开）。
+         *
+         * 以前这个键存得进、也没人读 —— 用户关掉它照样弹资源管理器。关掉时仍然把
+         * "已生成"这件事说出来（用户得知道点一下去哪看），只是不替他弹窗口。
+         * `effectiveSettings` 在下面才声明（同一函数作用域，事件回调里读到的是初始化后的值）。
+         */
+        if (effectiveSettings.autoOpen === false) {
+          setNotice(`已生成：${what}（「自动打开文件夹」已在设置里关闭）`)
+          return
+        }
         setNotice(`已生成：${what}。${AUTO_OPEN_DELAY_MS / 1000} 秒后自动打开它所在的文件夹…`)
         const timer = setTimeout(() => {
           autoOpenTimers.current.delete(timer)
@@ -2143,12 +2577,12 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       }, [])
 
       /**
-       * ⚠️ `setFeature()` 已在 v1.6.10 **删除**。
+       * ⚠️ `setFeature()` 已在 v1.6.10 **删除**，`setSetting()` 也已在 2.1.0 删除。
        *
-       * 它调 `set_features` 改这两个开关，而且**从来没有被任何控件调用过**
-       * （死代码）。开关现在统一走 `setSetting`（`set_settings`），
-       * 与「显示项」同一条路 —— 「同一份状态两个写入口」正是上面那起
-       * 「勾了要刷新才变」事故的温床。
+       * 前者调 `set_features`，后者调 `set_settings`（纯转发 2.0 的载荷形状）——
+       * 两个都**从来没有被任何控件调用过**。2.1 的写入口只有一个：`flip()` /
+       * `savePanelSetting()` → 面板动作 `settings`（整包 patch），与「显示项」同一条路。
+       * `set_settings` 的**服务端**兼容分支仍然保留（2.0 的面板还要认），只是客户端不再发。
        */
 
       /**
@@ -2169,7 +2603,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const loadDocs = React.useCallback(async () => {
         setDocsBusy(true)
         setDocsErr(null)
-        const res = await send('list_shortdocs')
+        const res = await send('list')
         setDocsBusy(false)
         if (res.ok === false) {
           setDocsTree(null)
@@ -2207,7 +2641,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const openDoc = React.useCallback(async (fileName) => {
         if (!fileName) return
         setDocsBusy(true)
-        const res = await send('read_shortdoc', { fileName })
+        const res = await send('read', { fileName })
         setDocsBusy(false)
         if (res.ok === false) {
           setDocFile(null)
@@ -2402,9 +2836,18 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
          * 号不对就是缓存（硬刷新即可），别再猜代码。
          */
         h('span', { className: 'wb-meta', title: '面板客户端构建号；硬刷新后应变为最新', style: { opacity: '0.6', fontSize: '10px' } }, `build ${CLIENT_BUILD}`),
-        // 顶部控件平分整行（2026-11-27 用户指定）：去掉中间那个占位 span，让三个按钮 flex:1 均分
-        // 工作区不在这里选（2026-11-26 用户裁决：删掉手选卡片）——
-        // 「刷新」就是 2.0 的手感：重新问 Host 要一次工作区（会话变了会跟过去）。
+        h(
+          'button',
+          {
+            className: 'wb-btn',
+            title: '再看一遍新手引导（导入 / 面板介绍 / 设置介绍）',
+            onClick: () => {
+              setOnboardStep(0)
+              setOnboardOpen(true)
+            },
+          },
+          '引导',
+        ),
         h('button', { className: 'wb-btn', disabled: busy !== null, title: '重查工作区状态与成品（工作区变了点这个）', onClick: () => void refresh() }, '刷新'),
         h(
           'button',
@@ -2475,10 +2918,12 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       /**
        * 高级功能开关（v1.4 默认全关）。
        *
-       * ⚠️ 这里**只记下老载荷**；真正的取值在下面 `settings` 出来之后算 ——
-       * 见「事故记录」那段。
+       * ⚠️ `const features = result.features ?? {}` 连同它的两个读取点（`aiLibraryOn` /
+       * `forceTwoPhaseOn`）一起删掉（2026-11-27）：2.1 里这两个键既不在
+       * `DEFAULT_PANEL_SETTINGS` 也不在服务端白名单里，读到的永远是 undefined。
+       * 现在的开关判断一律走 `panelSettings.<键>`（服务端默认 ∪ 本地偏好），见下面的
+       * 「高级功能」「基础设置」两张卡，以及 `result.features?.mindmap` 这类现算点。
        */
-      const features = result.features ?? {}
 
       /**
        * 工作区设置（v1.5）：面板**每一个设置项**都是它的一个键。
@@ -2488,55 +2933,21 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
        */
       const settings = result.settings ?? {}
 
-      /** 执行概览的两个显示项：**存下来的设置说了算**（默认都显示）。 */
-      const showSize = settings.showSize !== false
-      const showTokens = settings.showTokens !== false
-
       /**
-       * 两个高级功能开关（v1.4 默认全关；**v1.6.10 修正读取来源**）。
+       * **生效中的设置** = 服务端给的默认值 ∪ 浏览器里存的偏好（v1.5 起就是这条口径）。
        *
-       * ⚠️ **事故记录（用户实测）**：「AI文库」「强制两段式」勾了**要手动刷页面才变**，
-       * 而同页的「显示勾选文件总大小 / token 总预期」是即时的。
-       *
-       * 根因是**同一份状态有两个来源**：
-       *   · 显示项读 `settings`（`result.settings`）—— `set_settings` 的**回执里就有 settings**，
-       *     所以 `mergeResult` 立刻拿到新值、当帧重渲染；
-       *   · 这两个开关读 `result.features` —— 而 **`set_settings` 回执里没有 features**
-       *     （它只回 `settings` / `changed` / `rejected`），于是 `mergeResult` 按
-       *     "新值没带的键从旧状态继承"的规则**保留了旧 features**，只能等下一次
-       *     刷新页面重取 GET。
-       *
-       * 修法不是"让 set_settings 也回一份 features"（那只是把两个来源继续绑在一起），
-       * 而是**让 `settings` 成为唯一来源** —— 它本来就存着这两个键
-       * （`setSettings()` 里 `state.settings` 与 `state.features` 是同步写的）。
-       * `result.features` 只作老载荷的兜底，不再参与"改动后立刻生效"这条路径。
+       * 为什么收成一个常量：判断"要不要自动打开文件夹"发生在设置页之外
+       * （`openFolderSoon()`），两边各拼一份迟早会漂；设置页也直接用它。
        */
-      const aiLibraryOn = settings.aiLibrary === true || (settings.aiLibrary === undefined && features.aiLibrary === true)
-      const forceTwoPhaseOn =
-        settings.forceTwoPhase === true || (settings.forceTwoPhase === undefined && features.forceTwoPhase === true)
+      const effectiveSettings = { ...settings, ...localSettings }
 
-      /**
-       * 写设置。一次可以只写一个键。
-       *
-       * 回执分三种，**不合并**（合并会把"没生效"说成"已保存"）：
-       *   · 有 rejected → 明确说哪些没生效（类型不对 / 不认识的键）
-       *   · 有 changed  → 说改了什么
-       *   · 都没有      → 说"无变化"，而不是假装成功
-       */
-      const setSetting = async (patch) => {
-        // **整包转发**：不再逐个键维护路由白名单（那个白名单已经漏过三次）
-        const r = pickPayload(await run('set_settings', { settings: patch })) ?? {}
-        if (r.ok === false) {
-          setNotice(`设置：${r.error ?? '保存失败'}`)
-          return
-        }
-        const bad = r.rejected ?? []
-        if (bad.length) {
-          setNotice(`这几项没生效：${bad.join('、')}`)
-          return
-        }
-        setNotice(`已保存：${(r.changed ?? []).join('、') || '无变化'}`)
-      }
+      // ⚠️ `showSize` / `showTokens` / `aiLibrary` / `forceTwoPhase` 四个键在 2.1 **不存在**。
+      //
+      // 2.0 的 client.js 在这里读它们，但 `DEFAULT_PANEL_SETTINGS`（以及服务端
+      // `savePanelSettings()` 的白名单）里没有这四个键：读永远拿到 `undefined`、
+      // 写永远进 `rejected`，面板上也没有对应控件 —— 纯死分支。
+      // 删掉读点，而不是往默认表里加键：2.0 兼容层必须如实把它们判成 rejected
+      // （见 test/r4-panel-legacy.mjs），加了键反而会把"2.0 的键在 2.1 不存在"这件事说反。
       /** status 没给路径 = 状态未就绪：一律禁用 + 说明，**绝不自己拼一个出来**。 */
       const NEED_STATUS = '状态未就绪，先点「刷新」重查一次 status'
 
@@ -2864,34 +3275,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           ),
         )
 
-        /**
-         * 「查看工作区（只读）」：用户能在面板里看别的工作区的成品与条目，
-         * 但**写入永远落在会话工作区**（服务端只对只读动作认 viewCwd）。
-         */
-        const baseOf = (dir) => String(dir ?? '').split(/[\\/]/).filter(Boolean).pop() ?? String(dir ?? '')
-        const viewRow =
-          viewOptions.length > 1 || viewCwd
-            ? h(
-                'div',
-                { className: 'wb-toolbar', key: 'viewRow', style: { padding: '0 10px 6px' } },
-                h('span', { className: 'wb-meta' }, '查看工作区（只读）'),
-                h(WbDropdown, {
-                  value: viewCwd ?? '',
-                  wide: true,
-                  title: '只读：看另一个工作区的成品与条目；写入仍落在会话工作区',
-                  options: [
-                    { value: '', label: '跟随会话（默认）' },
-                    ...viewOptions.map((dir) => ({ value: dir, label: baseOf(dir) })),
-                  ],
-                  onPick: (next) => {
-                    setViewCwd(next || null)
-                    void loadBook()
-                    void loadDocs()
-                  },
-                }),
-              )
-            : null
-
         return h(
           'div',
           { className: 'wb-root', ref: rootRef },
@@ -2905,7 +3288,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             tabBtn('map', '思维导图', mindmapOn || products?.mindmap?.tree != null),
             tabBtn('graph', '知识图谱', graphOn || viewGroup?.graph === true),
           ),
-          viewRow,
           h(
             'div',
             { className: 'wb-body' },
@@ -2916,22 +3298,23 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       }
       if (view === 'settings') {
         /**
-         * ⚙ 设置（2026-11-26 定版）：**五张卡** —— 提示词 / 基础设置 / 高级设置 / 面板设置 / 普通设置。
+         * ⚙ 设置（2026-11-28 定版）：**四张卡** —— 提示词 / 基础设置 / 高级设置 / 面板设置。
          *
          * 用户这一轮把整页重排了，并且指定了控件语言：
          *   · 卡片填充底色 + 高可读正文；
          *   · 所有勾选项用**指示灯 + 轨道滑块**（开=灯亮/滑块右/主色，关=灯灭/滑块左/灰），
          *     危险项（放开限制）开启时灯与轨道变红，且必须二次确认；
          *   · 只有「开启引用」这种**真有子项**的才用折叠展开（可下拉展开双设置）；
-         *   · 面板设置独立成卡：「高峰期警告 / 工作日志 / 版本迁移（一键升级）」。
+         *   · 面板设置独立成卡：「高峰期警告 / 工作日志 / 版本迁移（一键升级）」；
+         *   · 能力开关独立成卡：6 项，写工作区 features.json（不是 panel-settings.json）。
          */
         const sectionHead = (key, text) => h('div', { className: 'wb-ddGroupLabel', key, style: { marginTop: '10px', marginBottom: '2px' } }, text)
 
         /**
-         * 生效中的设置 = 服务端给的默认值 ∪ 浏览器里存的偏好。
+         * 生效中的设置（= 服务端默认值 ∪ 浏览器偏好，`effectiveSettings` 在上面统一算过）。
          * 这样即使服务端那份因为路径/权限没写成，界面上的开关也永远是"你点过的样子"。
          */
-        const panelSettings = { ...(result.settings ?? {}), ...localSettings }
+        const panelSettings = effectiveSettings
         const savePanelSetting = async (patch, revert = null, options = {}) => {
           const data = await send('settings', { patch })
           const p = pickPayload(data) ?? data ?? {}
@@ -3203,7 +3586,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           ),
         ),
       )
-        /* ══ 二、普通设置：路径与维护 / 索引与台账 / 结果（校验并渲染） ══ */
+        /* ══ 二、维护仓库（二级子页）：路径与维护 / 索引与台账 / 结果（校验并渲染） ══ */
         const pathRows = [
           ['仓库（你的资料）', repoDir],
           ['工作区（agent 的工作区）', products?.workbench ?? null],
@@ -3216,14 +3599,9 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           ['工作室根', studioDir],
         ]
         const storeCounts = products?.store?.store?.counts ?? null
-        const normalCard = h(
-          Card,
-          {
-            key: 'normal',
-            title: '普通设置',
-            defaultOpen: false,
-            hint: '路径一律由 Host 现算（客户端不自己拼）；「复制路径」复制的是**绝对路径**，悬停看完整值。',
-          },
+        const maintenanceSection = h(
+          Fold,
+          { key: 'panel-maintenance', summary: '维护仓库', style: { marginTop: '6px' } },
           sectionHead('h-paths', '路径与维护'),
           h(
             'div',
@@ -3274,7 +3652,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             h(
               'button',
               { className: 'wb-btn primary', disabled: busy !== null, title: '按条目文档做确定性校验：结构 / 引用 / 同名 / 空字段 / 未归类', onClick: () => void validateAll() },
-              busy === 'verify_store' ? '校验中…' : '校验整组',
+              busy === 'validate' ? '校验中…' : '校验整组',
             ),
             h('button', { className: 'wb-btn', disabled: busy !== null || !outDir, onClick: () => void openDir(outDir, '打开成品目录') }, '打开成品目录'),
             h('button', { className: 'wb-btn', disabled: true, title: RETIRED.store_import }, '重建索引（2.1 已移除）'),
@@ -3286,13 +3664,19 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 h('pre', { className: 'wb-code', style: { marginTop: '6px', whiteSpace: 'pre-wrap' } }, validationText),
               )
             : h('p', { className: 'wb-hint', key: 'vir' }, '还没有校验报告。点「校验整组」跑一次 —— 零 token，纯脚本。'),
+          h(
+            'p',
+            { className: 'wb-hint', key: 'normal-hint', style: { margin: '6px 0 0' } },
+            '路径一律由 Host 现算（客户端不自己拼）；「复制路径」复制的是**绝对路径**，悬停看完整值。',
+          ),
         )
 
         /**
-         * 设置页（2026-11-26 合并后的定版）：**四张卡** —— 提示词 / 基础设置 / 高级设置 / 普通设置。
+         * 设置页（2026-11-28 定版）：**四张卡** —— 提示词 / 基础设置 / 高级设置 / 面板设置。
          *
          *   基础设置 = 这本文书怎么长（4 项）+ **面板行为**（3 项，2026-11-26 从独立卡并入）
          *   高级设置 = 知识图谱 / 设定演变 / 精确性校验（**默认关**）
+         *   能力开关 = 工作区级 6 项（read/search/write/delete/append/export）
          *
          * 两套开关各存一处，别混：
          *   面板设置（基础/高级/面板设置）→ 插件目录下的 panel-settings.json（`src/panel/settings.mjs`，2026-11-26 起不再存工作区）
@@ -3418,9 +3802,137 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         )
 
         /**
+         * 能力开关（工作区级）：读写都走 Host 的 `features` 动作 —— 写
+         * `<工作区>/工作日志/features.json`，**不写 panel-settings.json**（那份是 profile 级，会串工作区）。
+         * 当前值从 status/pipeline 回执的 `result.features` 读；agent 那边受同一份约束。
+         */
+        const workspaceFeatures = result.features ?? {}
+        const FEATURE_ROWS = [
+          ['read', '读取', '读目录 / 精确读 / 来源台账（wb_list、wb_read、wb_brief、wb_sources）。'],
+          ['search', '搜索', '全文检索与浏览主表（wb_search）。'],
+          ['write', '写入', '写终稿与库结构操作（wb_write、wb_move、wb_groups）。'],
+          ['delete', '删除', '软删除条目（wb_delete，进回收站可恢复）。'],
+          ['append', '追加', '分片追加这一路（wb_write 的 append 动作）的独立开关位。'],
+          ['export', '导出', '出世界书成品（wb_export_book）。'],
+        ]
+        const flipFeature = async (key, next) => {
+          // 先翻界面（开关立刻动），回执再把服务端真值盖回来
+          setState((s) => ({ ...s, result: mergeResult(s.result, { features: { ...(s.result?.features ?? {}), [key]: next } }) }))
+          const data = await run('features', { patch: { [key]: next } })
+          const p = pickPayload(data) ?? {}
+          if (data?.ok === false || p?.ok === false) {
+            setNotice(`能力开关没保存：${p.message ?? p.error ?? data?.message ?? '未知原因'}`)
+            return
+          }
+          const changed = Array.isArray(p.changed) ? p.changed : []
+          const rejected = Array.isArray(p.rejected) ? p.rejected : []
+          setNotice(
+            (changed.length ? `能力已改：${changed.join('、')}` : '服务端值没有变化') +
+              (next ? '' : ' —— 关掉的能力，agent 再调对应工具会回 FEATURE_DISABLED。') +
+              (rejected.length ? `　·　被拒：${rejected.join('、')}（不在能力白名单）` : ''),
+          )
+        }
+        const featureSection = h(
+          Fold,
+          { key: 'panel-features', summary: '能力开关 · 本工作区', style: { marginTop: '6px' } },
+          ...FEATURE_ROWS.map(([key, label, desc]) =>
+            h(LedSwitch, {
+              key,
+              label,
+              desc,
+              checked: workspaceFeatures[key] === true,
+              onChange: (v) => void flipFeature(key, v),
+            }),
+          ),
+          h(
+            'p',
+            { className: 'wb-hint', style: { margin: '6px 0 0' } },
+            '写进**当前工作区**的 工作区/工作日志/features.json（agent 也受同一份约束），不跟浏览器或 panel-settings.json 走，换工作区互不影响。改动即时写盘；点右上角「刷新」可重读当前值。',
+          ),
+        )
+
+        /**
          * 面板设置（2026-11-26 用户定版）：高峰期警告 / 工作日志 / 版本迁移。
          * 这三项只管面板自己，不影响 agent 写书。
          */
+        /** 诊断信息（二级子页，默认折叠）：构建号 / 本地设置条数 / 一次自检。 */
+        const diagSection = h(
+              Fold,
+              { key: 'diag', style: { marginTop: '2px' }, summary: '诊断信息' },
+              h(
+                'p',
+                { className: 'wb-hint', style: { margin: '6px 0 0' } },
+                `build ${CLIENT_BUILD}　·　本地面板设置：已存 ${Object.keys(localSettings).length} 项（浏览器，立即生效、刷新也在）` +
+                  `　·　服务端同步：${
+                    !syncInfo
+                      ? '还没同步过'
+                      : syncInfo.ok
+                        ? `成功（${syncInfo.at.slice(11, 19)}，变更 ${syncInfo.changed.length} 项）`
+                        : `失败（${syncInfo.message}）`
+                  }`,
+              ),
+              h(
+                'div',
+                { className: 'wb-toolbar', style: { margin: '6px 0 0' } },
+                h(
+                  'button',
+                  {
+                    className: 'wb-btn',
+                    disabled: probeBusy,
+                    title: '发一次 status 请求，把 HTTP 状态、耗时、回执里的 phase 和 error 原样显示出来',
+                    onClick: () => {
+                      void (async () => {
+                        setProbeBusy(true)
+                        const startedAt = Date.now()
+                        const data = await send('status')
+                        // 快照形状（带 route）也算：它现在也带 phase/ready，自检要看真值
+                        const payload = pickPayload(data) ?? (data && data.route ? data : null)
+                        setProbeInfo({
+                          at: new Date().toISOString().slice(11, 19),
+                          ms: Date.now() - startedAt,
+                          httpStatus: data?.httpStatus ?? null,
+                          ok: data?.ok === true,
+                          code: data?.code ?? null,
+                          error: data?.error ?? data?.message ?? null,
+                          phase: payload?.phase ?? null,
+                          ready: payload?.ready ?? null,
+                          workspace: data?.workspace ?? payload?.workspace ?? null,
+                          source: data?.workspaceSource ?? payload?.workspaceSource ?? null,
+                        })
+                        setProbeBusy(false)
+                      })()
+                    },
+                  },
+                  probeBusy ? '自检中…' : '自检（面板 → 宿主）',
+                ),
+              ),
+              probeInfo
+                ? h(
+                    'p',
+                    { className: 'wb-hint', style: { margin: '6px 0 0', whiteSpace: 'pre-wrap' } },
+                    `自检 ${probeInfo.at}：${probeInfo.ok ? '有回执' : '没拿到可用回执'}　HTTP ${probeInfo.httpStatus ?? '—'}　${probeInfo.ms}ms` +
+                      `${probeInfo.code ? `　code ${probeInfo.code}` : ''}` +
+                      `\nphase ${probeInfo.phase ?? '（空）'}　ready ${String(probeInfo.ready)}　来源 ${probeInfo.source ?? '（空）'}` +
+                      `\n工作区 ${probeInfo.workspace ?? '（空）'}${probeInfo.error ? `\n错误 ${probeInfo.error}` : ''}` +
+                      `\n说明：按钮"检查工作区 → 智能导入"的判据就是 phase ≠ idle；phase 空说明回执没到，先重启 DSH 再刷新。`,
+                  )
+                : null,
+              /**
+               * 上次失败现场（落 localStorage，刷新后仍在）。
+               * 拿不到数据时这是**唯一**能带走的信息：哪次动作、试了哪几个 URL、HTTP 几、错误原文。
+               */
+              readLastFailure()
+                ? h(
+                    'p',
+                    { className: 'wb-hint', style: { margin: '6px 0 0', whiteSpace: 'pre-wrap', color: 'var(--dsw-alias-text-warning, #b45309)' } },
+                    `上次失败（${readLastFailure().at}）：${readLastFailure().action ?? '—'}　HTTP ${readLastFailure().httpStatus ?? '—'}` +
+                      `\n试过：${(readLastFailure().targets ?? []).join(' , ') || '（无）'}` +
+                      `${readLastFailure().error ? `\n错误：${readLastFailure().error}` : ''}` +
+                      `${readLastFailure().body ? `\n原始响应：${String(readLastFailure().body).slice(0, 160)}` : ''}`,
+                  )
+                : null,
+            )
+
         const migrateLines = Array.isArray(migrateNote?.lines) ? migrateNote.lines : []
         const panelCard = h(
           Card,
@@ -3487,10 +3999,15 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               '问答答疑（打开官方答疑对话 ↗）',
             ),
           ),
+          // 三个二级子页（默认折叠）：能力开关 / 维护仓库 / 诊断信息
+          featureSection,
+          maintenanceSection,
+          diagSection,
         )
 
-        // 顺序（2026-11-26 用户定版）：提示词 → 基础设置 → 高级设置 → 面板设置 → 普通设置
-        const settingsCards = [promptCard, basicCard, advancedCard, panelCard, normalCard]
+        // 顺序（2026-11-28 用户定版）：提示词 → 基础设置 → 高级设置 → 面板设置
+        // 「能力开关 / 维护仓库 / 诊断信息」收进面板设置做二级子页（默认折叠）
+        const settingsCards = [promptCard, basicCard, advancedCard, panelCard]
         const cards = h('div', { className: 'wb-cards' }, settingsCards)
 
         /** 危险项二次确认（用户要求：勾选「放开限制」时弹窗警告） */
@@ -3530,34 +4047,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               ),
             )
 
-        /**
-         * 「查看工作区（只读）」：用户能在面板里看别的工作区的成品与条目，
-         * 但**写入永远落在会话工作区**（服务端只对只读动作认 viewCwd）。
-         */
-        const baseOf = (dir) => String(dir ?? '').split(/[\\/]/).filter(Boolean).pop() ?? String(dir ?? '')
-        const viewRow =
-          viewOptions.length > 1 || viewCwd
-            ? h(
-                'div',
-                { className: 'wb-toolbar', key: 'viewRow', style: { padding: '0 10px 6px' } },
-                h('span', { className: 'wb-meta' }, '查看工作区（只读）'),
-                h(WbDropdown, {
-                  value: viewCwd ?? '',
-                  wide: true,
-                  title: '只读：看另一个工作区的成品与条目；写入仍落在会话工作区',
-                  options: [
-                    { value: '', label: '跟随会话（默认）' },
-                    ...viewOptions.map((dir) => ({ value: dir, label: baseOf(dir) })),
-                  ],
-                  onPick: (next) => {
-                    setViewCwd(next || null)
-                    void loadBook()
-                    void loadDocs()
-                  },
-                }),
-              )
-            : null
-
         return h(
           'div',
           { className: 'wb-root', ref: rootRef },
@@ -3587,29 +4076,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 )
               : null,
             notice ? h('div', { className: 'wb-warn', key: 'notice' }, notice) : null,
-            /**
-             * 诊断行（2026-11-26）：设置现在是**浏览器本地权威**，服务端只做尽力同步。
-             * 这行把三件事写清楚，省得再来回猜：构建号 / 本地存了几项 / 上次同步结果。
-             */
-            h(
-              'p',
-              { className: 'wb-hint', key: 'diag', style: { margin: '0 0 6px' } },
-              `build ${CLIENT_BUILD}　·　本地面板设置：已存 ${Object.keys(localSettings).length} 项（浏览器，立即生效、刷新也在）` +
-                `　·　服务端同步：${
-                  !syncInfo
-                    ? '还没同步过'
-                    : syncInfo.ok
-                      ? `成功（${syncInfo.at.slice(11, 19)}，变更 ${syncInfo.changed.length} 项）`
-                      : `失败（${syncInfo.message}）`
-                }`,
-            ),
             cards,
           ),
           askModal,
         )
       }
-
-
 
       /* ------------------------- 流程视图 ------------------------- */
       // 运行期错误与工作区来源告警不再散落在页面顶部 —— 统一收进「执行概览」的警告区
@@ -3621,7 +4092,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
        * 幂等，不删任何用户文件 —— 所以点几次都安全。
        */
       const checkAndCreate = async () => {
-        let data = await run('check_workspace')
+        let data = await run('status', { init: true })
         let r = pickPayload(data) ?? {}
         if (data?.ok === false || r?.ok === false) {
           const why = r.message ?? r.error ?? data?.message ?? '未知原因'
@@ -3631,7 +4102,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         }
         // `ready` 现在是**真判据**（盘上目录骨架齐不齐），不再是兼容层里的硬编码 true
         if (r.ready !== true) {
-          const prepared = await run('prepare_workspace')
+          const prepared = await run('status', { init: true })
           const pr = pickPayload(prepared) ?? {}
           if (prepared?.ok === false || pr?.ok === false) {
             const why = pr.message ?? pr.error ?? prepared?.message ?? '未知原因'
@@ -3655,6 +4126,8 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             ` · ${dir}` +
             `${r.workspaceSource ? `（来源 ${r.workspaceSource}）` : ''}`,
         )
+        // 用户指令执行完 = 重新对齐一次时间轴：取最新时段 + 重置 1 秒倒计时（2026-11-28 要求）
+        heartbeatRef.current?.()
       }
 
       /**
@@ -3666,7 +4139,16 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
        *
        * 「还没检查工作区…」那句提示已按用户要求删掉 —— 工作流本身已经把顺序说清了。
        */
-      const wsReady = phase !== 'idle'
+      /**
+       * 「工作区就绪」= 阶段已走出 idle，**或者**回执明确说目录骨架齐了。
+       *
+       * 为什么加后半个判据（2026-11-28 用户纠正）：点了「检查工作区」之后，
+       * 服务端已经回了 `ready:true` + `layout.ready:true`，但只要 `phase` 因任何原因
+       * 没带出来，按钮就卡在「检查工作区」——用户眼里就是"明明说有工作区，控件不动"。
+       * 目录齐备本身就是"可以导入"的充分条件，不该被 phase 一个字段否掉。
+       */
+      const workspaceReadyFlag = result?.ready === true || result?.layout?.ready === true
+      const wsReady = phase !== 'idle' || workspaceReadyFlag
       const listReady = hasInventory
       const confirmedReady = phase === 'confirmed' || phase === 'task_ready'
       const planReady = Boolean(result.decision)
@@ -3694,6 +4176,157 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       // `inventory` 在上面「结果派生」那一段已经声明过（= result.inventory），这里复用
       const invGroups = Array.isArray(inventory?.groups) ? inventory.groups : []
       const invEntries = invGroups.flatMap((group) => group.entries ?? [])
+
+      /**
+       * 拖拽时的分组布局（2026-11-30，两次迭代定稿）。
+       *
+       * 第一版只是"把展开的组排到末尾"、第二版是"sticky 贴底"——两次都实测不够：
+       * 两个组同时展开时，先展开的仍会被挤出视野。
+       * 最终改成**面板内浮动大页**：点开清单铺满 .wb-body，上半是展开的组（可互拖），
+       * 下半 `.wb-sheetDock` 是其余分组的胶囊（点一下展开、本身也是拖放目标）。
+       */
+      /** 未展开的组：留在滚动区，按 gid 原序。 */
+      const collapsedInvGroups = invGroups.filter((group) => !openGids.includes(group.gid))
+      /** 展开的组：按展开顺序，最后展开的在最下面。 */
+      const expandedInvGroups = openGids.map((gid) => invGroups.find((group) => group.gid === gid)).filter(Boolean)
+      /**
+       * 渲染一个组块。
+       *
+       * 只渲染"已展开"的组（主区 `.wb-sheetMain`）；未展开的组以胶囊形式停在下半的
+       * `.wb-sheetDock` —— 点胶囊即展开到上面，胶囊本身也是拖放目标。
+       */
+      const renderGroupNode = (group) => {
+        const checkable = group.entries.filter((e) => e.selectable !== false)
+        const allChecked = checkable.length > 0 && checkable.every((e) => checked[e.id] === true)
+        const someChecked = !allChecked && checkable.some((e) => checked[e.id] === true)
+        const isDropTarget = dragOverGid === group.gid
+        return h(
+          'details',
+          {
+            className: 'wb-dd wb-details wb-grpBox',
+            key: `g-${group.gid}`,
+            /** 滚动定位用（展开后滚进视野） */
+            id: `wb-inv-${group.gid}`,
+            /** 受控展开：展开的组会被挪进底部悬浮区 */
+            open: openGids.includes(group.gid),
+            onToggle: (ev) => {
+              if (ev.target !== ev.currentTarget) return
+              const gid = group.gid
+              const nextOpen = Boolean(ev.target.open)
+              setOpenGids((list) =>
+                nextOpen ? [...list.filter((item) => item !== gid), gid] : list.filter((item) => item !== gid),
+              )
+            },
+            /**
+             * 拖拽改归类：把一条来源拖到别的组上 = 改它的 gid。
+             * 事件挂在 details 上，组块收起时也能接住（summary 在 details 里）。
+             */
+            onDragOver: (ev) => {
+              if (!draggingId) return
+              ev.preventDefault()
+              if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move'
+              if (dragOverGid !== group.gid) setDragOverGid(group.gid)
+            },
+            onDragLeave: () => {
+              if (dragOverGid === group.gid) setDragOverGid(null)
+            },
+            onDrop: (ev) => {
+              const id = ev.dataTransfer?.getData('text/wb-entry') || draggingId
+              ev.preventDefault()
+              setDragOverGid(null)
+              setDraggingId(null)
+              if (id) void doRegroup({ moves: [{ id, gid: group.gid }] })
+            },
+            style: isDropTarget ? { outline: '2px dashed currentColor', outlineOffset: '2px' } : undefined,
+          },
+          h(
+            'summary',
+            { className: 'wb-ddHead' },
+            h(
+              'span',
+              { className: 'wb-ddValue' },
+              `组 ${group.gid} · ${group.name}（${group.entries.length} 份` +
+                `${group.entries.length ? ` · 新增 ${group.newCount ?? 0} / 历史 ${group.historyCount ?? 0}` : ''}）`,
+            ),
+            h('span', { className: 'wb-ddChev' }),
+          ),
+          h(
+            'div',
+            { className: 'wb-list', style: { marginTop: '6px' } },
+            /** 组全选：只影响可勾选的；放在组体第一行（摘要行点一下会折叠组） */
+            h(
+              'div',
+              { className: 'wb-row wb-allRow', key: '__selectAll' },
+              h('input', {
+                type: 'checkbox',
+                checked: allChecked,
+                disabled: checkable.length === 0 || busy !== null,
+                ref: (el) => {
+                  if (el) el.indeterminate = someChecked
+                },
+                title: '全选 / 取消本组（只影响可勾选的来源）',
+                onChange: (ev) => {
+                  const next = { ...checked }
+                  for (const e of checkable) next[e.id] = ev.target.checked
+                  syncChecked(next)
+                },
+              }),
+              h('span', { className: 'wb-name' }, `全选本组（${checkable.length} 项）`),
+              h('span', { className: 'wb-meta' }, allChecked ? '已全选' : someChecked ? '选了部分' : ''),
+            ),
+            group.entries.length
+              ? group.entries.map((entry) =>
+                  h(
+                    'div',
+                    {
+                      className: 'wb-row',
+                      key: entry.id,
+                      draggable: busy === null && entry.selectable !== false,
+                      title: '拖到别的组上可以改归类（只改归类，不动文件）',
+                      onDragStart: (ev) => {
+                        setDraggingId(entry.id)
+                        if (ev.dataTransfer) {
+                          ev.dataTransfer.effectAllowed = 'move'
+                          ev.dataTransfer.setData('text/wb-entry', String(entry.id))
+                        }
+                      },
+                      onDragEnd: () => {
+                        setDraggingId(null)
+                        setDragOverGid(null)
+                      },
+                    },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: checked[entry.id] === true,
+                      disabled: entry.selectable === false || busy !== null,
+                      onChange: (ev) => syncChecked({ ...checked, [entry.id]: ev.target.checked }),
+                    }),
+                    h('span', { className: `wb-tag${entry.status === 'new' ? ' new' : ''}` }, entry.status === 'new' ? '新增' : '历史'),
+                    h('span', { className: 'wb-tag' }, entry.kind === 'file' ? '文件' : entry.kind === 'url' ? '链接' : '无效'),
+                    h('span', { className: 'wb-name', title: entry.relPath ?? entry.label }, entry.label),
+                    entry.kind === 'file'
+                      ? h(WbDropdown, {
+                          value: roles[entry.id] ?? (ROLE_OPTIONS.some(([v]) => v === entry.role) ? entry.role : 'user-material'),
+                          title: '这条来源的角色 —— 决定它算用户侧还是 AI 侧（「用户原文」只能用用户侧）',
+                          options: ROLE_OPTIONS.map(([value, label]) => ({ value, label })),
+                          onPick: (next) => setRoles((r) => ({ ...r, [entry.id]: next })),
+                        })
+                      : h('span', { className: 'wb-tag' }, entry.role ?? '—'),
+                    entry.kind === 'file'
+                      ? h(
+                          'span',
+                          { className: 'wb-meta', title: '台账累计引用次数 · 被现有设定条目引用篇数' },
+                          `引用 ${entry.times ?? 0} 次 · 被 ${entry.refEntries ?? 0} 条设定引用`,
+                        )
+                      : null,
+                    h('span', { className: 'wb-meta' }, entry.size ?? ''),
+                  ),
+                )
+              : h('p', { className: 'wb-hint' }, isDropTarget ? '松手就归到这个组。' : '这个组还没有来源 —— 把条目拖到这一块上即可归类。'),
+          ),
+        )
+      }
+
       /**
        * W-09：勾选变更 → 立刻落到 `工作日志/清单勾选.json`（面板动作 `check`）。
        *
@@ -3712,7 +4345,52 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       }
       /** 盘上有"还没确认"的清单，才允许展开（确认过的清单留着做审计，但不再待确认） */
       const hasPendingInventory = Boolean(inventory) && !inventory?.confirmedAt
-      const listOpen = hasPendingInventory && inventoryOpen
+      const listOpen = sheetListOpen
+
+
+      /**
+       * 清单内重组：建组 / 把条目拖进某个组。
+       *
+       * 只改工作日志里的三份文件（`清单.json` / `来源清单.json` / `来源分组.json`），
+       * **不动** 大肥鱼仓库 里的任何文件 —— 拖拽只改"归类"，不改内容。
+       */
+      const doRegroup = async ({ createGroup = null, moves = [] } = {}) => {
+        if (regroupBusy) return null
+        setRegroupBusy(createGroup ? 'create' : 'move')
+        const data = await send('regroup', { createGroup, moves })
+        setRegroupBusy(null)
+        const p = pickPayload(data) ?? data ?? {}
+        if (data?.ok === false || p?.ok === false) {
+          setNotice(`重组失败：${explainStaleAction(p.message ?? p.error ?? p.hint ?? '未知原因')}`)
+          return null
+        }
+        if (createGroup) {
+          setNewGroupName('')
+          const made = Array.isArray(p.created) ? p.created[0] : null
+          if (made) {
+            // 新组直接展开 → 它会沉到清单底部（见 orderedInvGroups），马上就是可拖的落点
+            setOpenGids((list) => [...list.filter((gid) => gid !== made.gid), made.gid])
+            setNotice(`已建组 ${made.gid} · ${made.name}：把条目拖到它上面即可归类。`)
+          }
+        } else if (p.moved) {
+          setNotice(`已把 ${p.moved} 条来源挪到新组。`)
+        }
+        void loadPipeline()
+        void refresh()
+        return p
+      }
+
+      /**
+       * 结束新手引导：本机记一笔 + 服务端记一笔（profile 级），然后关浮层。
+       * 两处都记是因为：服务端保证"换浏览器也不再弹"，本机保证"服务端慢/挂了也不闪"。
+       */
+      const finishOnboard = () => {
+        markOnboardFlag()
+        setOnboardClosed(true)
+        setOnboardOpen(false)
+        setOnboardStep(0)
+        void send('onboarding', { seen: true })
+      }
 
       const bindGroup = async (gid) => {
         if (!gid || gid === currentGid) return
@@ -3729,8 +4407,8 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       }
 
       /** 悬浮导入面板：tab 决定打开「填入文件」还是「填入链接」。 */
-      const openImport = (tab = 'file') => {
-        setImportTab(tab)
+      const openImport = () => {
+        setImportHint(null)
         setImportOpen(true)
       }
 
@@ -3756,24 +4434,39 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         const good = results.filter((r) => !r.error && r.data)
         setImportGroups((groups) => groups.map((g) => (g.id === groupId ? { ...g, files: [...g.files, ...good] } : g)))
         const bad = results.filter((r) => r.error)
-        if (bad.length) setNotice(`有 ${bad.length} 个文件读不进来：${bad.map((b) => `${b.name}（${b.error}）`).join('、')}`)
+        // 两条通道都写：浮层开着时 `notice` 被盖住，只能靠浮层内那一行说清（用户 2026-11-28）
+        if (bad.length) {
+          const text = `有 ${bad.length} 个文件读不进来：${bad.map((b) => `${b.name}（${b.error}）`).join('、')}`
+          setNotice(text)
+          setImportHint(text)
+        }
       }
 
-      /** 「创建分组」：置顶 + 变成可填名字的输入框 + 下面多一块拖入区（用户指定的交互）。 */
+      /** 「＋ 创建组」：只加**一个组块**（组名 + 文件 + 链接都在块里），不再分别建组。 */
       const addImportGroup = () => {
         setImportGroups((groups) => {
           const nextId = groups.reduce((n, g) => Math.max(n, g.id), 0) + 1
-          return [{ id: nextId, name: `新建语料组${nextId}`, files: [] }, ...groups]
+          return [{ id: nextId, name: `新建语料组${nextId}`, files: [], links: [{ url: '', name: '' }] }, ...groups]
         })
       }
 
       const submitImport = async () => {
         if (importBusy) return
         setImportBusy('import')
+        /**
+         * 组名是**文件与链接共用的那份**：服务端 `importSources` 先按组名建组/复用组，
+         * 链接按同一个名字归回去。所以这里必须两边取同一个值 ——
+         * 空组名就一起传 undefined（服务端会落到当前组），不能一边自动命名、一边留空。
+         */
+        const blockName = (group) => String(group?.name ?? '').trim() || undefined
         const groups = importGroups
-          .filter((g) => g.files.length > 0)
-          .map((g) => ({ name: (g.name || `新建语料组${g.id}`).trim(), files: g.files.map((f) => ({ name: f.name, data: f.data })) }))
-        const links = importLinks.filter((l) => l.url.trim()).map((l) => ({ url: l.url.trim(), name: l.name.trim(), group: l.group || undefined }))
+          .filter((g) => (g.files ?? []).length > 0)
+          .map((g) => ({ name: blockName(g), files: g.files.map((f) => ({ name: f.name, data: f.data })) }))
+        const links = importGroups
+          .flatMap((g) =>
+            (g.links ?? []).map((l) => ({ url: String(l.url ?? '').trim(), name: String(l.name ?? '').trim(), group: blockName(g) })),
+          )
+          .filter((l) => l.url)
         const data = await send('import', { groups, links, settingsOverride: readLocalSettings() })
         setImportBusy(null)
         const p = pickPayload(data) ?? data ?? {}
@@ -3782,8 +4475,8 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           return
         }
         setImportOpen(false)
-        setImportGroups([{ id: 0, name: '', files: [] }])
-        setImportLinks([{ url: '', name: '', group: '' }])
+        setImportHint(null)
+        setImportGroups([{ id: 0, name: '', files: [], links: [{ url: '', name: '' }] }])
         const added = p.counts?.added ?? p.counts?.links ?? 0
         const dup = p.counts?.duplicates ?? 0
         const skipReasons = (p.skipped ?? []).map((item) => item?.reason).filter(Boolean)
@@ -3873,11 +4566,12 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const checkedSelectable = invEntries.filter((e) => e.selectable !== false && checked[e.id] === true).length
 
       /** 引导行：四步，按当前状态高亮。 */
+      const confirmedSeen = Number.isFinite(result.confirmed) ? result.confirmed : Number.isFinite(live?.confirmed) ? live.confirmed : 0
       const stepDone = {
         check: wsReady,
         import: Boolean(result.fileStatus?.total) || invEntries.length > 0,
         scan: hasPendingInventory || Boolean(inventory?.confirmedAt),
-        confirm: Number.isFinite(result.confirmed) && result.confirmed > 0,
+        confirm: confirmedSeen > 0,
       }
       const guideStep = (key, text) => h('span', { className: `wb-step${stepDone[key] ? ' done' : ''}`, key }, text)
 
@@ -3899,6 +4593,12 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               h('span', { className: 'wb-arrow', key: 'a3' }, '→'),
               guideStep('confirm', '④ 提交确认'),
             ),
+            /* 引导只留这一处：① 的"建目录 / 幂等不删文件"并进四步说明里 */
+            h(
+              'span',
+              { className: 'wb-flowLine', key: 'note' },
+              '（① 会把 大肥鱼仓库/ 与 大肥鱼工作室/ 的目录一次性建好 —— 幂等，不删文件）',
+            ),
           ),
           // 一行控件：左边「检查工作区」→（建好后）「智能导入」，右边「生成清单」
           h(
@@ -3913,9 +4613,9 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 title: wsReady
                   ? '打开智能导入：导入文件 / 导入链接 / 打开仓库'
                   : '缺什么建什么，一次建齐工作区目录（幂等，不删任何文件）',
-                onClick: () => (wsReady ? openImport(importTab) : void checkAndCreate()),
+                onClick: () => (wsReady ? openImport() : void checkAndCreate()),
               },
-              busy === 'check_workspace' ? '检查中…' : wsReady ? '智能导入' : '检查工作区',
+              busy === 'status' ? '检查中…' : wsReady ? '智能导入' : '检查工作区',
             ),
             h(
               'button',
@@ -3939,29 +4639,35 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
              * 折叠面板 —— 展开方式与其它下拉/设置卡片完全相同（同一套触发头与箭头）。
              */
           ),
-          !wsReady
-            ? h('p', { className: 'wb-hint', key: 'needCheck' }, '先点「检查工作区」：它会把 大肥鱼仓库/ 与 大肥鱼工作室/ 的目录一次性建好（幂等，不删文件）。')
-            : h(
-                'p',
-                { className: 'wb-hint', key: 'why1' },
-                '资料扁平放 大肥鱼仓库/投递/（分组由智能导入里的「语料组」决定）；链接写 大肥鱼仓库/链接清单.txt。',
-              ),
-          // 清单：同一个折叠面板（.wb-dd），按组分节、可折叠
           h(
-            'details',
-            {
-              className: 'wb-dd',
-              key: 'invPanel',
-              open: listOpen,
-              onToggle: (ev) => {
-                // 同上：清单里还嵌着按组的 .wb-dd，别让内层的 toggle 把外层也收了
-                if (ev.target !== ev.currentTarget) return
-                setInventoryOpen(Boolean(ev.target.open))
-              },
-            },
+            'p',
+            { className: 'wb-hint', key: 'why1' },
+            '资料扁平放 大肥鱼仓库/投递/（分组由智能导入里的「语料组」决定）；链接写 大肥鱼仓库/链接清单.txt。',
+          ),
+          // 清单：同一个折叠面板（.wb-dd），按组分节、可折叠
+          // 清单入口：**不再内联撑开**。点开是一个面板内的浮动大页（见 inventorySheet）
+          h(
+            'div',
+            { className: `wb-dd${listOpen ? ' on' : ''}`, key: 'invPanel' },
             h(
-              'summary',
-              { className: 'wb-ddHead', title: hasPendingInventory ? '展开/收起待确认清单' : '还没有待确认的清单，先点「生成清单」' },
+              'div',
+              {
+                className: 'wb-ddHead wb-ddHeadBtn',
+                role: 'button',
+                tabIndex: 0,
+                title: hasPendingInventory ? '展开待确认清单（面板内大页，覆盖载入区）' : '还没有待确认清单，先点「生成清单」',
+                onClick: () => {
+                  if (!hasPendingInventory) return
+                  setInventoryOpen((open) => !open)
+                },
+                onKeyDown: (ev) => {
+                  if (!hasPendingInventory) return
+                  if (ev.key === 'Enter' || ev.key === ' ') {
+                    ev.preventDefault()
+                    setInventoryOpen((open) => !open)
+                  }
+                },
+              },
               h(
                 'span',
                 { className: 'wb-ddValue' },
@@ -3969,70 +4675,9 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               ),
               h('span', { className: 'wb-ddChev' }),
             ),
-            h(
-              'div',
-              { className: 'wb-ddBody' },
-              invGroups.map((group) =>
-                h(
-                  'details',
-                  { className: 'wb-dd wb-details', key: `g-${group.gid}` },
-                  h(
-                    'summary',
-                    { className: 'wb-ddHead' },
-                    h(
-                      'span',
-                      { className: 'wb-ddValue' },
-                      `组 ${group.gid} · ${group.name}（${group.entries.length} 份` +
-                        `${group.entries.length ? ` · 新增 ${group.newCount ?? 0} / 历史 ${group.historyCount ?? 0}` : ''}）`,
-                    ),
-                    h('span', { className: 'wb-ddChev' }),
-                  ),
-                  group.entries.length
-                    ? h(
-                        'div',
-                        { className: 'wb-list', style: { marginTop: '6px' } },
-                        ...group.entries.map((entry) =>
-                          h(
-                            'div',
-                            { className: 'wb-row', key: entry.id },
-                            h('input', {
-                              type: 'checkbox',
-                              checked: checked[entry.id] === true,
-                              disabled: entry.selectable === false || busy !== null,
-                              onChange: (ev) => syncChecked({ ...checked, [entry.id]: ev.target.checked }),
-                            }),
-                            h('span', { className: `wb-tag${entry.status === 'new' ? ' new' : ''}` }, entry.status === 'new' ? '新增' : '历史'),
-                            h('span', { className: 'wb-tag' }, entry.kind === 'file' ? '文件' : entry.kind === 'url' ? '链接' : '无效'),
-                            h('span', { className: 'wb-name', title: entry.relPath ?? entry.label }, entry.label),
-                            entry.kind === 'file'
-                              ? h(WbDropdown, {
-                                  value: roles[entry.id] ?? (ROLE_OPTIONS.some(([v]) => v === entry.role) ? entry.role : 'user-material'),
-                                  title: '这条来源的角色 —— 决定它算用户侧还是 AI 侧（「用户原文」只能用用户侧）',
-                                  options: ROLE_OPTIONS.map(([value, label]) => ({ value, label })),
-                                  onPick: (next) => setRoles((r) => ({ ...r, [entry.id]: next })),
-                                })
-                              : h('span', { className: 'wb-tag' }, entry.role ?? '—'),
-                            entry.kind === 'file'
-                              ? h(
-                                  'span',
-                                  { className: 'wb-meta', title: '台账累计引用次数 · 被现有设定条目引用篇数' },
-                                  `引用 ${entry.times ?? 0} 次 · 被 ${entry.refEntries ?? 0} 条设定引用`,
-                                )
-                              : null,
-                            h('span', { className: 'wb-meta' }, entry.size ?? ''),
-                          ),
-                        ),
-                      )
-                    : h('p', { className: 'wb-hint' }, '这个组还没有来源。'),
-                ),
-              ),
-              h(
-                'p',
-                { className: 'wb-hint' },
-                '「引用 N 次」= 台账累计（每次确认 +1，改名/移动靠内容指纹仍认得出）；「被 M 条设定引用」= 现有条目里「用户原文」指向它的篇数。',
-              ),
-            ),
           ),
+          // 0 高度锚点：大页从「载入区底边」开始（见上面的测量 effect）
+          h('div', { key: 'loadEnd', ref: loadEndRef, style: { height: 0 } }),
         ),
       )
       /**
@@ -4044,7 +4689,8 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
        * 时段是**实时**的：`progress` 每 3 秒回一次 `nowMs / offpeak(changeAt)`，
        * 中间的秒数由本地每秒 tick 倒数；跨过 changeAt 的那一刻立刻再拉一次（不等 3 秒）。
        */
-      const offpeak = result.offpeak ?? null
+      // 时段优先用真回执里的，没有就用心跳旁路里的（心跳只负责这一件事）
+      const offpeak = result.offpeak ?? live?.offpeak ?? null
       /**
        * **本地兜底时段**（按北京时间，规则与 `src/panel/offpeak.mjs` 一致）：
        *   工作日 09:00–12:00 / 14:00–18:00 为高峰，其余（含周末、法定节假日）为低价。
@@ -4081,7 +4727,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const shownOffpeak = offpeak ?? localOffpeak
       const estimate = result.estimate ?? null
       const fileStatus = result.fileStatus ?? null
-      const progress = result.progress ?? null
+      const progress = result.progress ?? live ?? null
       const sizeBytes = Number.isFinite(estimate?.counts?.bytes) ? estimate.counts.bytes : null
       const totalTokens = Number.isFinite(estimate?.counts?.totalTokens) ? estimate.counts.totalTokens : null
       const costOff = Number.isFinite(estimate?.cost?.offpeak) ? estimate.cost.offpeak : null
@@ -4150,7 +4796,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 ? '正在导入…'
                 : missingStep || (instruction ? '任务书已生成 —— 复制给 agent 执行' : '可以开始执行')
       const agentStatus = progress?.writing ? 'agent 正在写条目' : progress?.headline && confirmedCount > 0 ? progress.headline : ''
-      const milestones = Array.isArray(progress?.milestones) ? progress.milestones : []
       const reportedEvents = Array.isArray(progress?.reported) ? progress.reported.slice(-3) : []
 
       /** 三张方案卡：介绍搬回卡里，口径统一成一句（用户给的原文） */
@@ -4272,23 +4917,14 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 `建议等 ${liveRemainLabel} 后再跑。`,
             )
           : null,
-        // 状态控件（用户要求：放在执行概览**底部**）
+        // 状态控件（用户要求：放在执行概览**底部**；贴底由 .wb-zone--info>.wb-statusline 的 margin-top:auto 负责）
         h(
           'div',
-          { className: 'wb-statusline', key: 'status', style: { marginTop: '10px' } },
+          { className: 'wb-statusline', key: 'status' },
           h('span', { className: 'wb-dot' }),
           h('span', null, panelStatus),
           agentStatus ? h('span', { className: 'wb-meta' }, ` · ${agentStatus}`) : null,
         ),
-        milestones.length
-          ? h(
-              'div',
-              { className: 'wb-chips', key: 'ms' },
-              ...milestones.map((m) =>
-                h('span', { className: `wb-chip ${m.state === 'done' ? 'done' : m.state === 'active' ? 'active' : ''}`, key: m.key }, m.label),
-              ),
-            )
-          : null,
         reportedEvents.length
           ? h(
               'div',
@@ -4390,11 +5026,39 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
 
       zones.push(h(Zone, { key: 'go', title: '② 执行' }, h('div', { className: 'wb-pair', key: 'pair' }, infoZone, decideZone)))
       /**
+       * 浮层里要用到的三笔数（组块改成容器之后，文件与链接都按**块**统计）：
+       * `importUrlRows` 每条 URL 出现在第几行 —— 同一链接只登记一次，重复的就地标红并指出行号；
+       * `importRowOf` 每行自己的行号（键是「组 id:行号」）；
+       * `importBlocked` 有任何一条重复/带竖线就禁掉「导入」，不让人导一半再回滚。
+       */
+      const importUrlRows = new Map()
+      const importRowOf = new Map()
+      let importFileCount = 0
+      let importLinkCount = 0
+      let importBlocked = false
+      let importRow = 0
+      for (const group of importGroups) {
+        importFileCount += (group.files ?? []).length
+        const links = group.links ?? []
+        for (let i = 0; i < links.length; i += 1) {
+          importRow += 1
+          importRowOf.set(`${group.id}:${i}`, importRow)
+          const url = String(links[i]?.url ?? '').trim()
+          const badName = String(links[i]?.name ?? '').includes('|') || String(links[i]?.name ?? '').includes('｜')
+          if (badName) importBlocked = true
+          if (!url) continue
+          importLinkCount += 1
+          const rows = importUrlRows.get(url) ?? []
+          rows.push(importRow)
+          importUrlRows.set(url, rows)
+          if (rows.length > 1) importBlocked = true
+        }
+      }
+      /**
        * 悬浮导入面板（H5 浮层）。
        *
-       * 顶层三个入口**等宽填满一整行**（用户修正版，顺序固定）：
-       *   `导入文件` · `导入链接` · `打开仓库`
-       * 前两个切换下面的页面，第三个直接打开本地仓库文件夹（原先的「打开本地文件夹」搬到这里）。
+       * **组是容器**（用户 2026-11-28）：一个组块 = 组名 + 文件拖入区 + 链接行，
+       * 所以顶层只剩「＋ 创建组」与「打开仓库」两个入口，不再有"导入文件 / 导入链接"两套页面。
        */
       const importModal = !importOpen
         ? null
@@ -4418,20 +5082,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 h('span', { style: { flex: 1 } }),
                 h('button', { className: 'wb-btn', onClick: () => setImportOpen(false) }, '关闭 ✕'),
               ),
-              // 三个入口等宽（用户指定顺序：导入文件 / 导入链接 / 打开仓库）
+              // 两个入口等宽：创建组（主）/ 打开仓库
               h(
                 'div',
-                { className: 'wb-actions wb-three', style: { padding: '8px 10px 0' } },
-                h(
-                  'button',
-                  { className: `wb-btn${importTab === 'file' ? ' primary' : ''}`, onClick: () => setImportTab('file') },
-                  '导入文件',
-                ),
-                h(
-                  'button',
-                  { className: `wb-btn${importTab === 'link' ? ' primary' : ''}`, onClick: () => setImportTab('link') },
-                  '导入链接',
-                ),
+                { className: 'wb-actions wb-two', style: { padding: '8px 10px 0' } },
+                h('button', { className: 'wb-btn primary', onClick: () => addImportGroup() }, '＋ 创建组'),
                 h('button', { className: 'wb-btn', disabled: busy !== null || !wsReady, onClick: () => void openDir(repoDir, '打开大肥鱼仓库') }, '打开仓库'),
               ),
               h(
@@ -4450,176 +5105,195 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                     ev.target.value = ''
                   },
                 }),
-                importTab === 'link'
-                  ? [
-                      ...importLinks.map((link, i) => {
-                        // W-19(26c/26d/26e)：短标签、重名标红 + 指行号、名称含竖线拒收
-                        const urlText = String(link.url ?? '').trim()
-                        const shareMatch = /chat\.deepseek\.com\/share\/([A-Za-z0-9_-]+)/.exec(urlText)
-                        const shortTag = shareMatch ? `share/${shareMatch[1]}` : ''
-                        const duplicated = Boolean(urlText) && importLinks.some((other, j) => j !== i && String(other.url ?? '').trim() === urlText)
-                        const badName = String(link.name ?? '').includes('|') || String(link.name ?? '').includes('｜')
-                        const dupRow = duplicated ? importLinks.findIndex((other, j) => j !== i && String(other.url ?? '').trim() === urlText) + 1 : 0
-                        return h(
-                          'div',
-                          { className: 'wb-row', key: `l${i}`, style: { gap: '6px' } },
-                          h('input', {
-                            className: 'wb-input',
-                            style: { flex: 2, borderColor: duplicated ? '#d33' : undefined },
-                            placeholder: 'https://…（一行一个链接；可整段粘贴，自动拆成多行）',
-                            value: link.url,
-                            onChange: (ev) => setImportLinks((list) => list.map((it, j) => (j === i ? { ...it, url: ev.target.value } : it))),
-                            onPaste: (ev) => {
-                              // W-19(26b)：一行粘 3 条 → 自动拆 3 行
-                              const text = String(ev.clipboardData?.getData('text') ?? '')
-                              const lines = text
-                                .split(/\r?\n/)
-                                .map((line) => line.trim())
-                                .filter(Boolean)
-                              if (lines.length <= 1) return
-                              ev.preventDefault()
-                              setImportLinks((list) => {
-                                const next = list.map((it, j) => (j === i ? { ...it, url: lines[0] } : it))
-                                for (const extra of lines.slice(1)) next.push({ url: extra, name: '', group: '' })
-                                return next
-                              })
-                            },
-                          }),
-                          h('input', {
-                            className: 'wb-input',
-                            style: { flex: 1, borderColor: badName ? '#d33' : undefined },
-                            placeholder: '给它起个名（可不填，不能带竖线）',
-                            value: link.name,
-                            onChange: (ev) => setImportLinks((list) => list.map((it, j) => (j === i ? { ...it, name: ev.target.value } : it))),
-                          }),
-                          // 2026-11-25 用户指出：分组只覆盖文件、链接永远落当前组 → 这里给每条链接一个组
-                          h(WbDropdown, {
-                            value: link.group ?? '',
-                            title: '这条链接算进哪个组（与文件同一套分组）',
-                            options: [
-                              { value: '', label: '当前组' },
-                              ...(groupList ?? []).map((group) => ({ value: group.gid, label: `${group.gid} · ${group.name}` })),
-                            ],
-                            onPick: (next) => setImportLinks((list) => list.map((it, j) => (j === i ? { ...it, group: next } : it))),
-                          }),
-                          h(
-                            'button',
-                            {
-                              className: 'wb-btn',
-                              disabled: importLinks.length <= 1,
-                              onClick: () => setImportLinks((list) => list.filter((_, j) => j !== i)),
-                            },
-                            '删除',
-                          ),
-                          shortTag || duplicated || badName
-                            ? h(
-                                'div',
-                                { className: 'wb-hint', style: { flexBasis: '100%', margin: '-2px 0 0 2px' } },
-                                [
-                                  shortTag ? `短标签 ${shortTag}` : '',
-                                  duplicated ? `第 ${i + 1} 行与第 ${dupRow} 行重复（同一链接只登记一次）` : '',
-                                  badName ? `第 ${i + 1} 行的名字里有竖线 | / ｜，不能作为显示名` : '',
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · '),
-                              )
-                            : null,
-                        )
+                // 浮层内的提示位：拖到框外、读文件失败都在这里说一句（`notice` 画在面板正文里，被浮层盖住）
+                importHint ? h('div', { className: 'wb-warn', key: 'ihint' }, importHint) : null,
+                h(
+                  'span',
+                  { className: 'wb-hint', style: { margin: 0 } },
+                  '一个组块 = 组名 + 文件 + 链接：文件拖进虚线框（或点框选文件），链接写在框下面。',
+                ),
+                ...importGroups.map((group) =>
+                  h(
+                    'div',
+                    { className: 'wb-grp', key: `g${group.id}` },
+                    h(
+                      'div',
+                      { className: 'wb-grpHead' },
+                      h('input', {
+                        className: 'wb-input',
+                        style: { flex: 1, minWidth: 0 },
+                        placeholder: '组名（不填 = 落到当前组）',
+                        value: group.name,
+                        onChange: (ev) =>
+                          setImportGroups((list) => list.map((it) => (it.id === group.id ? { ...it, name: ev.target.value } : it))),
                       }),
                       h(
-                        'div',
-                        { className: 'wb-toolbar' },
-                        h('button', { className: 'wb-btn', onClick: () => setImportLinks((list) => [...list, { url: '', name: '', group: '' }]) }, '＋ 再加一条'),
-                        h(
-                          'span',
-                          { className: 'wb-hint', style: { margin: 0 } },
-                          '链接追加进 大肥鱼仓库/链接清单.txt（重复自动跳过），名字记在工作日志/链接名称.json，清单里就用这个名字显示。',
-                        ),
+                        'span',
+                        { className: 'wb-meta', style: { whiteSpace: 'nowrap' } },
+                        `${(group.files ?? []).length} 文件 · ${(group.links ?? []).filter((l) => String(l?.url ?? '').trim()).length} 链接`,
                       ),
-                    ]
-                  : [
                       h(
-                        'div',
-                        { className: 'wb-toolbar' },
-                        h('button', { className: 'wb-btn primary', onClick: () => addImportGroup() }, '＋ 创建分组'),
-                        h(
-                          'span',
-                          { className: 'wb-hint', style: { margin: 0 } },
-                          '点了之后它会置顶并变成名字输入框，下面多出一块拖入区；不填名字就按「新建语料组N」递次命名。',
-                        ),
+                        'button',
+                        {
+                          className: 'wb-btn',
+                          disabled: importGroups.length <= 1,
+                          onClick: () => setImportGroups((list) => list.filter((it) => it.id !== group.id)),
+                        },
+                        '删除组',
                       ),
-                      ...importGroups.map((group) =>
-                        h(
-                          'div',
-                          { className: 'wb-grp', key: `g${group.id}` },
-                          h(
+                    ),
+                    h(
+                      'div',
+                      {
+                        className: 'wb-drop',
+                        'data-wb-drop': true,
+                        'data-wb-group': String(group.id),
+                        onDragOver: (ev) => ev.preventDefault(),
+                        /**
+                         * 兜底：window 捕获段已经接管（事件被 stopPropagation，正常走不到这里）。
+                         * 万一走到了，按 defaultPrevented 判重，别把同一批文件加两遍。
+                         */
+                        onDrop: (ev) => {
+                          if (ev.defaultPrevented) return
+                          ev.preventDefault()
+                          void addFilesToGroup(group.id, ev.dataTransfer?.files)
+                        },
+                        onClick: () => {
+                          importTargetIdRef.current = group.id
+                          fileInputRef.current?.click()
+                        },
+                        title: '把文件拖进来，或点一下选择文件（单文件 ≤12MB）',
+                      },
+                      (group.files ?? []).length
+                        ? h(
                             'div',
-                            { className: 'wb-grpHead' },
-                            h('input', {
-                              className: 'wb-input',
-                              style: { flex: 1 },
-                              placeholder: '不填 = 未分组（落到当前组）',
-                              value: group.name,
-                              onChange: (ev) =>
-                                setImportGroups((list) => list.map((it) => (it.id === group.id ? { ...it, name: ev.target.value } : it))),
-                            }),
-                            h('span', { className: 'wb-meta' }, `${group.files.length} 个文件`),
-                            h(
-                              'button',
-                              {
-                                className: 'wb-btn',
-                                disabled: importGroups.length <= 1,
-                                onClick: () => setImportGroups((list) => list.filter((it) => it.id !== group.id)),
-                              },
-                              '删除组',
+                            { className: 'wb-fileList', style: { width: '100%' } },
+                            ...(group.files ?? []).map((f, i) =>
+                              h(
+                                'div',
+                                { className: 'wb-row', key: `${f.name}-${i}` },
+                                h('span', { className: 'wb-name' }, f.name),
+                                h('span', { className: 'wb-meta' }, fmtBytes(f.size ?? 0)),
+                                h(
+                                  'button',
+                                  {
+                                    className: 'wb-btn',
+                                    onClick: (ev) => {
+                                      ev.stopPropagation()
+                                      setImportGroups((list) =>
+                                        list.map((it) => (it.id === group.id ? { ...it, files: it.files.filter((_, j) => j !== i) } : it)),
+                                      )
+                                    },
+                                  },
+                                  '移除',
+                                ),
+                              ),
                             ),
+                          )
+                        : h('span', null, '把文件拖到这里（或点一下选择）—— 先列在这里，点「导入」才真正复制进工作区'),
+                    ),
+                    // 链接行：归属就是这一块，不再每条各带一个组下拉
+                    ...(group.links ?? []).map((link, i) => {
+                      // W-19(26c/26d/26e)：短标签、重名标红 + 指行号、名称含竖线拒收
+                      const urlText = String(link.url ?? '').trim()
+                      const shareMatch = /chat\.deepseek\.com\/share\/([A-Za-z0-9_-]+)/.exec(urlText)
+                      const shortTag = shareMatch ? `share/${shareMatch[1]}` : ''
+                      const badName = String(link.name ?? '').includes('|') || String(link.name ?? '').includes('｜')
+                      const rowNo = importRowOf.get(`${group.id}:${i}`) ?? i + 1
+                      const sameUrlRows = importUrlRows.get(urlText) ?? []
+                      const duplicated = Boolean(urlText) && sameUrlRows.length > 1
+                      // 指到**另一行**（自己那行指自己没意义）
+                      const dupRow = duplicated ? (sameUrlRows.find((n) => n !== rowNo) ?? rowNo) : 0
+                      /** 只改**本组第 i 行**，其它组同一位置的行不许动。 */
+                      const patchLink = (patch) =>
+                        setImportGroups((list) =>
+                          list.map((it) =>
+                            it.id === group.id ? { ...it, links: (it.links ?? []).map((row, j) => (j === i ? { ...row, ...patch } : row)) } : it,
                           ),
-                          h(
-                            'div',
-                            {
-                              className: 'wb-drop',
-                              onDragOver: (ev) => ev.preventDefault(),
-                              onDrop: (ev) => {
-                                ev.preventDefault()
-                                void addFilesToGroup(group.id, ev.dataTransfer?.files)
-                              },
-                              onClick: () => {
-                                importTargetIdRef.current = group.id
-                                fileInputRef.current?.click()
-                              },
-                              title: '把文件拖进来，或点一下选择文件（单文件 ≤12MB）',
-                            },
-                            group.files.length
-                              ? h(
-                                  'div',
-                                  { className: 'wb-fileList', style: { width: '100%' } },
-                                  ...group.files.map((f, i) =>
-                                    h(
-                                      'div',
-                                      { className: 'wb-row', key: `${f.name}-${i}` },
-                                      h('span', { className: 'wb-name' }, f.name),
-                                      h('span', { className: 'wb-meta' }, fmtBytes(f.size ?? 0)),
-                                      h(
-                                        'button',
-                                        {
-                                          className: 'wb-btn',
-                                          onClick: (ev) => {
-                                            ev.stopPropagation()
-                                            setImportGroups((list) =>
-                                              list.map((it) => (it.id === group.id ? { ...it, files: it.files.filter((_, j) => j !== i) } : it)),
-                                            )
-                                          },
-                                        },
-                                        '移除',
-                                      ),
-                                    ),
-                                  ),
-                                )
-                              : h('span', null, '把文件拖到这里（或点一下选择）—— 先列在这里，点「导入」才真正复制进工作区'),
-                          ),
+                        )
+                      return h(
+                        'div',
+                        { className: 'wb-row', key: `l${i}`, style: { gap: '6px', flexWrap: 'wrap' } },
+                        h('input', {
+                          className: 'wb-input',
+                          style: { flex: 2, borderColor: duplicated ? '#d33' : undefined },
+                          placeholder: 'https://…（一行一个链接；可整段粘贴，自动拆成多行）',
+                          value: link.url,
+                          onChange: (ev) => patchLink({ url: ev.target.value }),
+                          onPaste: (ev) => {
+                            // W-19(26b)：一行粘 3 条 → 自动拆 3 行
+                            const text = String(ev.clipboardData?.getData('text') ?? '')
+                            const lines = text
+                              .split(/\r?\n/)
+                              .map((line) => line.trim())
+                              .filter(Boolean)
+                            if (lines.length <= 1) return
+                            ev.preventDefault()
+                            setImportGroups((list) =>
+                              list.map((it) => {
+                                if (it.id !== group.id) return it
+                                const rows = (it.links ?? []).map((row, j) => (j === i ? { ...row, url: lines[0] } : row))
+                                for (const extra of lines.slice(1)) rows.push({ url: extra, name: '' })
+                                return { ...it, links: rows }
+                              }),
+                            )
+                          },
+                        }),
+                        h('input', {
+                          className: 'wb-input',
+                          style: { flex: 1, borderColor: badName ? '#d33' : undefined },
+                          placeholder: '给它起个名（可不填，不能带竖线）',
+                          value: link.name,
+                          onChange: (ev) => patchLink({ name: ev.target.value }),
+                        }),
+                        h(
+                          'button',
+                          {
+                            className: 'wb-btn',
+                            onClick: () =>
+                              setImportGroups((list) =>
+                                list.map((it) => (it.id === group.id ? { ...it, links: (it.links ?? []).filter((_, j) => j !== i) } : it)),
+                              ),
+                          },
+                          '删除',
                         ),
+                        shortTag || duplicated || badName
+                          ? h(
+                              'div',
+                              { className: 'wb-hint', style: { flexBasis: '100%', margin: '-2px 0 0 2px' } },
+                              [
+                                shortTag ? `短标签 ${shortTag}` : '',
+                                duplicated ? `第 ${rowNo} 行与第 ${dupRow} 行重复（同一链接只登记一次）` : '',
+                                badName ? `第 ${rowNo} 行的名字里有竖线 | / ｜，不能作为显示名` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · '),
+                            )
+                          : null,
+                      )
+                    }),
+                    h(
+                      'div',
+                      { className: 'wb-toolbar' },
+                      h(
+                        'button',
+                        {
+                          className: 'wb-btn',
+                          onClick: () =>
+                            setImportGroups((list) =>
+                              list.map((it) => (it.id === group.id ? { ...it, links: [...(it.links ?? []), { url: '', name: '' }] } : it)),
+                            ),
+                        },
+                        '＋ 加链接',
                       ),
-                    ],
+                    ),
+                  ),
+                ),
+                h(
+                  'span',
+                  { className: 'wb-hint', style: { margin: 0 } },
+                  '链接追加进 大肥鱼仓库/链接清单.txt（重复自动跳过），名字记在工作日志/链接名称.json；文件与链接都落在本组名下。',
+                ),
               ),
               h(
                 'div',
@@ -4627,7 +5301,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 h(
                   'span',
                   { className: 'wb-meta' },
-                  `待导入：${importGroups.reduce((n, g) => n + g.files.length, 0)} 个文件 · ${importLinks.filter((l) => l.url.trim()).length} 条链接`,
+                  `待导入：${importFileCount} 个文件 · ${importLinkCount} 条链接`,
                 ),
                 h('span', { style: { flex: 1 } }),
                 h('button', { className: 'wb-btn', onClick: () => setImportOpen(false) }, '取消'),
@@ -4636,14 +5310,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                   {
                     className: 'wb-btn primary',
                     // W-19：重名 / 名称带竖线时禁用导入并写明原因（不让人导一半再回滚）
-                    disabled:
-                      importBusy !== null ||
-                      importLinks.some((link) => {
-                        const url = String(link.url ?? '').trim()
-                        const badName = String(link.name ?? '').includes('|') || String(link.name ?? '').includes('｜')
-                        const duplicated = Boolean(url) && importLinks.filter((other) => String(other.url ?? '').trim() === url).length > 1
-                        return badName || duplicated
-                      }),
+                    disabled: importBusy !== null || importBlocked,
                     onClick: () => void submitImport(),
                   },
                   importBusy === 'import' ? '导入中…' : '导入',
@@ -4652,11 +5319,6 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             ),
           )
 
-      // ── ③ 产出（用户 2026-11-25 第 6 条：恢复原有形态 —— 三行入口） ──
-      //
-      // 「浏览」搬去顶部「世界书」页了（四个格 + 各自的组选择器），所以这一格只做**生产动作**：
-      //   世界书 / 思维导图 / 条目文档（与 AI文库 合并，只给快速打开窗口）。
-      // 高级功能没开时，对应行的「重新生成」置灰并写明去哪开。
       const mindmapOn2 = result.features?.mindmap === true
       const produce = (action, extra = {}) => async () => {
         const data = await run(action, extra)
@@ -4842,14 +5504,208 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             ),
           )
 
+      /**
+       * 新手引导浮层（2026-11-29）：一屏一步，「导入 → 面板介绍 → 设置介绍 → 开始使用」。
+       *
+       * 首次安装自动弹（见上面的 effect）；底部有"上一步 / 下一步 / 开始使用"，
+       * 顶栏「引导」按钮可随时重看 —— 引导最怕的是"看过一次就再也找不到了"。
+       */
+      const onboardStepSafe = Math.max(0, Math.min(ONBOARD_STEPS.length - 1, onboardStep))
+      const onboardCurrent = ONBOARD_STEPS[onboardStepSafe]
+      const onboardModal = !showOnboard
+        ? null
+        : h(
+            'div',
+            {
+              className: 'wb-overlay',
+              key: 'onboard',
+              onClick: (ev) => {
+                if (ev.target === ev.currentTarget) finishOnboard()
+              },
+            },
+            h(
+              'div',
+              { className: 'wb-modal', onClick: (ev) => ev.stopPropagation() },
+              h(
+                'div',
+                { className: 'wb-modalHead' },
+                h(
+                  'span',
+                  { className: 'wb-modalTitle' },
+                  `新手上路 · ${onboardStepSafe + 1}/${ONBOARD_STEPS.length} · ${onboardCurrent.title}`,
+                ),
+                h('span', { style: { flex: 1 } }),
+                h('button', { className: 'wb-btn', title: '不再显示（随时可从顶栏「引导」重开）', onClick: () => finishOnboard() }, '跳过 ✕'),
+              ),
+              h(
+                'div',
+                { className: 'wb-modalBody', key: 'onboardBody' },
+                /** 步骤条：四步一眼看全，当前高亮、走过的打勾；可点任一格直接跳过去 */
+                h(
+                  'div',
+                  { className: 'wb-stepBar', key: 'stepBar' },
+                  ...ONBOARD_STEPS.map((step, index) =>
+                    h(
+                      'span',
+                      {
+                        className: `wb-stepChip${index === onboardStepSafe ? ' on' : ''}${index < onboardStepSafe ? ' done' : ''}`,
+                        key: step.key,
+                        title: `跳到「${step.title}」`,
+                        onClick: () => setOnboardStep(index),
+                      },
+                      `${index < onboardStepSafe ? '✓ ' : `${index + 1} `}${step.title}`,
+                    ),
+                  ),
+                ),
+                h('p', { className: 'wb-onboardLead', key: 'lead' }, onboardCurrent.lead),
+                h(
+                  'ul',
+                  { className: 'wb-onboardList', key: 'list' },
+                  ...onboardCurrent.bullets.map((text, index) => h('li', { key: `b-${index}` }, text)),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'wb-modalFoot' },
+                h('span', { className: 'wb-meta' }, '首次安装只弹一次；顶栏「引导」可以重看'),
+                h('span', { style: { flex: 1 } }),
+                onboardStepSafe > 0
+                  ? h('button', { className: 'wb-btn', onClick: () => setOnboardStep(onboardStepSafe - 1) }, '上一步')
+                  : null,
+                onboardStepSafe < ONBOARD_STEPS.length - 1
+                  ? h('button', { className: 'wb-btn primary', onClick: () => setOnboardStep(onboardStepSafe + 1) }, '下一步')
+                  : h('button', { className: 'wb-btn primary', onClick: () => finishOnboard() }, '开始使用'),
+              ),
+            ),
+          )
+
+      /**
+       * 底部「其余分组」的胶囊：点一下把它展开到上面；它同时是**拖放目标**，
+       * 所以连展开都不用，直接把文件拖到胶囊上就能归到那一组。
+       */
+      const renderGroupChip = (group) => {
+        const isDropTarget = dragOverGid === group.gid
+        return h(
+          'button',
+          {
+            className: 'wb-dockChip',
+            key: `chip-${group.gid}`,
+            type: 'button',
+            title: `展开「${group.name}」（${group.entries.length} 份）；也可以把文件拖到这里直接归类`,
+            style: isDropTarget ? { outline: '2px dashed currentColor', outlineOffset: '2px' } : undefined,
+            onClick: () => setOpenGids((list) => [...list.filter((gid) => gid !== group.gid), group.gid]),
+            onDragOver: (ev) => {
+              if (!draggingId) return
+              ev.preventDefault()
+              if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move'
+              if (dragOverGid !== group.gid) setDragOverGid(group.gid)
+            },
+            onDragLeave: () => {
+              if (dragOverGid === group.gid) setDragOverGid(null)
+            },
+            onDrop: (ev) => {
+              const id = ev.dataTransfer?.getData('text/wb-entry') || draggingId
+              ev.preventDefault()
+              setDragOverGid(null)
+              setDraggingId(null)
+              if (id) void doRegroup({ moves: [{ id, gid: group.gid }] })
+            },
+          },
+          `组 ${group.gid} · ${group.name}（${group.entries.length}）`,
+        )
+      }
+
+      /**
+       * 待确认清单的**面板内浮动大页**（2026-11-30 用户定稿）。
+       *
+       * 为什么不是"在滚动流里贴底"：那样两个组同时展开时，先展开的仍会被挤出视野。
+       * 现在整块清单脱离载入区的滚动流 ——
+       *   · 上半 `.wb-sheetMain`：**已展开**的组（可互拖）；
+       *   · 下半 `.wb-sheetDock`：**其余分组**的胶囊，始终钉在面板底部，点一下即展开到上面；
+       *   · 胶囊本身也是拖放目标：把文件直接拖到还没展开的组上就能归类，连展开都省了。
+       * 载入区因此保持固定高度，不再被清单撑长。
+       */
+      const inventorySheet = !listOpen
+        ? null
+        : h(
+            'div',
+            { className: 'wb-sheet', key: 'invSheet', style: sheetTop > 0 ? { top: `${sheetTop}px` } : undefined },
+            h(
+              'div',
+              { className: 'wb-sheetHead' },
+              h('span', { className: 'wb-sheetTitle' }, '待确认清单'),
+              h('span', { className: 'wb-meta' }, `${invEntries.length} 项 · 已勾选 ${checkedSelectable}`),
+              h('span', { style: { flex: 1 } }),
+              h('button', { className: 'wb-btn', disabled: busy !== null, title: '回到载入区', onClick: () => setInventoryOpen(false) }, '收起 ✕'),
+              /*
+               * 「提交确认」不放在这里（2026-11-30 用户要求回退）：
+               * 它仍然是载入区那颗按钮 —— 清单开着时「生成清单」就地变成「提交确认」，
+               * 上方的载入区始终保持可见，按钮位置不会跟着大页跑。
+               */
+            ),
+            h(
+              'div',
+              { className: 'wb-sheetMain' },
+              expandedInvGroups.length > 0
+                ? expandedInvGroups.map((group) => renderGroupNode(group))
+                : h(
+                    'p',
+                    { className: 'wb-hint', style: { margin: '10px 2px' } },
+                    '还没有展开的组。点下面的胶囊展开一个 —— 展开的组占满上面这块，组之间可以直接互拖。',
+                  ),
+            ),
+            h(
+              'div',
+              { className: 'wb-sheetDock' },
+              h(
+                'div',
+                { className: 'wb-dockHead' },
+                h('span', { className: 'wb-meta' }, `其余分组（${collapsedInvGroups.length}）`),
+                h('span', { style: { flex: 1 } }),
+                h('input', {
+                  type: 'text',
+                  value: newGroupName,
+                  placeholder: '新组名…',
+                  title: '建一个组，再把条目拖到它上面',
+                  style: { flex: '0 1 150px', minWidth: '90px' },
+                  disabled: busy !== null || regroupBusy !== null,
+                  onChange: (ev) => setNewGroupName(ev.target.value),
+                  onKeyDown: (ev) => {
+                    if (ev.key === 'Enter' && newGroupName.trim()) void doRegroup({ createGroup: newGroupName })
+                  },
+                }),
+                h(
+                  'button',
+                  {
+                    className: 'wb-btn',
+                    type: 'button',
+                    disabled: !newGroupName.trim() || busy !== null || regroupBusy !== null,
+                    onClick: () => void doRegroup({ createGroup: newGroupName }),
+                  },
+                  regroupBusy === 'create' ? '建组中…' : '＋ 新建组',
+                ),
+              ),
+              collapsedInvGroups.length > 0
+                ? h('div', { className: 'wb-dockChips' }, ...collapsedInvGroups.map((group) => renderGroupChip(group)))
+                : h('p', { className: 'wb-hint' }, '所有组都展开了。'),
+            ),
+          )
+
+
       return h(
         'div',
         { className: 'wb-root', ref: rootRef },
         h('style', null, CSS),
         header,
-        h('div', { className: 'wb-body' }, notice ? h('div', { className: 'wb-warn', key: 'notice' }, notice) : null, zones),
+        h(
+          'div',
+          { className: 'wb-shell', ref: shellRef },
+          h('div', { className: listOpen ? 'wb-body wb-bodyNoScroll' : 'wb-body', ref: bodyScrollRef }, notice ? h('div', { className: 'wb-warn', key: 'notice' }, notice) : null, zones),
+          inventorySheet,
+        ),
         importModal,
         peakModal,
+        onboardModal,
       )
     }
 
@@ -4946,3 +5802,23 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
     }
   },
 })
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

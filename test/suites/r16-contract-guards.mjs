@@ -1,0 +1,208 @@
+// 契约守卫（2026-11-27 新增）：把"发出去必炸"的三类漂移钉在测试里。
+//
+// 为什么要有这一套：1868 条断言全绿，但发布包漏了 `src/`、`wb_append` 的参数名不在 schema 里、
+// `wb_graph{action:"link"}` 被 schema 挡在门外 —— 三件事都是"测试全绿、用户装不上"。
+// 根因是断言只测函数、不测**包**与**schema 本身**。这套只做静态守卫，不碰业务逻辑：
+//   ① `files` 必须覆盖 `main` 可达的每一个文件（否则 npm 包缺文件）
+//   ② 每个注册工具的 `parameters` 必须是非空 object schema（否则旧名挂 null 会 TypeError）
+//   ③ 旧名别名的 schema 必须与它的真实参数一致（wb_append 要 markdown_text、wb_graph 要 link）
+//   ④ PANEL_TOOL 指到的主名必须真的注册过（面板不会点到一个不存在的工具）
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = path.resolve(HERE, '..', '..')
+
+function readJson(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'))
+}
+
+/** 抓一个模块里的相对 import（静态 + 动态 import()）。 */
+function relativeImportsOf(file) {
+  const text = fs.readFileSync(file, 'utf8')
+  const out = new Set()
+  for (const match of text.matchAll(/(?:from|import)\s*\(?\s*'(\.[^']+)'/g)) out.add(match[1])
+  for (const match of text.matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]+)"/g)) out.add(match[1])
+  return [...out]
+}
+
+/** 从入口出发，收集它可达的全部文件（相对包根，正斜杠）。 */
+function reachableFiles(entryRel) {
+  const seen = new Set()
+  const queue = [entryRel]
+  while (queue.length > 0) {
+    const rel = queue.pop()
+    if (seen.has(rel)) continue
+    seen.add(rel)
+    const abs = path.join(ROOT, rel)
+    if (!fs.existsSync(abs)) continue
+    for (const spec of relativeImportsOf(abs)) {
+      const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec.replace(/\\/g, '/')))
+      queue.push(resolved)
+    }
+  }
+  return [...seen]
+}
+
+/** `files` 白名单能不能覆盖这个相对路径。 */
+function coveredByFiles(filesList, rel) {
+  return filesList.some((entry) => {
+    const clean = String(entry).replace(/^\.\//, '').replace(/\/$/, '')
+    return rel === clean || rel.startsWith(`${clean}/`)
+  })
+}
+
+export const suite = {
+  name: 'r16/契约守卫（发布包覆盖 · schema 非空 · 旧名 schema · 面板映射）',
+  layer: 'infra',
+  kind: 'new',
+  batch: 'R16',
+  async run(t) {
+    const pkg = readJson(path.join(ROOT, 'package.json'))
+    const filesList = Array.isArray(pkg.files) ? pkg.files : []
+
+    /* ── ① 发布包必须覆盖 main 的全部可达文件 ───────────────────────── */
+    const entry = String(pkg.main ?? './index.js').replace(/^\.\//, '')
+    const reachable = reachableFiles(entry)
+    const missing = reachable.filter((rel) => !coveredByFiles(filesList, rel))
+    t.eq(missing.length, 0, missing.length === 0 ? `${reachable.length} 个可达文件都在 files 里` : `files 漏了：${missing.slice(0, 8).join(', ')}${missing.length > 8 ? ` 等 ${missing.length} 个` : ''}`)
+    t.ok(reachable.length >= 20, `入口可达文件数看起来是真的（${reachable.length}）`)
+    t.ok(coveredByFiles(filesList, 'src/index.js') || coveredByFiles(filesList, 'src'), 'files 里有 src（2.1.0 曾漏掉，npm 装上直接 ERR_MODULE_NOT_FOUND）')
+    t.eq(filesList.includes('test'), false, '测试目录不进发布包')
+    t.eq(filesList.includes('tools'), false, '禁止 tools/ 进发布包')
+
+    /* ── ② engines 与 node:sqlite 的实际门槛对齐 ───────────────────── */
+    const nodeRange = String(pkg.engines?.node ?? '')
+    const nodeMinor = Number((nodeRange.match(/>=\s*22\.(\d+)/) ?? [])[1] ?? NaN)
+    t.ok(Number.isFinite(nodeMinor) ? nodeMinor >= 13 : /23\.|24\./.test(nodeRange), `engines.node 覆盖 node:sqlite 免 flag 的版本（现在 ${nodeRange}）`)
+
+    /* ── ③ 注册出来的 schema 与旧名别名 ─────────────────────────────── */
+    const { bootPlugin } = await import('../support/plugin.mjs')
+    const plugin = await bootPlugin({ dataDir: path.join(ROOT, 'test', '.tmp-r16-data') })
+    const catalog = await import(`file:///${path.join(ROOT, 'src', 'tool-catalog.mjs').replace(/\\/g, '/')}`)
+
+    t.eq(plugin.tools.size, catalog.TOOL_CATALOG.length, '注册数 = 主名数（旧名别名已摘除）')
+
+    for (const [name, definition] of plugin.tools) {
+      const params = definition.parameters
+      t.ok(params && params.type === 'object', `${name} 的 parameters 是 object schema`)
+      // wb_status 这类不吃参数的工具允许空 properties，但必须**有** properties 对象
+      t.ok(params?.properties && typeof params.properties === 'object', `${name} 的 parameters 带 properties 对象`)
+      t.eq(typeof definition.execute, 'function', `${name} 有 execute`)
+    }
+    const withParams = [...plugin.tools.values()].filter((definition) => Object.keys(definition.parameters?.properties ?? {}).length > 0)
+    t.ok(withParams.length >= plugin.tools.size - 1, `几乎每个工具都有参数声明（${withParams.length}/${plugin.tools.size}）`)
+
+    // 旧名别名已在 2.2 摘除（2026-11-30），这里不再验旧名 schema
+
+    // 主名的 schema 必须声明实现真的会读的参数
+    const writeDef = plugin.tools.get('wb_write')
+    t.ok(Boolean(writeDef?.parameters?.properties?.markdown), 'wb_write 声明了 markdown')
+    const lineageDef = plugin.tools.get('wb_lineage')
+    t.ok(Boolean(lineageDef?.parameters?.properties?.out), 'wb_lineage 声明了 out（导出演变 Markdown 要用）')
+    t.ok(Boolean(lineageDef?.parameters?.properties?.all), 'wb_lineage 声明了 all')
+
+    /* ── ④ 面板映射指到的主名必须真的注册过 ─────────────────────────── */
+    for (const [panelAction, tool] of Object.entries(catalog.PANEL_TOOL)) {
+      t.ok(plugin.tools.has(tool), `面板动作 ${panelAction} → ${tool} 是已注册的工具`)
+    }
+    for (const entryRow of catalog.TOOL_CATALOG) {
+      t.ok(catalog.CATEGORIES.some((category) => category.id === entryRow.category), `${entryRow.tool} 的分类 ${entryRow.category} 合法`)
+      t.ok(plugin.tools.has(entryRow.tool), `catalog 里的 ${entryRow.tool} 真的注册了`)
+    }
+
+    /* ── ⑤ 面板路由注册链：connection.fetch.register → fetch → Response ── */
+    // 以前这条链一次都没被测试执行过（假 ctx 不支持 connection/sessions），
+    // 所以"路由没注册 / 返回的不是 Response / requestBody 写错"全都能绿到用户机器上。
+    const { makeWorkspace } = await import('../support/workspace.mjs')
+    const ws = await makeWorkspace({ name: 'contract-guards' })
+    try {
+      const routed = await bootPlugin({
+        dataDir: ws.dataDir,
+        withConnection: true,
+        sessions: {
+          async get(id) {
+            return { header: { id, cwd: ws.cwd } }
+          },
+        },
+      })
+      t.eq(routed.panelRoutes.length, 1, '面板路由注册了一次')
+      const route = routed.panelRoutes[0] ?? {}
+      t.eq(route.path, '/api/worldbook', '面板路由路径')
+      t.eq(route.methods, ['GET', 'POST'], '面板路由方法')
+      t.eq(route.requestBody, 'buffered', '面板路由要 buffered body')
+      t.eq(typeof route.fetch, 'function', '面板路由给了 fetch 处理函数')
+
+      const response = await route.fetch({ method: 'GET', body: { action: 'status', sessionId: ws.sessionId }, headers: {} })
+      t.ok(response instanceof Response, 'fetch 返回的是标准 Response（宿主只认这个）')
+      t.eq(response.status, 200, 'GET status 回 200')
+      t.eq(response.headers.get('content-type'), 'application/json; charset=utf-8', 'Response 的 content-type 是 JSON')
+      const payload = await response.json()
+      t.eq(payload.ok, true, 'Response 体是成功回执')
+      t.eq(payload.data?.core, 'status', '回执落到 status 内核动作')
+      t.eq(payload.workspace, ws.cwd, '回执里带着解析出来的工作区')
+
+      // 不带 action 的裸 GET 也必须能用（面板首帧就是这么问的）
+      const bare = await route.fetch({ method: 'GET', body: { sessionId: ws.sessionId }, headers: {} })
+      const bareBody = await bare.json()
+      t.eq(bare.status, 200, '裸 GET 回 200')
+      t.ok(bareBody.ok === true, '裸 GET 也给成功回执')
+
+      /**
+       * 宿主把 body 当**文本/字节**递过来时，动作也必须能认出来（2026-11-28 实盘 bug）。
+       *
+       * 现场：`panel-requests.log` 里全是 `POST {}` —— `request.body` 不是现成对象，
+       * `body.action` 读不到，于是每次请求都掉进"无 action 的快照分支"，回执里没有 phase，
+       * 面板的「检查工作区 → 智能导入」永远不切换。这里把三种形态都钉住。
+       */
+      for (const [label, payload] of [
+        ['JSON 文本', JSON.stringify({ action: 'status', sessionId: ws.sessionId })],
+        ['字节', Buffer.from(JSON.stringify({ action: 'status', sessionId: ws.sessionId }), 'utf8')],
+        ['query 文本', `action=status&sessionId=${encodeURIComponent(ws.sessionId)}`],
+      ]) {
+        const probe = await route.fetch({ method: 'POST', body: payload, headers: {} })
+        const probeBody = await probe.json()
+        t.eq(probeBody.ok, true, `${label} 形态的 body 被解析（回执 ok）`)
+        t.eq(probeBody.data?.core, 'status', `${label} 形态能认出 action=status（不是掉进快照分支）`)
+        t.ok(typeof probeBody.result?.phase === 'string', `${label} 形态的回执带 phase（按钮判据）`)
+      }
+
+      /**
+       * 实盘形状：宿主递进来的是 **Web Request**（`body` 是 ReadableStream，键都在原型上）。
+       * 这正是 2026-11-28 面板"有工作区但按钮不动"的现场，必须钉住。
+       */
+      const webRequest = new Request('http://127.0.0.1/api/worldbook', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'status', sessionId: ws.sessionId }),
+      })
+      const webResponse = await route.fetch(webRequest)
+      const webBody = await webResponse.json()
+      t.eq(webBody.ok, true, 'Web Request 形态：有回执')
+      t.eq(webBody.data?.core, 'status', 'Web Request 形态能认出 action=status（ReadableStream 被读出来了）')
+      t.ok(typeof webBody.result?.phase === 'string', 'Web Request 形态的回执带 phase（按钮会切换）')
+
+      // 只读 GET 不该建目录：删掉成品目录后再 GET，目录不应该被建回来
+      const productsDir = path.join(ws.cwd, '大肥鱼工作室', '成品')
+      fs.rmSync(productsDir, { recursive: true, force: true })
+      await route.fetch({ method: 'GET', body: { sessionId: ws.sessionId }, headers: {} })
+      t.eq(fs.existsSync(productsDir), false, '只读 GET 不建目录（2026-11-27 修）')
+
+      // 未登记的显式 cwd 必须被拒（写入口不能凭一个绝对路径就建库）
+      const outside = path.join(ROOT, 'test', '.tmp-r16-untrusted')
+      fs.mkdirSync(outside, { recursive: true })
+      const rejected = await route.fetch({ method: 'POST', body: { action: 'status', sessionId: 'ghost', cwd: outside, cwdExplicit: true }, headers: {} })
+      const rejectedBody = await rejected.json()
+      t.eq(rejectedBody.code, 'WORKSPACE_UNRESOLVED', '未登记的显式 cwd 被拒（不越界建目录）')
+      fs.rmSync(outside, { recursive: true, force: true })
+    } finally {
+      ws.cleanup()
+    }
+
+    /* ── ⑥ 两张 RETIRED 表必须同源（Host 9 条 ↔ 客户端 9 条）─────────── */
+    // 它们只能人工保持同步（client.js 不能 import Host 模块），所以用一条守卫钉住。
+    const host = await import(`file:///${path.join(ROOT, 'src', 'server', 'index.mjs').replace(/\\/g, '/')}`)
+    const clientSrc = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+  },
+}

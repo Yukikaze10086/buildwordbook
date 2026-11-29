@@ -1,7 +1,6 @@
 // 分片追加（施工 §9.4）：每片 ≤2000 字，抗反代截断。
-//
-// 语义：把一段 markdown 追加到条目末尾（或 anchor 处的字段末尾），
-// 然后**走同一条写序**（commitEntry），所以租约/baseRev/台账/投影一个都不少。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-append
+
 import { outlineOf, sliceLines } from './outline.mjs'
 import { resolveOrThrow } from './resolve.mjs'
 import { commitEntry, MAX_APPEND_CHARS } from './write.mjs'
@@ -12,9 +11,15 @@ import fs from 'node:fs'
 /**
  * @returns {{sid, rev, lines, resumeFrom?}}
  */
-export function appendText(context, { sid = null, name = null, category = null, subPath = null, markdown_text, anchor = null, baseRev = null, reason } = {}) {
-  const body = String(markdown_text ?? '')
-  if (!body.trim()) throw wbError(CODES.INVALID_CONTENT, 'markdown_text 是空的。', { hint: '至少要有一行内容。' })
+export function appendText(context, { sid = null, name = null, category = null, subPath = null, markdown_text, markdown, anchor = null, baseRev = null, reason } = {}) {
+  // `markdown_text` 是 2.0/wb_append 的旧名；`markdown` 是 2.1 主名（wb_write{action:"append"} 的 schema 只声明了它）。
+  // 两个都收：schema 声明的那个必须能跑通，否则"照 schema 调用必失败"。
+  const body = String(markdown_text ?? markdown ?? '')
+  if (!body.trim()) {
+    throw wbError(CODES.INVALID_CONTENT, 'append 没有内容：要带 markdown（追加的正文）。', {
+      hint: 'wb_write{action:"append", sid, markdown:"…", reason:"…"}；旧名 wb_append 用 markdown_text 也认。',
+    })
+  }
   if (body.length > MAX_APPEND_CHARS) {
     const parts = Math.ceil(body.length / MAX_APPEND_CHARS)
     throw wbError(CODES.TOO_LARGE, `这一片 ${body.length} 字，超过单片上限 ${MAX_APPEND_CHARS}。`, {

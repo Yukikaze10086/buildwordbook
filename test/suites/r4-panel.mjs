@@ -475,7 +475,8 @@ export const suite = {
 
         const read = await post({ action: 'read', sid: created.body.data.sid })
         t.eq(read.body.ok, true, 'read 成功')
-        t.match(read.body.data.markdown, /^<!-- 天使 · /, 'read 带水印（与工具同源）')
+        t.match(read.body.data.watermark, /^<!-- 天使 · /, 'read 回 watermark 字段（与工具同源）')
+    t.eq(String(read.body.data.markdown).startsWith('<!--'), false, 'read 的 markdown 是干净正文（水印不再混进正文）')
 
         const noRev = await post({ action: 'write', mode: 'update', sid: created.body.data.sid, markdown: docText({ title: '天使', detail: 'x' }), reason: '缺 baseRev' })
         t.eq(noRev.body.code, 'REV_CONFLICT', '面板同样强制 baseRev（与工具同源）')
@@ -869,14 +870,31 @@ export const suite = {
         return out.join(' ')
       }
 
-      /* ① 五张卡，顺序：提示词 → 基础设置 → 高级设置 → 面板设置 → 普通设置 */
+      /* ① 四张卡，顺序：提示词 → 基础设置 → 高级设置 → 面板设置
+         （2026-11-28 用户定版：能力开关 / 维护仓库 / 诊断信息 收进「面板设置」做二级子页） */
       const cards = details.filter((node) => /(^|\s)card(\s|$)/.test(cls(node)))
-      t.eq(cards.length, 5, `五张设置卡（实际 ${cards.length}）`)
+      t.eq(cards.length, 4, `四张设置卡（实际 ${cards.length}）`)
+      const cardTitles = cards.map((card) => text(card).slice(0, 12))
+      const expectedTitles = ['提示词', '基础设置', '高级设置', '面板设置']
       t.eq(
-        cards.map((card) => text(card).slice(0, 60)),
-        ['提示词', '基础设置', '高级设置', '面板设置', '普通设置'].map((title) => text(cards.find((card) => text(card).startsWith(title))).slice(0, 60)),
-        '卡片顺序固定（提示词 → 基础设置 → 高级设置 → 面板设置 → 普通设置）',
+        cardTitles.map((title) => expectedTitles.findIndex((prefix) => title.startsWith(prefix))),
+        expectedTitles.map((_, index) => index),
+        `卡片顺序固定（实际 ${cardTitles.join(' | ')}）`,
       )
+
+      /* ①b 面板设置里三个二级子页：默认折叠、名字对得上 */
+      const panelCard = cards.find((card) => text(card).slice(0, 12).startsWith('面板设置'))
+      t.ok(Boolean(panelCard), '找得到「面板设置」卡')
+      if (panelCard) {
+        const bodyNode = (panelCard.children ?? []).find((kid) => /wb-ddBody/.test(cls(kid)))
+        const subFolds = (bodyNode?.children ?? []).filter((kid) => kid && kid.type === 'details')
+        t.eq(subFolds.length, 3, `面板设置里有 3 个二级子页（实际 ${subFolds.length}）`)
+        const subTitles = subFolds.map((node) => text(node).slice(0, 8))
+        for (const want of ['能力开关', '维护仓库', '诊断信息']) {
+          t.ok(subTitles.some((title) => title.startsWith(want)), `二级子页里有「${want}」（实际 ${subTitles.join(' | ')}）`)
+        }
+        t.eq(subFolds.every((node) => node.props?.open !== true), true, '三个二级子页默认折叠')
+      }
       for (const card of cards) {
         const kids = (card.children ?? []).filter(Boolean)
         t.ok(kids.some((kid) => kid.type === 'summary' && cls(kid) === 'wb-ddHead'), '卡片头是 .wb-ddHead')

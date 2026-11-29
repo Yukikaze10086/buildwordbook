@@ -1,8 +1,6 @@
 // 主体（会话）与组绑定表。
-//
-// **绑定不能存在工作区里**（P0-4 / 禁止事项 17）：agent 对 `设定条目/` 有写权，
-// 把 `绑定.json` 放工作区等于让它自己改绑定。所以绑定落**插件数据目录**
-// （`ctx.dataDir/bindings.json`），进程内缓存为准，只有面板「显式绑定」才能写。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-subject
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { wbError, CODES } from './envelope.mjs'
@@ -57,10 +55,6 @@ export function unbindSession(dataDir, sessionId) {
   delete map[sessionId]
   saveRaw(dataDir, map)
   return true
-}
-
-export function resetBindingsCache() {
-  CACHE.clear()
 }
 
 /**

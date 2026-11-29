@@ -1,17 +1,6 @@
-/**
- * 把 bundle 自带的 `skills/` 目录注册成技能 provider。
- *
- * 为什么要自己写：DSH 的技能目录扫描来自 `dsh-skill-filesystem` 的默认根，
- * 装到 profile 里的 bundle 不在其中，所以自带的 SKILL.md 不会被发现。
- * 技能服务本身允许插件注册 provider（`ctx.skills.registerProvider`），
- * 这里就实现最小可用的一个——只读、静态、无监听。
- *
- * 契约来自 dsh-skill / dsh-skill-filesystem 的实现：
- *   provider = { name, list(options), get(candidate, options) }
- *   candidate = { name, description, invocation?, whenToUse?, source, rank, provider, path?, locator }
- *   definition = { name, description, invocation, source, provider, content, whenToUse?, path?, resourceBase? }
- * 其中 invocation 若给出必须是 { modelInvocable: boolean, userInvocable: boolean }。
- */
+// * 把 bundle 自带的 `skills/` 目录注册成技能 provider。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-skill-provider
+
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -138,14 +127,5 @@ export function makeBundledSkillProvider({ skillRoot, providerName = 'worldbook-
         content: body,
       })
     },
-  }
-}
-
-/** provider 的校验口径（供测试复用，与 dsh-skill 的 validateCandidate/validateDefinition 对齐） */
-export function describeCandidateContract() {
-  return {
-    namePattern: SKILL_NAME,
-    requiredCandidate: ['name', 'description', 'source', 'rank', 'provider'],
-    requiredDefinition: ['name', 'description', 'invocation', 'source', 'provider', 'content'],
   }
 }

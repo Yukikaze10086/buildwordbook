@@ -1,7 +1,6 @@
 // reset：**只删索引与关系**，永不删台账（禁止事项 5 / D-2）。
-//
-// 验收 12 就是抓这个：`reset` 之后台账 / 变体 / 来源事件 / import_issues 的条数必须**一条不变**。
-// 所以这个文件里出现 `DELETE FROM revisions` 就是 bug——测试里有一条正则守着。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-store-reset
+
 import { storeCounts } from './dao.mjs'
 
 export function resetStore(db, { groupId = null } = {}) {

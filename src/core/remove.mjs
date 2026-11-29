@@ -1,7 +1,6 @@
 // 软删（wb_delete）：进 `工作区/草稿/.已删/{组}/`，可恢复。
-//
-// A-21 的坑：回收站**绝不能**放在 `设定条目/` 里——下次对账会把它当新条目复活。
-// 所以固定落在 `草稿/.已删/`（扫描根之外）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-remove
+
 import fs from 'node:fs'
 import path from 'node:path'
 import * as dao from '../store/dao.mjs'
@@ -9,6 +8,7 @@ import { withWriteTx } from '../store/tx.mjs'
 import { appendRevision } from '../store/ledger.mjs'
 import { resolveOrThrow } from './resolve.mjs'
 import { displayId, assertInside } from './identity.mjs'
+import { normalizeCategory } from '../categories.mjs'
 import { wbError, CODES, warn } from './envelope.mjs'
 import { nowIso } from './fault.mjs'
 import { relPath } from './context.mjs'
@@ -58,7 +58,7 @@ export function deleteEntry(context, { sid = null, name = null, category = null,
   const result = withWriteTx(db, () => {
     if (hard) {
       // 硬删：先删关系（FK CASCADE 也会删），再删行
-      db.prepare('DELETE FROM entries WHERE sid=?').run(row.sid)
+      dao.hardDeleteEntry(db, row.sid)
     } else {
       dao.softDeleteEntry(db, row.sid, at)
     }
@@ -101,11 +101,31 @@ export function restoreEntry(context, { sid = null, name = null, category = null
   if (!db) throw wbError(CODES.INTERNAL_ERROR, '恢复需要库：请以读写模式打开工作区。')
   const groupId = context.groupId
 
+  /**
+   * category 与其它工具同一个口径（P1-5）：以前拿 `category_code`（2 位码）跟中文名/分类 id 比，
+   * 只要给了 category 就永远匹配不上，恢复只能靠 sid。这里改走 normalizeCategory；
+   * subPath 一并接住——同名条目删在不同子路径时，只靠 name 会认错一条。
+   */
+  const categoryId = normalizeCategory(category)
+  if (category && !categoryId) {
+    throw wbError(CODES.INVALID_CONTENT, `分类不合法：${category}`, {
+      hint: '合法分类 id 或中文名：world/世界观、geography/世界地理、species/种族与生命、organization/组织与势力、artifact/器物与技术、history/历史与事件、other/其他。',
+    })
+  }
+  const sectionPath = (subPath ?? []).filter(Boolean).join('｜')
+
   let row = null
   if (sid) row = dao.getEntryBySid(db, sid)
   if (!row && name) {
     const rows = dao.listEntries(db, { groupId, includeDeleted: true })
-    row = rows.find((item) => item.deleted_at && item.name === String(name).trim() && (!category || item.category_code === category)) ?? null
+    row =
+      rows.find(
+        (item) =>
+          item.deleted_at &&
+          item.name === String(name).trim() &&
+          (!categoryId || item.category_id === categoryId) &&
+          (!sectionPath || item.section_path === sectionPath),
+      ) ?? null
   }
   if (!row) {
     const deleted = dao.listEntries(db, { groupId, includeDeleted: true }).filter((item) => item.deleted_at)
@@ -172,6 +192,8 @@ export function restoreEntry(context, { sid = null, name = null, category = null
     rev: result.rev,
     restoredFrom: relPath(context, found),
     file: row.file,
-    warnings: [],
+    // 软删时 trg_entries_softdelete_cascade 已经把这条目的边删干净了，恢复只能找回正文（P1-22）
+    relationsRestored: 0,
+    warnings: [warn('RELATIONS_LOST', '软删时关系边已被清空，恢复后需要重新建边。')],
   }
 }

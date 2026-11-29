@@ -1,31 +1,6 @@
-/**
- * 条目文档 —— 解析与校验（条目文档方案 v3 §2 / §3 / §4 / §5）。
- *
- * 条目文档是**权威源本体**：`大肥鱼工作室/工作区/设定条目/` 里一个文件就是一条设定，
- * agent 维护，脚本只做确定性的解析与校验（零 token）。
- * （v1.9 索引化后，读路径**恒从这些 txt 读**；`工作区/设定条目.db` 只是「哪个文件、第几行」的索引 + 台账。）
- *
- * 文件名即分类：
- *   `{大分类}｜{子分类}｜…｜{条目名}.txt`
- *   分隔符是**全角竖线** U+FF5C —— 半角 `|` 是 Windows 非法字符，永远不会撞车；
- *   `-` / `_` 在真实语料里到处都是（`天使-附件.txt`），用了立刻歧义。
- *
- * 文件内容（父子两级同一套字段，见 §14 的定稿写法）：
- *
- *   # 天使
- *   简介：…
- *   详情：…
- *   用户原文：
- *   大肥鱼仓库/天使.txt
- *   > 天使族的羽翼在情绪激动时才会完全展开。
- *   AI 补充：
- *   整理：把散落的描述统一成「显形程度随情绪变化」，未引入新机制。
- *   ## 生理结构
- *   简介：…
- *
- * 溯源判定（§4）：`用户原文：` 里的定位符拿路径去查**已确认来源清单**的 role，
- * 判定依据从「消息级」放宽到「来源级 + 行区间」——权威性保证没丢，人手却能核对。
- */
+﻿// * 条目文档 —— 解析与校验（条目文档方案 v3 §2 / §3 / §4 / §5）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-shortdoc
+
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -69,10 +44,8 @@ export function categoryById(id) {
 }
 
 /** 条目文档的字段名（父子两级同一套）。`来源：` 是 `用户原文：` 的历史写法，一并接受。 */
-export const FIELD_NAMES = Object.freeze(['简介', '详情', '用户原文', '来源', 'AI 补充'])
-
 /** 字段起点行。`来源：` 是 `用户原文：` 的历史写法（归一时会改名）。 */
-export const FIELD_RE = /^(简介|详情|用户原文|来源|AI\s?补充)\s*[：:]\s*(.*)$/
+export const FIELD_RE = /^(简介|详情|用户原文|来源|AI\s?补充|未收录)\s*[：:]\s*(.*)$/
 
 /**
  * 子条目的**提示**阈值（不是上限）。
@@ -198,7 +171,7 @@ export function parseBody(text, { fileName = '' } = {}) {
     const block = {
       title,
       line: lineNo,
-      fields: { 简介: [], 详情: [], 用户原文: [], AI补充: [] },
+      fields: { 简介: [], 详情: [], 用户原文: [], AI补充: [], 未收录: [] },
       stray: [],
     }
     return block
@@ -288,6 +261,8 @@ export function parseBody(text, { fileName = '' } = {}) {
       detail: fields['详情'].join('\n').trim(),
       sourceBlock: fields['用户原文'].join('\n').trim(),
       aiBlock: fields['AI补充'].join('\n').trim(),
+      /** 改写/省略申报：有内容就说明这条条目动过原文的哪些部分 */
+      omission: fields['未收录'].join('\n').trim(),
     }
   }
 
@@ -382,7 +357,8 @@ function normPathKey(p) {
 /**
  * 建一个定位符解析器：拿路径去查**已确认来源清单**的 role（§4 的判定方式）。
  *
- * 清单来自 `worldbook.sources.json`（`src/manifest.mjs` 的 buildStarterManifest）。
+ * 清单来自 `worldbook.sources.json`（2.0 的 `src/manifest.mjs#buildStarterManifest` 生成；那个模块 2.1 已丢弃，
+ * 现在由 `panel/pipeline.mjs` 的扫描/确认流程写同一份文件）。
  * 清单缺失时不假装能判：返回 `unjudged`，由调用方给出告警 —— 这比默认「用户侧」安全。
  *
  * @param {{manifest?: object|null, cwd: string, repoDir: string}} args
@@ -628,6 +604,7 @@ export function validateShortdoc({ file, text, resolver, fileName } = {}) {
       sources: r.sources,
       quotes: r.quotes,
       aiSupplement: r.aiSupplement,
+      ...(c.omission ? { omission: c.omission } : {}),
     })
   }
 
@@ -650,6 +627,7 @@ export function validateShortdoc({ file, text, resolver, fileName } = {}) {
     sources: head.sources,
     quotes: head.quotes,
     aiSupplement: head.aiSupplement,
+    ...(body.head.omission ? { omission: body.head.omission } : {}),
     children,
   }
 
@@ -782,3 +760,6 @@ export function renderScanReport(scan) {
   if (scan.warnings.length > 20) lines.push(`…另有 ${scan.warnings.length - 20} 项提醒`)
   return lines.join('\n')
 }
+
+
+

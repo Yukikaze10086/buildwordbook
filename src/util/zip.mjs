@@ -1,12 +1,6 @@
-/**
- * 极简 ZIP 读取器（只读，不写）。
- *
- * 为什么不用第三方库：DSH 导出 ZIP 与 .docx 都是 ZIP，而 Node 没有内置解压。
- * 只需中央目录 + stored/deflate 两种方法，自己实现约百行，避免给插件引入依赖
- * （bundle 声明“无依赖”才最稳）。
- *
- * 不支持 ZIP64：遇到时明确报错，而不是静默读出错数据。
- */
+// * 极简 ZIP 读取器（只读，不写）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-util-zip
+
 import fs from 'node:fs'
 import zlib from 'node:zlib'
 
@@ -99,14 +93,4 @@ function readEntry(buf, localOffset, compressedSize, size, method, name) {
 /** 按名取一个条目（支持精确匹配与后缀匹配） */
 export function zipEntry(readZipResult, name) {
   return readZipResult.find((e) => e.name === name) ?? readZipResult.find((e) => e.name.endsWith(`/${name}`))
-}
-
-/** 便捷入口：直接读文件 */
-export function readZipFile(path) {
-  return readZip(fs.readFileSync(path))
-}
-
-/** 列出条目名，便于诊断 */
-export function listZipEntries(buf) {
-  return readZip(buf).map((e) => ({ name: e.name, size: e.size, method: e.method }))
 }

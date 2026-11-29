@@ -1,14 +1,6 @@
-/**
- * 条目文档 → worldbook.json（条目文档方案 §6 / §13 / §14）。
- *
- * 这一层是**零 token 的机械兜底 + 派生**，不做语义融合：
- *   · 同名多篇 → 脚本**检出**并按完善度选主体，其余并列（真正的融合由 agent 在阶段②写）
- *   · 别名表 `别名.json` → 异名同一**只读表，不猜**
- *   · 全库提词 → 某条目名在其他条目文档正文里被提到，原样收进来
- *   · 来源去重、跨文件 key 冲突消解
- *
- * 产出直接喂给 `src/render/html.mjs`（与四段式共用同一份渲染器与同一个模板）。
- */
+﻿// * 条目文档 → worldbook.json（条目文档方案 §6 / §13 / §14）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-docs-to-worldbook
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { CATEGORIES, CATEGORY_IDS, SEPARATOR, categoryById } from './shortdoc.mjs'
@@ -149,6 +141,10 @@ function fuseDocs(list, { mentions = [] } = {}) {
     children: [...childrenByTitle.values()],
   }
 
+  // 改写/省略申报：只在真的申报了才挂这个键（空字符串会让既有产物的 JSON 多一个空字段，破坏等价性）
+  const omissionText = sorted.map((d) => String(d.omission ?? '').trim()).filter(Boolean).join(' | ')
+  if (omissionText) entry.omission = omissionText
+
   if (others.length > 0) {
     entry.fusion = {
       versions: sorted.length,
@@ -252,38 +248,4 @@ export function buildWorldbookFromDocs({ docs, scan = null } = {}, { title = '�
   return { worldbook, warnings, stats }
 }
 
-/**
- * 写一份条目文档样例（给 agent / 用户当模板抄）。
- * 内容是**格式示范**，不是任何真实设定。
- */
-export function shortdocSample() {
-  return [
-    `# 天使`,
-    ``,
-    `简介：以光为介质、以羽翼与光环为显形特征的血统。`,
-    ``,
-    `详情：天使的显形不完全由意志控制，情绪状态会直接改变显形程度。`,
-    ``,
-    `用户原文：`,
-    `大肥鱼仓库/投递/天使.txt`,
-    `> 天使族的羽翼在情绪激动时才会完全展开。`,
-    ``,
-    `AI 补充：`,
-    `整理：把用户散落的描述统一成「显形程度随情绪变化」，未引入新机制。`,
-    ``,
-    `## 生理结构`,
-    ``,
-    `简介：身体构造与生殖周期。`,
-    ``,
-    `详情：排卵周期与情绪状态耦合，因此周期长度因人而异。`,
-    ``,
-    `用户原文：`,
-    `大肥鱼仓库/投递/天使-附件.txt #435-582`,
-    ``,
-  ].join('\n')
-}
 
-/** 条目文档样例的合法文件名。 */
-export function shortdocSampleName() {
-  return `世界观${SEPARATOR}种族${SEPARATOR}天使.txt`
-}

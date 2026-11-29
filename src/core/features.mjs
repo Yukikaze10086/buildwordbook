@@ -1,9 +1,6 @@
 // 功能开关（施工 §7）：`工作区/工作日志/features.json`，启动读一次。
-//
-// 默认：read/search/write/delete/append/export 开（基础功能）；mindmap/graph/evolution/validate 关（高级功能）。
-// 关着调用 → FEATURE_DISABLED + hint 指"先开哪个"。
-// 写入者（A-24）：面板的开关动作与 `features.json` 手改都生效——这里**每次读盘**，
-// 不做长缓存，代价是每个工具入口读一个几百字节的文件。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-features
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { wbError, CODES } from './envelope.mjs'
@@ -54,7 +51,7 @@ export function assertFeature(featuresFile, name, { extraOk = true, extraHint = 
   if (!features[name]) {
     const on = FEATURE_ORDER.filter((k) => features[k])
     throw wbError(CODES.FEATURE_DISABLED, `能力「${name}」当前是关闭的。`, {
-      hint: `把 features.json 里的 "${name}" 改成 true（或在面板里打开），当前已开：${on.join(', ')}。`,
+      hint: `把 features.json 里的 "${name}" 改成 true（或在面板『设置 → 面板设置 → 能力开关 · 本工作区』里打开），当前已开：${on.join(', ')}。`,
       data: { feature: name, features },
     })
   }

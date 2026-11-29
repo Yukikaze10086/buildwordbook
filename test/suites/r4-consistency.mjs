@@ -186,7 +186,7 @@ export const suite = {
         })
         t.eq(missing.code, 'NOT_FOUND', 'W-14 变体不存在 → NOT_FOUND')
 
-        const evo = await call(plugin, ws, 'wb_evolution', { sid })
+        const evo = await call(plugin, ws, 'wb_lineage', { sid })
         t.eq(evo.ok, true, 'W-14 时间线可生成')
         t.ok(
           evo.data.timeline.some((item) => String(item.source).includes('rejected')),

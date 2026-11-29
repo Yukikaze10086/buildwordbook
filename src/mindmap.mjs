@@ -1,9 +1,6 @@
-/**
- * 思维导图 —— 读条目文档的抬头（分类 + 条目名）生成**竖版**自包含 HTML。
- *
- * 零 token：只用文件名解析出来的分类路径与条目名，不读正文、不做语义判断。
- * 产物自带目录树与搜索，单文件、离线可开，可直接分享。
- */
+// * 思维导图 —— 读条目文档的抬头（分类 + 条目名）生成**竖版**自包含 HTML。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-mindmap
+
 import { CATEGORIES, SEPARATOR } from './shortdoc.mjs'
 
 function esc(s) {
@@ -74,7 +71,8 @@ export function renderMindmapHtml(worldbook, { title } = {}) {
 </div>`,
         )
         .join('')
-      return `<section class="cat" data-cat="${esc(cat.id)}">
+      // id 必须和顶部导航的 href="#…" 用同一个 anchorId，否则目录里的链接点了没反应（P1-25）
+      return `<section class="cat" id="${esc(anchorId('cat', cat.id))}" data-cat="${esc(cat.id)}">
   <div class="catHead"><span>${esc(cat.name)}</span><span class="n">${n} 条</span></div>
   ${secs}
 </section>`
@@ -229,4 +227,3 @@ export function renderMindmapJson(worldbook, { title } = {}) {
 
 /** 导图里条目锚点（与 worldbook.html 无关，仅供页内跳转）。 */
 export { anchorId as mindmapAnchorId, SEPARATOR as MINDMAP_SEPARATOR }
-

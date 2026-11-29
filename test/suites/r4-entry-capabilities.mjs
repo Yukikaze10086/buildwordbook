@@ -167,25 +167,25 @@ export const suite = {
         })
         t.eq(updated.ok, true, 'W-08 写了两版')
 
-        const history = await call(plugin, ws, 'wb_evolution', { action: 'history', sid: created.data.sid })
+        const history = await call(plugin, ws, 'wb_lineage', { action: 'history', sid: created.data.sid })
         t.eq(history.ok, true, 'W-08 history 可读')
         t.ok(history.data.total >= 2, 'W-08 列出至少 2 条修订')
         t.eq(history.data.revisions[0].reason !== undefined, true, 'W-08 每条带 reason')
         t.ok(history.data.revisions.every((rev) => rev.rev && rev.at), 'W-08 每条带 rev 与 at')
 
         const firstRev = history.data.revisions.at(-1).rev
-        const detail = await call(plugin, ws, 'wb_evolution', { action: 'revision', sid: created.data.sid, rev: firstRev })
+        const detail = await call(plugin, ws, 'wb_lineage', { action: 'revision', sid: created.data.sid, rev: firstRev })
         t.eq(detail.ok, true, 'W-08 revision 可读')
         t.includes(detail.data.revision.after, '第一版。', 'W-08 拿到那一版全文')
         t.eq(detail.data.revision.reason, '第一版', 'W-08 带原因')
 
-        const noRev = await call(plugin, ws, 'wb_evolution', { action: 'revision', sid: created.data.sid })
+        const noRev = await call(plugin, ws, 'wb_lineage', { action: 'revision', sid: created.data.sid })
         t.eq(noRev.code, 'INVALID_CONTENT', 'W-08 不给 rev 时明确报错')
-        const badRev = await call(plugin, ws, 'wb_evolution', { action: 'revision', sid: created.data.sid, rev: 99999 })
+        const badRev = await call(plugin, ws, 'wb_lineage', { action: 'revision', sid: created.data.sid, rev: 99999 })
         t.eq(badRev.code, 'NOT_FOUND', 'W-08 不存在的 rev → NOT_FOUND')
 
         // 时间线本身仍然可用（action 不传时走老路径）
-        const timeline = await call(plugin, ws, 'wb_evolution', { sid: created.data.sid })
+        const timeline = await call(plugin, ws, 'wb_lineage', { sid: created.data.sid })
         t.eq(timeline.ok, true, 'W-08 不传 action 仍出时间线')
       } finally {
         closeAllStores()

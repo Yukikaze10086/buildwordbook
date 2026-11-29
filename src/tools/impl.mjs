@@ -1,11 +1,6 @@
-// 工具实现（**单一出口**）：wb_* 工具与面板通道都从这里进。
-//
-// 为什么要有这一层：
-//   · 用户要求"面板需要的操作直接调 wb 工具，而不是另写一个方法" —— 那就必须有一个
-//     与宿主无关的调用点：面板拿到 context 后调 `invokeTool(context, 'wb_read', args)`，
-//     工具注册也用同一张表；两边不可能再各写一份。
-//   • 旧工具名（wb_export / wb_mindmap / wb_graph / wb_evolution / wb_append）保留为**别名**，
-//     由 `resolveToolName()` 归一到新名字 —— 迁移期不断人，但只有一个实现。
+﻿// 工具实现（**单一出口**）：wb_* 工具与面板通道都从这里进。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-tools-impl
+
 import { readEntry } from '../core/read.mjs'
 import { searchEntries, escalationFor, resetEscalation } from '../core/search.mjs'
 import { commitEntry, moveEntry, moveEntries, mergeEntries } from '../core/write.mjs'
@@ -16,13 +11,15 @@ import { queryGraph, linkRelation, unlinkRelation, graphStats, recomputeMentions
 import { evolutionTimeline, revisionHistory, revisionDetail, exportEvolutionMarkdown } from '../core/evolution.mjs'
 import { validateWorldbook } from '../core/validate.mjs'
 import { groupOptions, createGroup, renameGroup, archiveGroupWithEntries, ensureGroupDirsFor, DEFAULT_GROUP } from '../core/groups.mjs'
-import { listSources, checkSource } from '../core/sources.mjs'
+import { listSources, checkSource, sourceText } from '../core/sources.mjs'
 import { listCatalog } from '../core/list.mjs'
 import { buildBrief } from '../core/brief.mjs'
 import { workspaceStatus } from '../core/status.mjs'
 import { draftWrite, draftRead } from '../core/drafts.mjs'
 import { wbError, CODES } from '../core/envelope.mjs'
+import { assertFeature } from '../core/features.mjs'
 import { resolveOrThrow } from '../core/resolve.mjs'
+import { displayId } from '../core/identity.mjs'
 import * as dao from '../store/dao.mjs'
 
 /* ───────────────────────── 读 ───────────────────────── */
@@ -50,7 +47,12 @@ const search = (context, args) => {
   return result
 }
 const list = (context, args) => listCatalog(context, args)
-const sources = (context, args) => (String(args?.action ?? 'list') === 'check' ? checkSource(context, { path: args?.path ?? null }) : listSources(context, { limit: args?.limit }))
+const sources = (context, args) => {
+  const action = String(args?.action ?? 'list')
+  if (action === 'check') return checkSource(context, { path: args?.path ?? null })
+  if (action === 'text') return sourceText(context, { path: args?.path ?? null, from: args?.from ?? null, to: args?.to ?? null, maxChars: args?.maxChars })
+  return listSources(context, { limit: args?.limit })
+}
 const lineage = (context, args) => {
   const hasTarget = Boolean(args?.sid || args?.name || args?.fileName)
   /**
@@ -90,6 +92,20 @@ const lineage = (context, args) => {
 function writeVariant(context, args) {
   const status = String(args?.variant?.status ?? args?.status ?? '').trim()
   const legal = ['draft', 'adopted', 'rejected']
+  /**
+   * 回执必须带 `sid` / `rev`（2026-11-27）：写类工具的回执以前不同构 —— 正常写有 sid/rev，
+   * 变体只回 `entryKey`，而没有任何工具吃 entryKey。模型写完变体想知道"这是哪条、现在第几版"
+   * 只能再 read 一次，而 read 又要求 sid。这里统一成同一套字段。
+   */
+  const receiptOf = (entryKey, base) => {
+    const entry = entryKey ? dao.getEntryByKey(context.db, entryKey) : null
+    return {
+      ...base,
+      sid: entry?.sid ?? null,
+      displayId: entry ? displayId(entry) : null,
+      rev: Number(entry?.current_rev ?? 0),
+    }
+  }
   if (args?.variantId) {
     if (!legal.includes(status)) {
       throw wbError(CODES.INVALID_CONTENT, `变体状态只能是 ${legal.join(' / ')}，收到：${status || '(空)'}`, {
@@ -99,7 +115,7 @@ function writeVariant(context, args) {
     const updated = dao.setVariantStatus(context.db, String(args.variantId), status)
     if (!updated) throw wbError(CODES.NOT_FOUND, `找不到变体 ${args.variantId}。`, { hint: '用 wb_lineage 看这条条目的变体。' })
     // `updated:true` 让调用方分得清"推进了已有变体"和"新建了一条候选"（W-14 契约）
-    return { variantId: updated.id, status: updated.status, entryKey: updated.entry_key, updated: true }
+    return receiptOf(updated.entry_key, { variantId: updated.id, status: updated.status, entryKey: updated.entry_key, updated: true })
   }
   const row = resolveOrThrow(context, { sid: args?.target?.sid ?? args?.sid ?? null, name: args?.target?.name ?? args?.name ?? null, category: args?.target?.category ?? args?.category ?? null, subPath: args?.target?.subPath ?? args?.subPath ?? null })
   const label = String(args?.variant?.label ?? args?.label ?? '').trim()
@@ -116,12 +132,27 @@ function writeVariant(context, args) {
     status: 'draft',
     created_at: at,
   })
-  return { variantId: inserted.id, entryKey: row.entry_key, label: inserted.label, status: inserted.status, note: '变体只是候选：采纳时把它写进正文，再 {action:"variant", variantId, variant:{status:"adopted"}}。' }
+  return receiptOf(row.entry_key, {
+    variantId: inserted.id,
+    entryKey: row.entry_key,
+    label: inserted.label,
+    status: inserted.status,
+    note: '变体只是候选：采纳时把它写进正文，再 {action:"variant", variantId, variant:{status:"adopted"}}。',
+  })
 }
 
 const write = (context, args) => {
   const action = String(args?.action ?? 'create')
-  if (action === 'append') return appendText(context, args)
+  if (action === 'append') {
+    /**
+     * `append` 有独立的能力位（面板「能力开关」里就能关）。
+     *
+     * 为什么单独查一次：`wb_append` 已并入 `wb_write`，而工具级 `feature` 是 `write` ——
+     * 只查 write 的话，关掉 append 开关是个**空动作**（用户会以为关了）。这里按 action 再查一次。
+     */
+    assertFeature(context.paths.features, 'append')
+    return appendText(context, args)
+  }
   if (action === 'variant') return writeVariant(context, args)
   if (action === 'move' || action === 'move-batch' || action === 'merge') {
     throw wbError(CODES.INVALID_CONTENT, `「${action}」不是写内容的动作：它改的是库里的结构。`, {
@@ -137,15 +168,24 @@ const write = (context, args) => {
    */
   const mode = action === 'section' ? 'section' : 'replace'
   /**
-   * 顶层 `sid` / `name` / `category` 也接受（2026-11-27 修）：
+   * 顶层 `sid` / `name` / `category` / `fileName` 也接受（2026-11-27 修）：
    * 文档与回执都写着"带 sid"，但以前只认 `target:{sid}`，直接给顶层 sid 会回
    * 「找不到条目：(未给目标)」—— agent 照着文档调必然踩。
+   * `fileName` 是面板通道里 sid 的别名（与 wb_lineage 同一套约定）：以前它只当"有目标"的
+   * 哨兵、既不映射进 target 也不进回执，于是面板传来的 fileName 一样报「(未给目标)」（P1-8）。
    */
-  const target =
-    args?.target ??
-    (args?.sid || args?.name || args?.fileName
-      ? { sid: args?.sid ?? null, name: args?.name ?? null, category: args?.category ?? null, subPath: args?.subPath ?? null }
-      : {})
+  const hasTopTarget = Boolean(args?.sid || args?.name || args?.fileName)
+  const target = args?.target
+    ? { ...args.target, ...(args?.fileName && args.target.fileName === undefined ? { fileName: args?.fileName } : {}) }
+    : hasTopTarget
+      ? {
+          sid: args?.sid ?? args?.fileName ?? null,
+          name: args?.name ?? null,
+          category: args?.category ?? null,
+          subPath: args?.subPath ?? null,
+          fileName: args?.fileName ?? null,
+        }
+      : {}
   return commitEntry(context, { ...args, target, action, mode })
 }
 const draft_write = (context, args) => draftWrite(context, args)
@@ -248,29 +288,31 @@ export const TOOL_IMPL = Object.freeze({
  * 旧名 → 新名（迁移期兼容）。
  * `wb_graph` 一个旧名拆成两个新工具，所以要按 action 分流。
  */
-export const ALIASES = Object.freeze({
-  wb_append: 'wb_write',
-  wb_export: 'wb_export_book',
-  wb_mindmap: 'wb_export_mindmap',
-  wb_evolution: 'wb_lineage',
-  wb_graph: 'wb_export_graph',
-})
-
-/** 把旧名 + 旧 action 归一到新名字（必要时补 action）。 */
+/** 工具名归一：2.0 的旧名（wb_append / wb_export / …）已在 2.2 摘除，只认主名。 */
 export function resolveToolCall(tool, args = {}) {
   const name = String(tool ?? '')
   if (Object.prototype.hasOwnProperty.call(TOOL_IMPL, name)) return { tool: name, args }
-  if (name === 'wb_graph') {
-    const action = String(args?.action ?? 'export')
-    if (action === 'link' || action === 'unlink' || action === 'rebuild-mentions') return { tool: 'wb_graph_link', args }
-    return { tool: 'wb_export_graph', args: { ...args, action: action === 'query' || action === 'stats' ? action : 'export' } }
-  }
-  if (name === 'wb_append') return { tool: 'wb_write', args: { ...args, action: 'append' } }
-  if (name === 'wb_evolution' && !args?.action) return { tool: 'wb_lineage', args }
-  if (Object.prototype.hasOwnProperty.call(ALIASES, name)) return { tool: ALIASES[name], args }
   throw wbError(CODES.INVALID_CONTENT, `未知工具：${name || '(空)'}`, {
     hint: `可用：${Object.keys(TOOL_IMPL).join(' / ')}`,
-    data: { tools: Object.keys(TOOL_IMPL), aliases: ALIASES },
+    data: { tools: Object.keys(TOOL_IMPL) },
+  })
+}
+
+/**
+ * 参数摊平守卫（P1-9）：有些宿主/模型会把参数包一层 `args` / `payload` / `params` 再递进来，
+ * 这时每个字段都读不到，报出来的却是"缺 sid / 缺 reason"——看着像工具坏了。
+ * 只在**顶层只有一个包装键、且值是对象**时拒，正常调用与空对象一律放行。
+ */
+const WRAPPER_KEYS = Object.freeze(['args', 'payload', 'params'])
+
+function assertFlatArgs(args) {
+  const keys = Object.keys(args ?? {})
+  if (keys.length !== 1 || !WRAPPER_KEYS.includes(keys[0])) return
+  const wrapped = args[keys[0]]
+  if (!wrapped || typeof wrapped !== 'object' || Array.isArray(wrapped)) return
+  throw wbError(CODES.INVALID_CONTENT, '工具参数要平铺在顶层，不要包一层 args/payload/params。', {
+    hint: '例如 wb_read{sid:"00-01-ABC-XXXXXX", detail:"full"}：把包装里的字段直接放到顶层。',
+    data: { received: keys },
   })
 }
 
@@ -279,9 +321,11 @@ export function resolveToolCall(tool, args = {}) {
  * `exec` 存在时把 actor / sessionId 注入（禁止事项 15：不许来自入参）。
  */
 export async function invokeTool(context, tool, args = {}, exec = null) {
+  assertFlatArgs(args)
   const resolved = resolveToolCall(tool, args)
   const handler = TOOL_IMPL[resolved.tool]
   const actor = exec?.agent?.session?.header?.id ? { actor: 'agent', sessionId: exec.agent.session.header.id } : {}
   const payload = actor.actor ? { ...resolved.args, actor: { ...(resolved.args.actor ?? {}), ...actor } } : resolved.args
   return handler(context, payload)
 }
+

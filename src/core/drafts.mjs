@@ -1,15 +1,12 @@
 // 草稿流转（`wb_draft_write` / `wb_draft_read`）：工作流 B 的"细碎临时文件"。
-//
-// 为什么要独立工具：
-//   · 拆解阶段的产物是**证据**（一段语料 → 一份草稿），不该混进 `设定条目/`，
-//     否则对账会把草稿当新条目、导出会把它当设定；
-//   · 也不该让 agent 自己 `fs.write`：路径越界、编码、命名冲突都没人兜。
-// 落在 `工作区/草稿/拆解/<组目录>/`，与 `草稿/.已删/`、`拒收/`、`截断/` 同级但互不干扰。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-drafts
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { wbError, CODES } from './envelope.mjs'
 import { relPath } from './context.mjs'
 import { assertInside } from './identity.mjs'
+import { extractSpans, recordDraft, draftIndex } from './two-phase.mjs'
 
 const DRAFT_DIR = '拆解'
 const MAX_DRAFT_BYTES = 512 * 1024
@@ -59,19 +56,80 @@ export function draftWrite(context, { name = null, text = '', mode = 'create', r
   }
   if (mode === 'append' && existed) fs.appendFileSync(abs, `\n${content}`, 'utf8')
   else fs.writeFileSync(abs, content, 'utf8')
+
+  // ── 台账：这份草稿覆盖了哪些来源区间 ─────────────────────────
+  // 写条目时的两段式闸门（core/two-phase.mjs）就靠这份台账对账：
+  // 条目声明「用户原文：路径#行区间」，必须能追到覆盖同段区间的草稿。
+  const spans = extractSpans(fs.readFileSync(abs, 'utf8'), { mode: 'draft' })
+  recordDraft(context, { name: path.basename(fileName, '.md'), file: relPath(context, abs), chars: bytes, spans })
+
   return {
     file: relPath(context, abs),
     name: path.basename(fileName, '.md'),
     bytes,
     mode: existed ? mode : 'create',
     existed,
+    spans: spans.length,
     reason: String(reason ?? '') || null,
+    next:
+      spans.length === 0
+        ? '草稿里没认出「来源路径#行区间」。写条目时这段来源会被判成"没拆过"而拒写——补上形如 大肥鱼仓库/投递/xxx.txt#12-40 的行。'
+        : `覆盖 ${spans.length} 段来源；聚合阶段用 wb_draft_read{entity:"…"} 只读该实体碎片。`,
   }
 }
 
 /** 读草稿：不带 name = 列目录；带 name = 读那一份（超长给 nextRange）。 */
-export function draftRead(context, { name = null, maxChars = 6000, range = null } = {}) {
+export function draftRead(context, { name = null, entity = null, maxChars = 6000, range = null } = {}) {
   const root = draftRoot(context)
+
+  /**
+   * 按实体取碎片：聚合阶段**只面对单一实体的草稿**，不重喂整份语料。
+   * 这是两段式省钱的那一半——拆解时把语料嚼碎，聚合时按实体取。
+   */
+  if (entity && !name) {
+    const keyword = String(entity).trim()
+    if (!keyword) throw wbError(CODES.INVALID_CONTENT, 'entity 不能为空。')
+    const { drafts } = draftIndex(context)
+    const hits = drafts.filter((draft) => draft.name.includes(keyword) || draft.file.includes(keyword))
+    if (hits.length === 0) {
+      throw wbError(CODES.NOT_FOUND, `没有和「${keyword}」相关的拆解草稿。`, {
+        hint: '先 wb_draft_write 把该实体的来源拆开；或 wb_draft_read（不带 name/entity）看现有草稿名。',
+        data: { drafts: drafts.map((d) => d.name).slice(0, 30) },
+      })
+    }
+    const limit = Math.max(200, Math.min(60000, Number(maxChars) || 6000))
+    let budget = limit
+    const parts = []
+    for (const draft of hits) {
+      const abs = path.join(context.cwd, draft.file.split('/').join(path.sep))
+      let text = ''
+      try {
+        text = fs.readFileSync(abs, 'utf8')
+      } catch {
+        continue
+      }
+      const slice = text.length > budget ? text.slice(0, Math.max(0, budget)) : text
+      budget -= slice.length
+      parts.push({
+        name: draft.name,
+        file: draft.file,
+        chars: text.length,
+        spans: draft.spans.length,
+        text: slice,
+        truncated: slice.length < text.length,
+      })
+      if (budget <= 0) break
+    }
+    const totalChars = parts.reduce((sum, p) => sum + p.chars, 0)
+    return {
+      entity: keyword,
+      drafts: parts,
+      total: parts.length,
+      totalChars,
+      truncated: parts.some((p) => p.truncated),
+      next: `这就是「${keyword}」的全部拆解碎片（${parts.length} 份 / ${totalChars} 字）；照着它聚合写条目，不必再读原始语料。`,
+    }
+  }
   const listOf = () => {
     if (!fs.existsSync(root)) return []
     return fs
@@ -129,9 +187,4 @@ export function draftRead(context, { name = null, maxChars = 6000, range = null 
     truncated: clipped,
     nextRange: clipped ? `${startLine + slice.slice(0, limit).split('\n').length - 1}-${endLine}` : null,
   }
-}
-
-/** 草稿清单（给 `wb_status` / 面板复用）。 */
-export function listDraftFiles(context) {
-  return draftRead(context, {})
 }

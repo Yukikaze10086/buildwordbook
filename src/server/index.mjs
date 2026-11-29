@@ -1,14 +1,13 @@
-// index.mjs —— 由以下模块合并而成（2026-11-27 结构收敛）：
-//   · src/server/panel-api.mjs
-//   · src/server/panel-legacy.mjs
-//
-// 只做物理合并，不改逻辑：各段用横幅注释分隔，按原名即可排查问题。
+﻿// index.mjs —— 由以下模块合并而成（2026-11-27 结构收敛）：
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-server-index
 
-import { RESULTS_BOOK_HTML, RESULTS_BOOK_JSON, RESULTS_GRAPH_HTML, RESULTS_MINDMAP_HTML, RESULTS_MINDMAP_JSON, ensureWorkspaceLayout, layoutPaths, relativeToWorkspace } from '../workspace-layout.mjs'
+
+import { RESULTS_BOOK_HTML, RESULTS_BOOK_JSON, RESULTS_EVOLUTION_MD, RESULTS_GRAPH_HTML, RESULTS_MINDMAP_HTML, RESULTS_MINDMAP_JSON, ensureWorkspaceLayout, layoutPaths, relativeToWorkspace } from '../workspace-layout.mjs'
 import { openStoreCached } from '../store/open.mjs'
 import { createContext, relPath } from '../core/context.mjs'
 import { bindSession, listBindings, withSubject } from '../core/subject.mjs'
-import { archiveGroupWithEntries, createGroup, groupOptions } from '../core/groups.mjs'
+// 建组/归档不再直接调 core（2026-11-27：面板与工具同一套，走 invokeTool + wb_groups）
+import { groupOptions } from '../core/groups.mjs'
 import { readEntry } from '../core/read.mjs'
 import { searchEntries } from '../core/search.mjs'
 import { commitEntry } from '../core/write.mjs'
@@ -19,7 +18,7 @@ import { revisionDetail, revisionHistory } from '../core/evolution.mjs'
 import { FEATURE_ORDER, readFeatures, writeFeatures } from '../core/features.mjs'
 import { prepareForRead } from '../core/reconcile.mjs'
 import { CODES, fail, ok, toReceipt, warn, wbError } from '../core/envelope.mjs'
-import { buildTask, confirmSelection, importSources, pipelineStatus, progressOf, saveChecked, scanSources } from '../panel/pipeline.mjs'
+import { buildTask, confirmSelection, importSources, pipelineStatus, progressOf, regroupSources, saveChecked, saveOnboarding, scanSources } from '../panel/pipeline.mjs'
 import { loadPanelSettings, promptLibrary, savePanelSettings } from '../panel-settings.mjs'
 import { CATEGORIES, PANEL_TOOL, TOOL_CATALOG, catalogByCategory } from '../tool-catalog.mjs'
 import { invokeTool } from '../tools/impl.mjs'
@@ -28,82 +27,16 @@ import { renderMindmapJson } from '../mindmap.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-
+import { PANEL_ACTIONS, shapeAction, PIPELINE_ALIASES, REAL_PHASES, actionCatalog, coreActionOf, docShape, docsTreeShape, exportShape, featuresShape, groupProductsOf, legacyGetPayload, mindmapTreeOf, phaseOf, productFilesOf, productsOf, statusShape, validateShape, versionOf, worldbookOf } from './panel-legacy.mjs'
 
 /* ═══════════ 合并自 panel-api.mjs ═══════════ */
-// 面板服务端通道（施工 §6.7）：面板**不走工具**，走 `/api/worldbook`。
-//
-// 铁律（这张表就是 R4 的出口）：
-//   · 面板 → 这里 → **与工具相同的 core 函数**；路由禁止自己写 SQL、自己开库、自己碰 fs；
-//   · 身份：只接受宿主可信通道给出的工作区，浏览器自报的任意 cwd 一律拒绝；
-//   · 组：与工具共用 withSubject + assertGroupAllowed；未绑定 → GROUP_REQUIRED；
-//   · outDir 必须落在 成品/ 内（禁止事项 16）。
-//
-// 动作表（每个动作一条，三态已定）：
-//   status      保留（改走 core：layoutPaths + 库计数 + features）
-//   list        改走 core（searchEntries{index}）
-//   read        改走 core（readEntry）
-//   write       改走 core（commitEntry）
-//   delete      改走 core（deleteEntry）
-//   export      改走 core（exportWorldbook / exportMindmap）
-//   validate    改走 core（validateWorldbook）
-//   features    新增（2.0 的 set_features 只有工具能做，面板现在能关能开）
-//   groups      新增（D-25：绑定只由面板写）
-//   locate      新增（替代 2.0 的 lastBuiltWorkspace 兜底，多工作区不串）
-//   —— 删除：prepare_workspace / scan_sources / confirm / estimate / check_offpeak /
-//      prompt / task / defer / run / schedule / clear_temp_docs / store_init /
-//      store_import / verify_store / retire_deprecated / scan_temp_docs / list_temp_docs /
-//      plan_batches / verify_entities / export_entry / export_ai_library / split_shares。
-//      理由：投料流水线与峰谷调度在 2.1 里不进内核（施工 §10 死码 / 投料走面板 ≠ 工具），
-//      面板只做"看状态、看条目、读、写、导出、开关、绑组"。
-//
-// 2.0 面板兼容层（`panel-legacy.mjs`）：面板 UI 是 2.0 的逐字副本，它 POST 的是 2.0 的
-// 25 个动作名、并期待 2.0 的载荷形状。这一层把 13 个可对齐的动作名翻译到上面这 10 个上，
-// 另外 12 个回 `ACTION_RETIRED`（面板上已灰掉）。**它只翻译形状**，能力仍然全部来自 core。
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-const PANEL_ACTIONS = Object.freeze([
-  'status',
-  'list',
-  'read',
-  'write',
-  'delete',
-  'export',
-  'validate',
-  'features',
-  'groups',
-  'locate',
-  /** W-08：修订时间线（只读）—— 面板「设定条目」格里看某条改了哪几版 */
-  'revisions',
-  /** 2026-11-26：面板设置里的「版本迁移」一键升级（跑 scripts/migrate-2.1.0.mjs） */
-  'migrate',
-  /** 2026-11-27：工具分类表（写/读/维护/生成）+ 面板复用映射，供面板按同一套分组展示 */
-  'catalog',
-])
-
-const READONLY = new Set(['status', 'list', 'read', 'locate', 'features:get', 'validate', 'groups:list', 'revisions', 'catalog'])
+/**
+ * GET 允许的**核心动作**（在 `coreActionOf` 之后判定，所以这里写的是 core 名）。
+ * 以前有两张表：一张叫 READONLY（含 `features:get` / `groups:list` 这种永远匹配不到的名字，
+ * 且从没被用过），另一张是判定处内联的数组 —— 现在只剩这一张。
+ */
+const READONLY = new Set(['status', 'list', 'read', 'locate', 'features', 'groups', 'validate', 'revisions', 'catalog'])
 
 /**
  * 工作区解析（三级，顺序不可换）。
@@ -200,9 +133,36 @@ function rememberSessionWorkspace(sessionId, cwd) {
   }
 }
 
+/** 已经登记过的工作区目录（配置 / 本会话 / 上次对齐）。 */
+function knownWorkspaceDirs(config) {
+  const out = new Set()
+  for (const dir of config?.knownWorkspaces ?? []) if (dir) out.add(dir)
+  const remembered = rememberedWorkspace(config)?.cwd
+  if (remembered) out.add(remembered)
+  for (const dir of SESSION_WORKSPACES.values()) out.add(dir)
+  return out
+}
+
 /**
- * 「查看工作区」的候选：会话所在目录的**同级目录**里，看起来像世界书工作区的那些。
- * 只读用途 —— 面板据此列一个下拉，让用户能看别的工作区的成品与条目。
+ * 显式 cwd 的信任判据。
+ *
+ * `cwdExplicit` 是**改写入落点**，不能凭一个绝对路径就把插件当"到处建目录 + 建库"的工具用。
+ * 判据两条，满足其一即可：① 登记过；② 它已经长成工作区的样子。
+ */
+function isTrustedWorkspace(dir, config) {
+  if (knownWorkspaceDirs(config).has(dir)) return true
+  try {
+    const repo = path.join(dir, config?.repoDir ?? '大肥鱼仓库')
+    const studio = path.join(dir, config?.studioDir ?? '大肥鱼工作室')
+    return fs.existsSync(repo) || fs.existsSync(studio)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 相邻工作区候选（回执里的 `viewCandidates`，只做参考）。
+ * 面板只显示当前对齐的工作区；这里只是把同级目录里像工作区的列出来，不参与解析。
  */
 function viewCandidatesOf(baseCwd, config) {
   const out = []
@@ -240,27 +200,21 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
     candidates: [],
   }
 
-  /**
-   * 只读「查看另一个工作区」（2026-11-27 用户需求：面板要能看别的工作区的成品/条目）。
-   *
-   * 与 `cwdExplicit` 的区别必须记牢：
-   *   · `cwdExplicit` = 用户改了**写入落点**，要 remember，后续写都落那儿；
-   *   · `viewCwd`     = 只是**看**，不 remember、不改绑定、写路径永远不用它。
-   * 所以这里只在**只读动作**上生效（GET 快照 / list_shortdocs / read_shortdoc），
-   * 且 `validDir` 必须真实存在 —— 传个不存在的路径就当没传。
-   */
-  const VIEW_ONLY_ACTIONS = new Set(['list_shortdocs', 'read_shortdoc'])
-  const viewAction = String(body?.action ?? '').trim()
-  if ((viewAction === '' || VIEW_ONLY_ACTIONS.has(viewAction)) && typeof body?.viewCwd === 'string' && body.viewCwd.trim()) {
-    const view = validDir(body.viewCwd)
-    if (view) return { cwd: view, source: 'view-override', sessionId, viewOnly: true }
-  }
-
   if (body?.cwdExplicit === true || body?.cwdExplicit === '1' || body?.cwdExplicit === 'true') {
     const explicit = validDir(body?.cwd)
     if (explicit) {
+      // 写入落点必须可信：任意绝对路径都能被当成工作区去建目录、建库（2026-11-27 收口）
+      if (!isTrustedWorkspace(explicit, config)) {
+        const hint = '先在面板「定位」里挑一个已有工作区；或让这个目录先有 大肥鱼仓库/ 或 大肥鱼工作室/ 再选它。面板只认当前对齐的工作区。'
+        throw wbError(CODES.WORKSPACE_UNRESOLVED, `不认识的目录：${explicit}`, {
+          hint,
+          data: { cwd: explicit, known: [...knownWorkspaceDirs(config)].slice(0, 20), looksLikeWorkspace: false, hint },
+        })
+      }
       rememberWorkspace(config, explicit)
       rememberSessionWorkspace(sessionId, explicit)
+      // P0-5：显式落点被接受时留一条证据（面板"定位"到底把写路径带到哪）
+      recordDiagnostic(config, { kind: 'workspace', source: 'explicit', workspace: explicit, sessionId })
       return { cwd: explicit, source: 'explicit', sessionId }
     }
   }
@@ -566,7 +520,15 @@ function bundleVersionOf(config) {
   }
 }
 
-function productState(paths) {
+/**
+ * 产物状态（面板 status 的「输出区」）。
+ *
+ * 收 `context` 而不是 `paths`（2026-11-27 修）：成品落点**跟组走**（默认组在 `成品/`，
+ * 其它组在 `成品/<组目录>/`，见 export.mjs 的 assertOutDir + groupDirs）。以前这里只看
+ * 根 `成品/`，于是非默认组导出成功后 status 仍回"还没出"，用户以为白导了一次。
+ */
+function productState(context) {
+  const files = productFilesOf(context)
   const exists = (file) => {
     try {
       const stat = fs.statSync(file)
@@ -576,11 +538,11 @@ function productState(paths) {
     }
   }
   return {
-    book: exists(paths.resultsBookHtml),
-    bookJson: exists(paths.resultsBookJson),
-    mindmap: exists(paths.resultsMindmapHtml),
-    graph: exists(paths.resultsGraphHtml),
-    evolution: exists(paths.resultsEvolutionMd),
+    book: exists(files.bookHtml),
+    bookJson: exists(files.bookJson),
+    mindmap: exists(files.mindmapHtml),
+    graph: exists(files.graphHtml),
+    evolution: exists(files.evolutionMd),
   }
 }
 
@@ -588,14 +550,23 @@ async function runAction(context, action, body, config) {
   switch (action) {
     case 'status': {
       const { paths, db, group, features } = context
+      /**
+       * 数字口径必须与 `wb_status` 一致（2026-11-27 修）。
+       *
+       * 同一个键名 `entries` 在两个出口给出两个数是真会吵架的 bug：面板说"3 篇"、
+       * 工具说"7 篇"，用户没法判断哪个是真的。现在 `entries` **含子条目**
+       * （与 `core/status.mjs` 的 `dao.countEntries` 同口径），旧的"只数顶层"
+       * 另存 `topEntries` —— 字段只增不减，面板原有读取点不会炸。
+       */
       const counts = db
         ? {
-            entries: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL AND parent_sid IS NULL').get(group.gid).n,
+            entries: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL').get(group.gid).n,
+            topEntries: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL AND parent_sid IS NULL').get(group.gid).n,
             deleted: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NOT NULL').get(group.gid).n,
             revisions: db.prepare('SELECT COUNT(*) AS n FROM revisions WHERE group_id=?').get(group.gid).n,
             relations: db.prepare('SELECT COUNT(*) AS n FROM relations WHERE group_id=?').get(group.gid).n,
           }
-        : { entries: 0, deleted: 0, revisions: 0, relations: 0 }
+        : { entries: 0, topEntries: 0, deleted: 0, revisions: 0, relations: 0 }
       return {
         version: bundleVersionOf(config),
         workspace: paths.cwd,
@@ -608,7 +579,7 @@ async function runAction(context, action, body, config) {
         group: { gid: group.gid, name: group.name, dir: group.dir ?? '' },
         groups: db ? groupOptions(db) : [],
         counts,
-        products: productState(paths),
+        products: productState(context),
         features,
         featureOrder: FEATURE_ORDER,
         featuresFile: relativeToWorkspace(paths, paths.features),
@@ -640,15 +611,22 @@ async function runAction(context, action, body, config) {
         limit: body.limit ?? 200,
       })
 
-    case 'read':
+    case 'read': {
+      /**
+       * 面板读条目传的是 **fileName**（2026-11-30 从 translateBody 搬进来）：
+       * sid 形状（6 位 base36）当 sid，其余当条目名；面板要整篇原文，默认不截断。
+       */
+      const key = body.sid ?? body.fileName ?? null
+      const looksSid = typeof key === 'string' && /^[0-9A-Za-z]{6}$/.test(key)
       return invokeTool(context, PANEL_TOOL.read, {
-        sid: body.sid ?? null,
-        name: body.name ?? null,
+        sid: looksSid ? key : (body.sid ?? null),
+        name: looksSid ? (body.name ?? null) : (body.name ?? key),
         category: body.category ?? null,
         subPath: body.subPath ?? null,
         detail: body.detail ?? 'full',
-        maxChars: body.maxChars ?? 20000,
+        maxChars: Number(body.maxChars) > 0 ? Number(body.maxChars) : body.fileName ? 1e9 : 20000,
       })
+    }
 
     case 'write':
       return invokeTool(context, PANEL_TOOL.write, {
@@ -697,7 +675,9 @@ async function runAction(context, action, body, config) {
       const lines = []
       let code = 2
       try {
-        code = migrate(['--workspace', cwd, ...(body.dryRun ? ['--dry-run'] : [])], { log: (line) => lines.push(String(line)) })
+        // runAction 的签名是 (context, action, body, config)：这里没有 `cwd` 变量，
+        // 工作区只能从 context.paths 拿（2.1.0 曾写成裸 cwd，导致一键迁移 100% ReferenceError）。
+        code = migrate(['--workspace', context.paths.cwd, ...(body.dryRun ? ['--dry-run'] : [])], { log: (line) => lines.push(String(line)) })
       } catch (error) {
         lines.push(`✗ 迁移中断：${error?.message ?? error}`)
         code = 1
@@ -744,7 +724,19 @@ async function runAction(context, action, body, config) {
       return revisionHistory(context, { sid, name: body.name ?? null, category: body.category ?? null })
     }
 
-    case 'groups': {      if (body.bind) {
+    /**
+     * 组（2026-11-27：面板与工具**同一套 core**）。
+     *
+     * 只有 `bind` 留在面板层 —— "这个会话绑哪个组"是面板通道的会话状态，不是 `wb_groups`
+     * 的能力（工具侧明确不改绑定）。其余 list / create / archive 一律转 `wb_groups`：
+     * 面板自己再造一份 `createGroup` / `archiveGroupWithEntries` 的后果是"面板建的组
+     * 没有目录骨架、archive 不带 reason 也能删"，与工具口径越走越远。
+     *
+     * 回执字段只增不减：老的 `groups`（未归档）/ `created` / `archived` / `archivedGroups`
+     * 全部保留，工具多给的 `total` / `current` / `note` 原样透传。
+     */
+    case 'groups': {
+      if (body.bind) {
         if (!context.sessionId) throw wbError(CODES.WORKSPACE_UNRESOLVED, '没有可信会话 id，不能绑定组。')
         const gid = String(body.bind)
         if (!groupOptions(context.db).some((row) => row.gid === gid)) {
@@ -754,24 +746,41 @@ async function runAction(context, action, body, config) {
         return { bound: gid, groups: groupOptions(context.db) }
       }
       if (typeof body.create === 'string' && body.create.trim()) {
-        return { created: createGroup({ db: context.db, name: body.create }), groups: groupOptions(context.db) }
+        // 走工具：它会顺手建目录骨架（ensureGroupDirsFor），面板自写版不会。
+        const created = await invokeTool(context, PANEL_TOOL.groups, { action: 'create', name: body.create.trim(), dir: body.dir ?? null })
+        return { created: created.created, groups: groupOptions(context.db), note: created.note }
       }
-      // W-18：删组入口（条目软删、目录保留、可恢复）
+      // W-18：删组入口（条目软删、目录保留、可恢复）。
+      // 默认组 00 不能归档 / 组必须存在 / archive 必须带 reason —— 三条都交给 wb_groups，
+      // 一处规则，面板不再抄第二份。
       if (body.archive) {
-        const gid = String(body.archive)
-        if (gid === '00') throw wbError(CODES.INVALID_CONTENT, '默认组 00 不能删。', { hint: '它承载未分组的条目。' })
-        if (!groupOptions(context.db).some((row) => row.gid === gid)) {
-          throw wbError(CODES.NOT_FOUND, `组 ${gid} 不存在。`, { data: { options: groupOptions(context.db) } })
+        const archived = await invokeTool(context, PANEL_TOOL.groups, {
+          action: 'archive',
+          gid: String(body.archive),
+          // 2.0 面板的删除入口不带 reason；这里给一句人话兜底（台账里能看出是谁删的），
+          // 同时允许新面板显式传更具体的理由。
+          reason: String(body.reason ?? '').trim() || '面板「删除组」：用户在面板确认归档',
+        })
+        return {
+          archived: archived.archived,
+          groups: groupOptions(context.db),
+          archivedGroups: groupOptions(context.db, { includeArchived: true }),
+          note: archived.note,
         }
-        const archived = archiveGroupWithEntries({ db: context.db, gid })
-        return { archived, groups: groupOptions(context.db), archivedGroups: groupOptions(context.db, { includeArchived: true }) }
       }
-      return { groups: groupOptions(context.db), bound: context.boundGid ?? null }
+      const listed = await invokeTool(context, PANEL_TOOL.groups, { action: 'list' })
+      return {
+        ...listed,
+        // `groups` 保持"未归档"的老语义（面板的组下拉按它列）；含归档的全集放在 `allGroups`。
+        groups: groupOptions(context.db),
+        allGroups: listed.groups,
+        bound: context.boundGid ?? null,
+      }
     }
 
     default:
       throw wbError(CODES.INVALID_CONTENT, `未知的面板动作：${action}`, {
-        hint: `可用动作：${PANEL_ACTIONS.join(' / ')}`,
+        hint: `可用动作：${PANEL_ACTIONS.join(' / ')}。若这是刚更新插件后才有的动作：重启 DSH（或重载插件）让服务端重新加载；面板旧则硬刷新。`,
         data: { actions: PANEL_ACTIONS },
       })
   }
@@ -783,7 +792,7 @@ async function runAction(context, action, body, config) {
  *
  * 载荷形状（关键，别改）：
  *   · `data`   —— 2.1 的原生形状（测试与未来的客户端用）；
- *   · `result` —— **2.0 面板的形状**（由 `panel-legacy.mjs` 现翻）。面板的 `pickPayload()`
+ *   · `result` —— **2.0 面板的形状**（由本文件下半部的兼容层现翻）。面板的 `pickPayload()`
  *     只认 `data.result`，没有它面板拿到的是 `{...data}`，每个读取点都变成 undefined。
  *
  * GET 分两条：
@@ -818,8 +827,6 @@ async function handlePanelRequest({ method = 'GET', body = {}, request = null, c
        * 「面板请求缺少 action。」，而这条请求本身既没危险也没意义 —— 快照是纯读，直接给。
        */
       const resolvedGet = await resolveWorkspace({ body, config, sessions })
-      /** 只读「查看工作区」：与写绑定无关，只影响这一次快照读哪个目录 */
-      const viewCwd = resolvedGet.source === 'view-override' ? resolvedGet.cwd : null
       const getContext = tolerantContext({ cwd: resolvedGet.cwd, body, request, config })
       const getWarnings = []
       if (resolvedGet.warning) getWarnings.push(warn('WORKSPACE_INFERRED', resolvedGet.warning))
@@ -832,26 +839,8 @@ async function handlePanelRequest({ method = 'GET', body = {}, request = null, c
           ...legacyGetPayload(getContext, config),
           workspaceSource: resolvedGet.source,
           sessionId: resolvedGet.sessionId,
-          /** null = 跟随会话；字符串 = 只读查看这个目录（写入仍落在会话工作区） */
-          viewCwd,
           viewCandidates: viewCandidatesOf(resolvedGet.cwd, config),
           warnings: getWarnings,
-        },
-      }
-    }
-
-    // ② 2.0 明确不再提供的动作：给一条**说得出理由**的回执，而不是"未知动作"的 400
-    if (isRetired(raw)) {
-      return {
-        status: 200,
-        body: {
-          ok: false,
-          action: raw,
-          code: 'ACTION_RETIRED',
-          message: `2.1 不再提供面板动作「${raw}」。`,
-          hint: RETIRED_ACTIONS[raw],
-          warnings,
-          result: { ok: false, error: RETIRED_ACTIONS[raw], code: 'ACTION_RETIRED' },
         },
       }
     }
@@ -878,6 +867,10 @@ async function handlePanelRequest({ method = 'GET', body = {}, request = null, c
                 ? await importSources(pipeContext, body)
                 : pipelineAction === 'check'
                   ? saveChecked(pipeContext, body)
+                  : pipelineAction === 'regroup'
+                    ? regroupSources(pipeContext, body)
+                    : pipelineAction === 'onboarding'
+                      ? saveOnboarding(pipeContext, body)
                   : pipelineAction === 'settings'
                     ? body?.patch && typeof body.patch === 'object'
                       ? { ok: true, ...savePanelSettings(pipeContext.paths, body.patch) }
@@ -911,13 +904,18 @@ async function handlePanelRequest({ method = 'GET', body = {}, request = null, c
     const action = coreActionOf(raw)
     if (!action) {
       throw wbError(CODES.INVALID_CONTENT, `未知的面板动作：${raw}`, {
-        hint: `可用动作：${PANEL_ACTIONS.join(' / ')}（2.0 的旧动作名也认，见 src/server/panel-legacy.mjs）`,
-        data: { actions: PANEL_ACTIONS },
+        hint:
+          `可用动作：${Object.keys(PIPELINE_ALIASES).join(' / ')} | ${PANEL_ACTIONS.join(' / ')}` +
+          '（2.0 的旧动作名也认，见本文件的 LEGACY_TO_CORE 表）。' +
+          '**如果这个动作是你刚更新插件后才有的**：面板（client.js）是读盘即新的，而插件服务端是宿主启动时加载的旧代码 —— 重启 DSH（或重载插件）后才会认；反之若面板是旧的，硬刷新一次。',
+        data: { actions: [...Object.keys(PIPELINE_ALIASES), ...PANEL_ACTIONS] },
       })
     }
     const readonly = verb === 'GET'
-    if (readonly && !['status', 'locate', 'list', 'read', 'features', 'groups', 'validate', 'revisions'].includes(action)) {
-      throw wbError(CODES.INVALID_CONTENT, `${raw} 只能 POST（GET 通道是只读的）。`)
+    if (readonly && !READONLY.has(action)) {
+      throw wbError(CODES.INVALID_CONTENT, `${raw} 只能 POST（GET 通道是只读的）。`, {
+        hint: `GET 只认：${[...READONLY].join(' / ')}。`,
+      })
     }
 
     const resolved = await resolveWorkspace({ body, config, sessions })
@@ -938,22 +936,29 @@ async function handlePanelRequest({ method = 'GET', body = {}, request = null, c
      * ⚠️ 目录名一律走 `layoutPaths()` 算（自查修正：这里原来硬编码了 `'工作区'`，
      * 配置里换过 `studioDir` 的工作区就永远判定为"缺目录"）。
      */
-    const legacyLayoutVerb = raw === 'check_workspace' || raw === 'prepare_workspace' || raw === 'store_init'
+    const wantsLayout = body?.init === true
     const layoutPathsOfCwd = layoutPaths({ cwd, repoDir: config.repoDir, studioDir: config.studioDir })
     const needsLayout =
-      legacyLayoutVerb ||
+      wantsLayout ||
       (action === 'status' && (!fs.existsSync(layoutPathsOfCwd.studio) || !fs.existsSync(layoutPathsOfCwd.workbench)))
-    if (needsLayout && body.init !== false) {
+    /**
+     * 只读请求（GET）**不改盘**：不建目录、不写索引、上下文标成 ro。
+     * 2026-11-27 修：以前 GET 也会 `ensureWorkspaceLayout` 建 14 个目录、
+     * 并以 rw 打开后再 `prepareForRead` 做写级对账 —— "只读"名不副实。
+     * 真要补骨架，走 `check_workspace` / `prepare_workspace`（POST）或面板的「检查工作区」。
+     */
+    if (needsLayout && !readonly && body.init !== false) {
       // 默认组该建的目录一次性建好（组子目录仍然惰性）
       initCreated = ensureWorkspaceLayout({ cwd }).created ?? []
     }
-    const context = buildContext({ cwd, body, request, config, mode: 'rw' })
-    if (readonly) prepareForRead(context)
-    const data = await runAction(context, action, translateBody(raw, body), config)
+    const context = buildContext({ cwd, body, request, config, mode: readonly ? 'ro' : 'rw' })
+    if (readonly) prepareForRead(context, { level: 'read' })
+    const translatedBody = body
+    const data = await runAction(context, action, translatedBody, config)
     // `check_workspace` 在 2.0 里要回「新建了哪几项」；2.1 的建目录发生在上面那次
     // ensureWorkspaceLayout（幂等），把它的清单带回去，面板才能说清"刚建了什么"。
     if (initCreated.length) data.created = initCreated.map((file) => relativeToWorkspace(context.paths, file))
-    const result = shapeLegacyResult(raw, data, context)
+    const result = shapeAction(action, data, context, translatedBody)
     // 兼容层回执也带上"这个工作区是按哪一级定下来的"（面板与排障都要看）
     if (result && typeof result === 'object') result.workspaceSource = resolved.source
     recordDiagnostic(config, {
@@ -1029,660 +1034,10 @@ function tolerantContext({ cwd, body, request, config }) {
   }
 }
 
-
-/* ═══════════ 合并自 panel-legacy.mjs ═══════════ */
-// 2.0 面板兼容层（交接文件 P0）：把 2.0 的 25 个动作名与载荷形状，翻译到 2.1 的 10 个动作上。
-//
-// 为什么需要这一层：面板 UI（`client.js`）是 2.0 面板的逐字副本，它 POST 的是
-// `list_shortdocs` / `verify_store` / `export_docs` …，并且**按 2.0 的 payload 形状取值**
-// （`result.inventory`、`result.docs.count`、`result.outputs.book`、`result.phase`）。
-// 直接挂到 2.1 的 10 个动作上，面板每个按钮都会 400 —— 这正是本轮开工时的实况。
-//
-// 铁律不变：这一层**只做形状翻译**，不写 SQL、不开库、不碰 fs
-// （唯一的 fs 是成品文件的 stat + 读 `成品/世界书*.json`，与 status 原有的
-//  productState 同口径 —— 面板要显示「已生成 / 无」，这个判断只能看盘）。
-//
-// 动作三态表（保留 / 降级 / 不再提供）见
-// `开发文档/03-迁移与对齐/对齐-2.0面板与2.1接口.md`，这里是它的落点。
+export { FEATURE_ORDER, PANEL_ACTIONS, PIPELINE_ALIASES, READONLY, REAL_PHASES, actionCatalog, coreActionOf, decodeSessionDirName, docShape, docsTreeShape, exportShape, fail, featuresShape, groupProductsOf, handlePanelRequest, layoutPaths, legacyGetPayload, mindmapTreeOf, openStoreCached, phaseOf, productFilesOf, productsOf, relPath, relativeToWorkspace, statusShape, validateShape, versionOf, worldbookOf }
 
 
 
 
 
 
-
-
-
-/**
- * 2.1 明确**不再提供**的动作（用户 2026-11-25 把「扫描/确认」要回来了，所以这两条已移出本表）。
- *
- * 面板上对应按钮一律灰掉并显示这里的原因（见 client.js 的 RETIRED 表），
- * 用户点不到；即使被旧缓存或手写请求打到，也回一条带 `ACTION_RETIRED` 的回执，
- * 而不是一条"未知动作"的 400 —— 后者看起来像 bug，前者是设计。
- */
-const RETIRED_ACTIONS = Object.freeze({
-  estimate: '2.1 不做 token / 费用预估：峰谷时段与计费规则整体移除。',
-  check_offpeak: '2.1 移除了峰谷时段与计费规则，没有地方可查。',
-  prompt: '2.1 的生成指令由插件自带的 SKILL 与工具契约承担，不再往工作区存提示词。',
-  defer: '2.1 没有「择期执行」状态机。',
-  run: '面板唤不醒 agent（2.0 也只是给一段可复制的指令）：2.1 改为在会话里直接用 wb_* 工具。',
-  store_import:
-    '库由第一次写入自动建立；2.0 的旧库导入走 `scripts/migrate-2.1.0.mjs`（旁路库 + 影子校验 + 切换），不由面板执行。',
-  clear_temp_docs: '`草稿/` 里是被拒收与截断抢救的原文 —— 删它等于删证据，2.1 不提供一键清空。',
-  export_entry: '2.1 只导出整组（单条导出会绕开校准与台账）：用 wb_export。',
-  export_ai_library: 'AI文库是 2.0 施工里的死码，2.1 不保留。',
-})
-
-/**
- * 投料流水线动作（**面板专属**，不进工具面）：`scan` / `confirm` / `task` / `pipeline`。
- *
- * 2.0 的同名动作在这里被接回来（用户 2026-11-25 的要求），所以它们**不在**退役表里：
- *   scan_sources → scan（扫描 大肥鱼仓库/ 生成清单）
- *   confirm      → confirm（勾选 → 来源清单 + 引用台账 + 分组映射）
- *   （2.0 的 task 生成任务书，现在由 `task` 按三种运行模式重做）
- */
-const PIPELINE_ALIASES = Object.freeze({
-  scan: 'scan',
-  scan_sources: 'scan',
-  confirm: 'confirm',
-  task: 'task',
-  pipeline: 'pipeline',
-  /** 用户 2026-11-25：智能导入（拖文件 / 填链接 / 建语料组） */
-  import: 'import',
-  /** 面板基础设置（警告 / 工作日志 / 自动打开 / 时段窗口）；高级功能走 features.json */
-  settings: 'settings',
-  /** 区域2 的执行概览：进度（面板自己的 busy + agent 推断/上报的里程碑） */
-  progress: 'progress',
-  /** W-09：勾选状态落盘（面板每次勾选变更同步一次） */
-  check: 'check',
-})
-
-/** 2.0 动作名 → 2.1 动作名（保留 / 降级 / 合并的 13 条）。 */
-const LEGACY_TO_CORE = Object.freeze({
-  status: 'status',
-  check_workspace: 'status',
-  prepare_workspace: 'status',
-  store_init: 'status',
-  merge_docs: 'export',
-  export_docs: 'export',
-  mindmap: 'export',
-  verify_store: 'validate',
-  set_settings: 'features',
-  list_shortdocs: 'list',
-  read_shortdoc: 'read',
-  // reveal / open 是纯前端动作（复制路径 / open-in-app 路由），根本不该到这条通道；
-  // 万一到了，按"未知动作"处理，提示里会列出可用动作。
-})
-
-/** 2.1 的原生动作名（面板不再使用，但测试与未来的客户端会）。 */
-const NATIVE = new Set([
-  'status',
-  'locate',
-  'list',
-  'read',
-  'write',
-  'delete',
-  'export',
-  'validate',
-  'features',
-  'groups',
-  'revisions',
-  /** 2026-11-26：面板设置里的「版本迁移」 */
-  'migrate',
-  /** 2026-11-27：工具分类表（写 / 读 / 维护 / 生成） */
-  'catalog',
-])
-
-function isRetired(name) {
-  return Object.prototype.hasOwnProperty.call(RETIRED_ACTIONS, name)
-}
-
-function coreActionOf(name) {
-  return LEGACY_TO_CORE[name] ?? (NATIVE.has(name) ? name : null)
-}
-
-/**
- * 把 2.0 的入参翻译成 2.1 动作认的入参。
- *
- * 只翻译**语义不同**的那几个；同名同义的参数（sid / name / category …）原样带过去。
- */
-function translateBody(raw, body = {}) {
-  const src = body && typeof body === 'object' ? body : {}
-  switch (raw) {
-    // 2.1：目录由 status 顺手建（幂等），不再分「检查 / 准备」两步
-    case 'check_workspace':
-    case 'prepare_workspace':
-    case 'store_init':
-      return { ...src, init: true }
-    // 2.0 的两条导出链在 2.1 是同一个 exportWorldbook；merge_docs 的"预览"语义
-    // 并进同一份 HTML（见对齐表 §二），所以两条都翻译成 book/html。
-    // 2.0 的两条导出链在 2.1 是同一个 exportWorldbook，只是**形态不同**：
-    // `merge_docs` 出的是可读的 JSON 快照（2.0 面板的整本视图读它），`export_docs` 出 HTML。
-    // 这样面板的「刷新世界书」跑完这两步，两种产物都在盘上，谁也不依赖内存快照。
-    case 'merge_docs':
-      return { ...src, kind: 'book', format: 'json' }
-    case 'export_docs':
-      return { ...src, kind: 'book', format: src.format ?? 'html' }
-    case 'mindmap':
-      return { ...src, kind: 'mindmap', format: src.format ?? 'html' }
-    // 2.0 的 verify_store 是"库与 txt 派生的是不是同一份东西"；2.1 的等价物是整组校验。
-    case 'verify_store':
-      return { ...src, scope: src.scope ?? 'chapter', strictness: src.strictness ?? 'normal' }
-    // 面板整包转发 `{ settings: patch }`；2.1 只剩 features（10 个开关）。
-    case 'set_settings':
-      return { ...src, patch: src.settings ?? src.patch ?? {} }
-    case 'list_shortdocs':
-      return { ...src, mode: 'index', limit: Number(src.limit) > 0 ? Number(src.limit) : 1000 }
-    case 'read_shortdoc': {
-      // 面板传的是 fileName。兼容层里 `fileName` = sid（有库时）或条目名（没库时），
-      // 用 sid 的形状（6 位 base36，含大写）区分两者 —— 条目名不会长成这样，不会误判。
-      const key = src.sid ?? src.fileName ?? null
-      const looksSid = typeof key === 'string' && /^[0-9A-Za-z]{6}$/.test(key)
-      return {
-        ...src,
-        sid: looksSid ? key : null,
-        name: looksSid ? src.name ?? null : key,
-        detail: 'full',
-        // 面板要**整篇原文**，2.1 默认 6000 字上限在这里没有意义
-        maxChars: 1e9,
-      }
-    }
-    default:
-      return src
-  }
-}
-
-/* ---------------------------- 成品 / 产品真相 ---------------------------- */
-
-function fileState(file) {
-  try {
-    const stat = fs.statSync(file)
-    return { exists: true, bytes: stat.size, at: new Date(stat.mtimeMs).toISOString() }
-  } catch {
-    return { exists: false }
-  }
-}
-
-function readJsonIfExists(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch {
-    return null
-  }
-}
-
-/** 当前**组**的成品落点（组 00 = 根，其它组 = `成品/<组目录>/`）。 */
-function productFilesOf(context) {
-  const dir = context.dirs.results
-  return {
-    bookHtml: path.join(dir, RESULTS_BOOK_HTML),
-    bookJson: path.join(dir, RESULTS_BOOK_JSON),
-    mindmapHtml: path.join(dir, RESULTS_MINDMAP_HTML),
-    mindmapJson: path.join(dir, RESULTS_MINDMAP_JSON),
-  }
-}
-
-/**
- * 2.0 的 `products` 载荷（面板的 GET 通道与「路径与维护 / 版本迁移 / 工作日志」都读它）。
- *
- * 拿不到的项一律 `null` —— 面板对每一项都有 `?.` 兜底，写 0 或空串反而会骗人。
- */
-function productsOf(context) {
-  const { paths, db, dirs } = context
-  const files = productFilesOf(context)
-  const book = fileState(files.bookHtml)
-  const bookJson = fileState(files.bookJson)
-  const mindmap = fileState(files.mindmapHtml)
-  const counts = countsOf(context)
-  let schemaVersion = null
-  try {
-    schemaVersion = db ? db.prepare('SELECT value FROM meta WHERE key=?').get('schema_version')?.value ?? null : null
-  } catch {
-    schemaVersion = null
-  }
-  return {
-    cwd: paths.cwd,
-    workbench: paths.workbench,
-    storePath: paths.store,
-    exportDir: paths.exportFiles,
-    docsSnapshotDir: dirs.results,
-    stateDir: paths.logs,
-    workdir: dirs.docs,
-    worldbook: { html: files.bookHtml, json: files.bookJson },
-    mindmap: { html: files.mindmapHtml, json: files.mindmapJson, tree: null },
-    docs: null, // 2.0 的短文档校验报告（scan_docs）；2.1 改成按需 wb_validate，不落这份文件
-    snapshot: null,
-    diffText: '',
-    legacyLayout: null, // 2.1 是破坏性版本，不探测旧结构（D-4）
-    library: { dir: paths.aiLibrary, done: false, entries: 0 },
-    store: {
-      ok: Boolean(db),
-      nodeVersion: process.version,
-      sqlite: { ok: Boolean(db), error: db ? null : '库打不开（不影响读 txt）' },
-      store: {
-        path: paths.store,
-        exists: context.storeExists === true,
-        schemaVersion,
-        counts,
-        error: db ? null : '打不开',
-      },
-    },
-    counts,
-    outputs: { book: book.exists, bookJson: bookJson.exists, mindmap: mindmap.exists },
-  }
-}
-
-/**
- * 整本世界书（面板「世界书」视图要 `{title, sections[]}`）。
- *
- * 先读 `成品/世界书.json`；没有就**当场派生**一份（`buildForExport` 是导出的同一套
- * 确定性函数，不花 token）。派生失败（结构有错 / 一篇都没有）就回 null ——
- * 面板显示「还没有可查看的世界书」，而不是一块空白或一份假的。
- *
- * @returns {{ worldbook: object|null, source: 'file'|'derived'|null }}
- */
-function worldbookOf(context) {
-  const files = productFilesOf(context)
-  const fromFile = readJsonIfExists(files.bookJson)
-  if (fromFile) return { worldbook: fromFile, source: 'file' }
-  try {
-    const { built } = buildForExport(context, { title: context.config?.title ?? null })
-    return built?.worldbook ? { worldbook: built.worldbook, source: 'derived' } : { worldbook: null, source: null }
-  } catch {
-    return { worldbook: null, source: null }
-  }
-}
-
-/** 思维导图树（面板「思维导图」视图要 `{counts, categories[]}`）。同样先读盘再派生。 */
-function mindmapTreeOf(context, worldbook = null) {
-  const files = productFilesOf(context)
-  const fromFile = readJsonIfExists(files.mindmapJson)
-  if (fromFile) return fromFile
-  const wb = worldbook ?? worldbookOf(context).worldbook
-  if (!wb) return null
-  try {
-    return JSON.parse(renderMindmapJson(wb, { title: wb.title }))
-  } catch {
-    return null
-  }
-}
-
-/**
- * 每个组的成品存在性（③ 产出区的「组切换」用）。
- *
- * 只 stat 三样东西：世界书.html / 思维导图.html / 知识图谱.html。
- * 组目录名来自 groups 表的 `dir`（默认组是 ''，落根 `成品/`）。
- */
-function groupProductsOf(context) {
-  const rows = groupOptionsSafe(context.db)
-  const out = []
-  for (const row of rows) {
-    const dir = row.dir ? path.join(context.paths.results, row.dir) : context.paths.results
-    out.push({
-      gid: row.gid,
-      name: row.name,
-      dir: row.dir ?? '',
-      book: fs.existsSync(path.join(dir, RESULTS_BOOK_HTML)),
-      bookJson: fs.existsSync(path.join(dir, RESULTS_BOOK_JSON)),
-      mindmap: fs.existsSync(path.join(dir, RESULTS_MINDMAP_HTML)),
-      graph: fs.existsSync(path.join(dir, RESULTS_GRAPH_HTML)),
-      resultsDir: dir,
-    })
-  }
-  return out
-}
-
-function groupOptionsSafe(db) {
-  try {
-    if (!db) return []
-    return db.prepare('SELECT gid, name, dir FROM groups WHERE archived_at IS NULL ORDER BY gid').all()
-  } catch {
-    return []
-  }
-}
-
-function countsOf(context) {
-  const { db } = context
-  const empty = { entries: 0, children: 0, deleted: 0, revisions: 0, relations: 0 }
-  if (!db) return empty
-  try {
-    const gid = context.groupId
-    return {
-      entries: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL AND parent_sid IS NULL').get(gid).n,
-      children: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL AND parent_sid IS NOT NULL').get(gid).n,
-      deleted: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NOT NULL').get(gid).n,
-      revisions: db.prepare('SELECT COUNT(*) AS n FROM revisions WHERE group_id=?').get(gid).n,
-      relations: db.prepare('SELECT COUNT(*) AS n FROM relations WHERE group_id=?').get(gid).n,
-    }
-  } catch {
-    return empty
-  }
-}
-
-/* ------------------------------ 形状：status ------------------------------ */
-
-/**
- * W-16：面板真实会出现的阶段名（2.1 没有状态机，不要再编 2.0 的 11 个名字）。
- *
- * `running` / `deferred` / `cost_ready` / `offpeak_decided` / `done` 这些在 2.1
- * **永远不会出现**，面板里对应的分支就是死分支 —— 这里只按盘上的真实文件判：
- *   清单.json 在 → inventory_ready；来源清单.json 在 → confirmed；任务书.md 在 → task_ready。
- */
-const REAL_PHASES = Object.freeze(['workspace_ready', 'inventory_ready', 'confirmed', 'task_ready'])
-
-/** 按盘上文件判当前阶段（只在真实取值里选，绝不回一个"永远不会出现"的名字）。 */
-function phaseOf(context) {
-  const logs = context?.paths?.logs ?? null
-  const exists = (file) => Boolean(file) && fs.existsSync(file)
-  if (exists(context?.paths?.task)) return 'task_ready'
-  if (exists(logs ? path.join(logs, '来源清单.json') : null)) return 'confirmed'
-  if (exists(logs ? path.join(logs, '清单.json') : null)) return 'inventory_ready'
-  return 'workspace_ready'
-}
-
-function statusShape(data, context) {
-  const counts = data.counts ?? countsOf(context)
-  const products = productsOf(context)
-  // 骨架只算一次（自查修正：先前一个表达式里调了两遍，白跑 9 次 existsSync）
-  const layout = layoutReport(context)
-  return {
-    ok: true,
-    phase: phaseOf(context),
-    version: data.version ?? null,
-    workspace: context.cwd,
-    /**
-     * 目录骨架的**真判据**（2026-11-26）：面板据此决定「检查工作区」要不要补建，
-     * 也据此显示"还缺哪几项"。以前这里没有，面板只好相信一句"已就绪"。
-     */
-    ready: layout.ready,
-    layout,
-    group: data.group ?? null,
-    groups: data.groups ?? [],
-    counts,
-    groupProducts: groupProductsOf(context),
-    repo: context.paths.repo,
-    studio: context.paths.studio,
-    docsDir: context.dirs.docs,
-    tempDocsDir: context.dirs.tempDocs,
-    resultsDir: context.dirs.results,
-    previewPath: null,
-    resultsBookHtml: products.worldbook.html,
-    resultsBookJson: products.worldbook.json,
-    resultsMindmap: products.mindmap.html,
-    docs: { count: counts.entries, errors: 0 },
-    outputs: {
-      book: products.outputs.book,
-      preview: false,
-      mindmap: products.outputs.mindmap,
-    },
-    features: data.features ?? {},
-    featureOrder: [...FEATURE_ORDER],
-    /**
-     * ⚠️ 这里必须回**真实设置**，不能回 `{}`。
-     *
-     * 面板用 `mergeResult()` 合并回包：新值里带了 `settings` 这个键（哪怕是空对象），
-     * 就会把上一次的整份设置覆盖掉。于是"点一下开关 → 保存成功 → 下一次 status 回来 → 又变回未勾选"，
-     * 用户看到的就是**设置页点不动**。提示词同理（它存在 settings.prompt 里）。
-     */
-    settings: loadPanelSettings(context.paths).settings,
-    promptLibrary: promptLibrary(),
-    log: [],
-    prompt: null,
-  }
-}
-
-/* --------------------------- 形状：条目目录树 --------------------------- */
-
-/**
- * 2.0 的 `list_shortdocs` 载荷。
- *
- * `tree` 必须由服务端算好（面板只负责画）：
- *   `categories[{categoryId,categoryName,count,sections[{sectionName,entries[{fileName,entryName}]}]}]`
- *
- * `fileName` 在兼容层里**就是 sid**：面板把它当成不透明字符串用（select 的 value、
- * React key、再交给 read_shortdoc），换成 sid 之后"读这一篇"不需要再按文件名猜路径。
- */
-function docsTreeShape(data, context) {
-  const rows = Array.isArray(data?.rows) ? data.rows : []
-  const categories = new Map()
-  for (const row of rows) {
-    const id = row.category ?? 'other'
-    if (!categories.has(id)) {
-      categories.set(id, {
-        categoryId: id,
-        categoryName: categoryById(id)?.name ?? id,
-        count: 0,
-        sections: new Map(),
-      })
-    }
-    const cat = categories.get(id)
-    const sectionName = String(row.sectionPath ?? '').split('｜')[0] ?? ''
-    if (!cat.sections.has(sectionName)) cat.sections.set(sectionName, { sectionName, entries: [] })
-    cat.sections.get(sectionName).entries.push({
-      fileName: row.sid ?? row.name,
-      entryName: row.name,
-      ok: true,
-      rev: row.rev ?? 0,
-    })
-    cat.count += 1
-  }
-  return {
-    ok: true,
-    total: rows.length,
-    exists: true,
-    docsDir: context.dirs.docs,
-    items: rows.map((row) => ({
-      fileName: row.sid ?? row.name,
-      entryName: row.name,
-      category: row.category,
-      sectionPath: row.sectionPath ?? '',
-      rev: row.rev ?? 0,
-    })),
-    tree: {
-      total: rows.length,
-      categories: [...categories.values()].map((cat) => ({ ...cat, sections: [...cat.sections.values()] })),
-    },
-  }
-}
-
-/* ---------------------------- 形状：读一篇 ---------------------------- */
-
-/**
- * 2.0 的 `read_shortdoc` 载荷：面板要的是**原文全文**（它自己按 `# ` 分块排版）。
- *
- * 2.1 的 `readEntry` 回的是带水印的 markdown（第一行是 `<!-- … -->`），
- * 这里去掉水印行再给面板 —— 水印是给 agent 看 `rev` 用的，面板读的是正文。
- */
-function docShape(data, context) {
-  const markdown = String(data?.markdown ?? '')
-  const lines = markdown.split('\n')
-  const hasWatermark = lines.length > 0 && lines[0].startsWith('<!--')
-  const text = (hasWatermark ? lines.slice(1) : lines).join('\n')
-  const prov = data?.provenance ?? {}
-  const relFile = prov.file ?? ''
-  const absFile = relFile ? path.resolve(context.cwd, String(relFile).split('/').join(path.sep)) : null
-  const title = /^#\s+(.+)$/m.exec(text)?.[1] ?? null
-  const mtime = Number(prov.mtime_ms)
-  return {
-    ok: true,
-    fileName: data?.ref?.sid ?? null,
-    entryName: title ?? data?.ref?.displayId ?? '',
-    relPath: relFile,
-    file: absFile,
-    text,
-    categoryName: data?.category?.name ?? '',
-    sectionPath: [],
-    lines: prov.lines?.[1] ? Number(prov.lines[1]) : text.split('\n').length,
-    chars: text.length,
-    mtime: Number.isFinite(mtime) ? new Date(mtime).toISOString() : null,
-    rev: data?.rev ?? 0,
-  }
-}
-
-/* --------------------------- 形状：导出 / 校验 --------------------------- */
-
-function exportShape(data) {
-  const file = data?.path ?? ''
-  const bytes = data?.bytes
-  const entries = data?.entries ?? null
-  return {
-    ok: true,
-    path: file,
-    bytes,
-    entries,
-    next:
-      `已生成：${file}` +
-      (Number.isFinite(bytes) ? `（${bytes} 字节）` : '') +
-      (Number.isFinite(entries) ? `，条目 ${entries}` : ''),
-  }
-}
-
-function validateShape(data) {
-  const deterministic = data?.deterministic ?? {}
-  const conflicts = Array.isArray(data?.conflicts) ? data.conflicts : []
-  const ok = deterministic.ok !== false && conflicts.filter((c) => c.code !== 'SCAN_WARNING').length === 0
-  const report = typeof data?.report === 'string' ? data.report : ''
-  const firstErrors = conflicts
-    .filter((c) => c.code !== 'SCAN_WARNING')
-    .slice(0, 5)
-    .map((c) => c.message ?? `${c.code}${c.name ? `：${c.name}` : ''}`)
-  return {
-    ok,
-    text: report || (ok ? '✅ 校验通过。' : `✗ ${conflicts.length} 项问题，见上方报告。`),
-    errors: firstErrors,
-    deterministic,
-    workOrder: data?.workOrder ?? [],
-  }
-}
-
-/**
- * 2.0 的 `set_settings` 载荷（`{changed, rejected, settings}`）。
- *
- * 2.1 只剩 10 个功能开关；2.0 的 showSize / showTokens / aiLibrary / forceTwoPhase
- * 这些键会进 `rejected`，面板会照实说「这几项没生效」，而不是假装存上了。
- */
-function featuresShape(data) {
-  return {
-    ok: true,
-    changed: data?.changed ?? [],
-    rejected: data?.rejected ?? [],
-    features: data?.features ?? {},
-    settings: {},
-  }
-}
-
-/* -------------------------------- 出口 -------------------------------- */
-
-/** 工作区目录骨架（2.0 的 check_workspace 就是按这张表判"齐不齐"）。 */
-function layoutReport(context) {
-  const paths = context?.paths ?? {}
-  const dirs = context?.dirs ?? {}
-  const wanted = [
-    ['仓库', paths.repo],
-    ['投递', paths.repoInbox],
-    ['链接清单目录', paths.linksDir],
-    ['工作室', paths.studio],
-    ['工作区', paths.workbench],
-    ['设定条目', dirs.docs],
-    ['草稿', dirs.tempDocs],
-    ['成品', dirs.results],
-    ['工作日志', paths.logs],
-  ].filter(([, dir]) => typeof dir === 'string' && dir)
-  const missing = wanted.filter(([, dir]) => !fs.existsSync(dir)).map(([label, dir]) => ({ label, dir }))
-  return { total: wanted.length, ready: missing.length === 0, missing, missingLabels: missing.map((item) => item.label) }
-}
-
-/** 按 2.0 动作名把 core 的返回值翻成面板读得懂的 `result`。 */
-function shapeLegacyResult(raw, data, context) {
-  switch (raw) {
-    case 'status':
-      return statusShape(data, context)
-    case 'check_workspace':
-    case 'prepare_workspace':
-    case 'store_init': {
-      const base = statusShape(data, context)
-      /**
-       * `ready` **不能写死 true**（2026-11-26 用户实测踩过）：面板会据此打印
-       * 「工作区已归位（全部已就绪，无需新建）」，而这句话在失败/目录残缺时同样会出现，
-       * 把真实状态盖住。现在按**盘上目录骨架**真判，并把缺哪几项一起回。
-       */
-      const layout = layoutReport(context)
-      const created = data?.created ?? []
-      return {
-        ...base,
-        ready: layout.ready,
-        layout,
-        created,
-        migrated: [],
-        phase: phaseOf(context),
-        workspaceSource: base.workspaceSource ?? data?.workspaceSource ?? null,
-      }
-    }
-    case 'list_shortdocs':
-      return docsTreeShape(data, context)
-    case 'read_shortdoc':
-      return docShape(data, context)
-    case 'export_docs':
-    case 'merge_docs':
-    case 'mindmap':
-      return exportShape(data)
-    case 'verify_store':
-      return validateShape(data)
-    case 'set_settings':
-      return featuresShape(data)
-    case 'groups':
-      return { ok: true, ...(data ?? {}) }
-    default:
-      return { ok: true, ...(data ?? {}) }
-  }
-}
-
-/**
- * 面板 GET 通道（`loadBook()`：`GET api/worldbook?sessionId=…&cwd=…`，**不带 action**）。
- *
- * 2.0 的形状是 `{ ok, route, count, builds, worldbook, products, version, selectedCwd }`，
- * 面板据此画「世界书」整本视图与「思维导图」视图。2.1 没有内存快照，
- * 直接读 `成品/世界书.json` / `成品/世界书思维导图.json`（都是脚本派生的，存在即权威）。
- */
-function legacyGetPayload(context, config) {
-  const products = productsOf(context)
-  const { worldbook, source } = worldbookOf(context)
-  products.mindmap.tree = mindmapTreeOf(context, worldbook)
-  const counts = products.counts
-  return {
-    ok: true,
-    route: 'api/worldbook',
-    workspace: context.cwd,
-    selectedCwd: context.cwd,
-    version: versionOf(config),
-    count: counts.entries,
-    builds: [],
-    worldbook,
-    worldbookSource: source,
-    products,
-    counts,
-    group: { gid: context.groupId, name: context.group?.name ?? '' },
-    warnings: context.groupWarnings(),
-  }
-}
-
-function versionOf(config) {
-  if (config?.version) return config.version
-  try {
-    return JSON.parse(fs.readFileSync(path.join(config.packageDir, 'package.json'), 'utf8')).version
-  } catch {
-    return '?'
-  }
-}
-
-/** 面板要显示的「可用动作」（错误提示里用）。 */
-function actionCatalog() {
-  return {
-    native: [...NATIVE],
-    legacy: Object.keys(LEGACY_TO_CORE),
-    retired: Object.keys(RETIRED_ACTIONS),
-  }
-}
-
-
-export { FEATURE_ORDER, LEGACY_TO_CORE, PANEL_ACTIONS, PIPELINE_ALIASES, READONLY, REAL_PHASES, RETIRED_ACTIONS, actionCatalog, coreActionOf, decodeSessionDirName, docShape, docsTreeShape, exportShape, fail, featuresShape, groupProductsOf, handlePanelRequest, isRetired, layoutPaths, legacyGetPayload, mindmapTreeOf, openStoreCached, phaseOf, productFilesOf, productsOf, relPath, relativeToWorkspace, shapeLegacyResult, statusShape, translateBody, validateShape, versionOf, worldbookOf }

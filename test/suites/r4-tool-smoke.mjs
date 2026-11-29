@@ -1,4 +1,4 @@
-// 全工具冒烟（常驻）：18 个主名 + 5 个旧名别名，**逐个真调一次**。
+// 全工具冒烟（常驻）：19 个主名，**逐个真调一次**（旧名别名已于 2026-11-30 摘除）。
 //
 // 为什么需要这个套件：矩阵 v2 之后工具数量翻倍，单元测试各自覆盖片段，
 // 但"有没有哪个工具连调都调不通"需要一条总闸。这里不验语义细节（那些在各自套件里），
@@ -9,7 +9,7 @@ import { makeWorkspace, docText } from '../support/workspace.mjs'
 import { bootPlugin } from '../support/plugin.mjs'
 
 export const suite = {
-  name: 'r4/全工具冒烟（18 主名 + 5 别名）',
+  name: 'r4/全工具冒烟（19 主名）',
   layer: 'tools',
   kind: 'new',
   batch: 'R4',
@@ -96,17 +96,10 @@ export const suite = {
       const lineage = await call('wb_lineage', { sid: a.data.sid, action: 'history' })
       t.eq(lineage.ok, true, 'wb_lineage 可调用')
 
-      /* ── 旧名别名（迁移期必须仍可调） ── */
-      const legacyAppend = await call('wb_append', { sid: a.data.sid, markdown_text: '别名追加。', reason: '别名' })
-      t.eq(legacyAppend.ok, true, '别名 wb_append 可调用')
-      const legacyExport = await call('wb_export', { format: 'json', outDir: '大肥鱼工作室/成品' })
-      t.eq(legacyExport.ok, true, '别名 wb_export 可调用')
-      const legacyEvolution = await call('wb_evolution', { sid: a.data.sid, action: 'history' })
-      t.eq(legacyEvolution.ok, true, '别名 wb_evolution 可调用')
-      const legacyGraph = await call('wb_graph', { action: 'link', source: { sid: a.data.sid }, target: { sid: b.data.sid }, relation: { core: 'aligns', label: '别名边' }, reason: '别名' })
-      t.eq(legacyGraph.ok, true, '别名 wb_graph{link} 路由到 wb_graph_link')
-      const legacyMindmap = await call('wb_mindmap', { format: 'html' })
-      t.eq(legacyMindmap.ok, true, '别名 wb_mindmap 可调用')
+      /* ── 旧名别名已于 2.2 摘除：调旧名必须明确报"未知工具"，不能静默路由 ── */
+      for (const legacy of ['wb_append', 'wb_export', 'wb_mindmap', 'wb_evolution']) {
+        t.eq(plugin.tools.has(legacy), false, `旧名 ${legacy} 已摘除（注册表里没有它）`)
+      }
     } finally {
       ws.cleanup()
     }

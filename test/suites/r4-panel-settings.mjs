@@ -1,4 +1,4 @@
-// R4-5：面板设置（七项语义开关 + 提示词注入任务书）
+﻿// R4-5：面板设置（七项语义开关 + 提示词注入任务书）
 //
 // 用户 2026-11-25 第 2 条：基础 = 引用用户原文 / 引用AI拓展 / 先拆解再生成 / 生成思维导图；
 // 高级 = 生成知识图谱 / 设定演变史 / 精确性校验。**不暴露 wb_* 能力名**，
@@ -54,7 +54,7 @@ export const suite = {
         const initial = (await post({ action: 'settings' })).body.result
         t.eq(initial.settings.useUserSource, true, '默认引用用户原文')
         t.eq(initial.settings.useAiSupplement, true, '默认引用 AI 拓展')
-        t.eq(initial.settings.twoPhase, false, '默认直接生成（不先拆解）')
+        t.eq(initial.settings.twoPhase, true, '默认先拆解再生成（强制两段式）')
         t.eq(initial.settings.mindmap, false, '默认不生成导图（高级功能默认关）')
         t.eq(initial.settings.graph, false, '默认不生成图谱')
         t.eq(initial.settings.strictValidate, false, '默认不跑严格校验')
@@ -112,7 +112,7 @@ export const suite = {
         t.includes(md, '## 用户对这本书的要求（提示词）', '任务书里有提示词段')
         t.includes(md, '面向跑团主持人。', '注入了用户提示词')
         t.includes(md, '每条设定都要能指回来源', '注入了「强调来源」那句')
-        t.ok(!md.includes('wb_mindmap'), '导图已关 → 任务书里不出现导图步骤')
+        t.ok(!md.includes('wb_export_mindmap'), '导图已关 → 任务书里不出现导图步骤')
         t.includes(md, 'wb_graph', '图谱已开 → 任务书里出现图谱步骤')
 
         // 关掉"引用用户原文" → 口径改成不要求溯源
@@ -134,7 +134,7 @@ export const suite = {
         })
         t.eq(withOverride.body.result?.ok, true, '带 settingsOverride 也能生成任务书')
         const mdOverride = fs.readFileSync(ws.paths.task, 'utf8')
-        t.includes(mdOverride, 'wb_mindmap', '面板说开导图 → 任务书里有导图步骤（覆盖服务端设置）')
+        t.includes(mdOverride, 'wb_export_mindmap', '面板说开导图 → 任务书里有导图步骤（覆盖服务端设置）')
         t.ok(!mdOverride.includes('wb_graph'), '面板说关图谱 → 任务书里没有图谱步骤')
         t.includes(mdOverride, '不要求**溯源', '面板说关溯源 → 任务书口径跟着改')
 
@@ -225,3 +225,4 @@ export const suite = {
     }
   },
 }
+

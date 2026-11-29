@@ -1,8 +1,6 @@
 // dsh-worldbook 2.1.0 —— Host 半边：只做**注册与转发**（施工 §4：≤300 行）。
-//
-// 十个工具各干一件事，**不用 action 分派别的工具的能力**
-// （例外：`wb_graph` 的 5 个关系动作、`wb_write` 的 5 个条目动作 —— 施工 §7 明文允许）。
-// 零运行时依赖：不导入任何 @deepseek-ai/*，不导出 Config（配置在这里自己校验）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#index.js
+
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -34,8 +32,11 @@ import {
   MINDMAP,
   STATUS,
   VALIDATE,
+  APPEND,
+  GRAPH,
+  EVOLUTION,
 } from './src/tool-schemas.mjs'
-import { TOOL_CATALOG, ALIASES as CATALOG_ALIASES, CATEGORIES, catalogByCategory } from './src/tool-catalog.mjs'
+import { TOOL_CATALOG, CATEGORIES, catalogByCategory } from './src/tool-catalog.mjs'
 import { invokeTool } from './src/tools/impl.mjs'
 
 export const name = 'worldbook'
@@ -44,7 +45,150 @@ export const inject = ['tools']
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const SKILL_ROOT = path.join(HERE, 'skills')
 
-const DEFAULT_CONFIG = { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', title: '世界观设定书' }
+const DEFAULT_CONFIG = { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', title: '世界观设定书', twoPhase: 'enforce' }
+
+/**
+ * 从宿主给的 request 里取出面板请求体（**2026-11-28 修**）。
+ *
+ * 实盘证据（`<dataDir>/panel-requests.log`）：
+ *     POST body=object:ReadableStream keys=（空） parsed={}
+ * 也就是说宿主把面板请求递进来时：
+ *   · `request` 本身是 **Web Request 实例**（键都在原型上，所以 `Object.keys` 是空的）；
+ *   · `request.body` 是 **ReadableStream**，不是现成对象。
+ * 以前这里只认"object"，于是把流当成了载荷 → `body.action` 读不到 → 掉进"无 action 快照分支"
+ * → 回执没有 `phase` / `ready` → 按钮永远不变「智能导入」、顶部永远挂"还没加载到"。
+ *
+ * 现在的顺序：纯对象 → 字符串/字节 → Request 的 `.json()` / `.text()` → 流的 reader。
+ */
+async function readPanelBody(request) {
+  /** 只认"普通对象"（排掉流 / Buffer / Blob / Request / URLSearchParams 这些"看着像对象"的东西）。 */
+  const isPlainObject = (value) => {
+    if (!value || typeof value !== 'object') return false
+    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return false
+    if (typeof value.getReader === 'function') return false
+    if (typeof value.arrayBuffer === 'function' && typeof value.text === 'function') return false
+    if (typeof value.append === 'function' && typeof value.getAll === 'function') return false
+    const name = value.constructor && value.constructor.name
+    return !name || name === 'Object'
+  }
+
+  /** JSON 文本或 query 文本 → 对象。 */
+  const parseText = (value) => {
+    if (typeof value !== 'string') return null
+    const text = value.trim()
+    if (!text) return null
+    try {
+      const parsed = JSON.parse(text)
+      if (parsed && typeof parsed === 'object') return parsed
+    } catch {
+      /* 不是 JSON，再试 query 形式 */
+    }
+    try {
+      const params = new URLSearchParams(text)
+      const obj = {}
+      for (const [key, item] of params) obj[key] = item
+      if (Object.keys(obj).length > 0) return obj
+    } catch {
+      /* 两种都不是 */
+    }
+    return null
+  }
+
+  const toText = (value) => {
+    if (typeof value === 'string') return value
+    if (ArrayBuffer.isView(value)) return Buffer.from(value).toString('utf8')
+    if (value instanceof ArrayBuffer) return Buffer.from(new Uint8Array(value)).toString('utf8')
+    return null
+  }
+
+  // ① 现成对象（真宿主在别的路径上可能直接给对象）
+  if (isPlainObject(request?.body)) return request.body
+  for (const key of ['payload', 'data', 'json', 'params']) {
+    if (isPlainObject(request?.[key]) && Object.keys(request[key]).length > 0) return request[key]
+  }
+  // ② 文本 / 字节
+  const text = toText(request?.body)
+  if (text !== null) {
+    const parsed = parseText(text)
+    if (parsed) return parsed
+  }
+  // ③ Web Request 自己会解析：`.json()` 最省事（content-type 由宿主保证）
+  if (typeof request?.json === 'function') {
+    try {
+      const parsed = await request.json()
+      if (parsed && typeof parsed === 'object') return parsed
+    } catch {
+      /* 被读过 / 不是 JSON：继续往下试 */
+    }
+  }
+  if (typeof request?.text === 'function') {
+    try {
+      const parsed = parseText(await request.text())
+      if (parsed) return parsed
+    } catch {
+      /* 同上 */
+    }
+  }
+  // ④ 兜底：自己把流读完（8MB 上限）
+  const stream = request?.body
+  const readStream = async () => {
+    const chunks = []
+    let total = 0
+    if (stream && typeof stream.getReader === 'function') {
+      const reader = stream.getReader()
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        const piece = Buffer.from(value)
+        chunks.push(piece)
+        total += piece.length
+        if (total > 8 * 1024 * 1024) break
+      }
+    } else if (stream && typeof stream[Symbol.asyncIterator] === 'function') {
+      for await (const chunk of stream) {
+        const piece = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        chunks.push(piece)
+        total += piece.length
+        if (total > 8 * 1024 * 1024) break
+      }
+    } else {
+      return null
+    }
+    return Buffer.concat(chunks).toString('utf8')
+  }
+  try {
+    const raw = await readStream()
+    if (raw) {
+      const parsed = parseText(raw)
+      if (parsed) return parsed
+    }
+  } catch {
+    /* 流已锁/已消费：只能放弃 */
+  }
+  return {}
+}
+
+/** 请求体在日志里长什么样：类型 + 前 240 字，便于下次直接看出宿主换没换形状。 */
+function describeRawBody(request) {
+  const raw = request?.body
+  if (raw === undefined) return 'undefined'
+  if (raw === null) return 'null'
+  const kind = typeof raw
+  const ctor = raw && raw.constructor && raw.constructor.name ? `:${raw.constructor.name}` : ''
+  const size = typeof raw === 'string' ? raw.length : ArrayBuffer.isView(raw) ? raw.byteLength : ''
+  return `${kind}${ctor}${size === '' ? '' : `(${size})`}`
+}
+
+/** request 对象上有哪些键（一次性排障用：宿主换实现时一眼就能看出来）。 */
+function describeRequestKeys(request) {
+  if (!request || typeof request !== 'object') return '（不是对象）'
+  try {
+    return Object.keys(request).slice(0, 14).join('|') || '（空）'
+  } catch {
+    return '（读不到）'
+  }
+}
+
 
 /**
  * 读一个**可选**的宿主服务。
@@ -80,6 +224,8 @@ function normalizeConfig(ctx, raw = {}) {
   const config = { ...DEFAULT_CONFIG }
   for (const key of ['repoDir', 'studioDir', 'title']) {
     if (typeof raw?.[key] === 'string' && raw[key].trim()) config[key] = raw[key].trim()
+  // 两段式：工具层默认强制（人走面板仍可放行）
+  if (typeof raw?.twoPhase === 'string' || typeof raw?.twoPhase === 'boolean') config.twoPhase = raw.twoPhase
   }
   config.dataDir = resolveDataDir(ctx, raw ?? {})
   // 面板要把版本号显示在页签上，而版本只有 package.json 里有 —— 面板通道拿不到
@@ -94,10 +240,53 @@ function normalizeConfig(ctx, raw = {}) {
 
 const PERMISSIVE = { type: 'object', additionalProperties: true }
 
+/** 失败回执里值得回给模型的自救字段（顺序即优先级，其余字段补到 8 个为止）。 */
+const FAILURE_DATA_KEYS = [
+  'currentRev',
+  'sid',
+  'candidates',
+  'suggest',
+  'conflictFile',
+  'draftId',
+  'existing',
+  'children',
+  'found',
+  'expected',
+  'legal',
+]
+
+/**
+ * 把失败回执的 `data` 压成一行给模型。
+ *
+ * 为什么必须做：`wb_read` 回「先 wb_read 拿 rev」却说不出 rev 是几号、
+ * `REV_CONFLICT` 不回 `currentRev`、`NOT_FOUND` 不回 `candidates` —— 模型只能多调一次或瞎猜。
+ * 上限 800 字，避免大对象（比如整份 body 回显）把上下文吃掉。
+ */
+function describeFailureData(data) {
+  if (!data || typeof data !== 'object') return ''
+  const picked = {}
+  for (const key of FAILURE_DATA_KEYS) {
+    if (data[key] !== undefined) picked[key] = data[key]
+  }
+  for (const key of Object.keys(data)) {
+    if (picked[key] === undefined && Object.keys(picked).length < 8) picked[key] = data[key]
+  }
+  const text = JSON.stringify(picked)
+  if (!text || text === '{}') return ''
+  return text.length > 800 ? `${text.slice(0, 800)}…（已截断）` : text
+}
+
 function textOf(value) {
   if (!value || typeof value !== 'object') return String(value ?? '')
   if (value.data?.markdown) return value.data.markdown
-  if (!value.ok) return `✗ ${value.code}: ${value.message}${value.hint ? `\n→ ${value.hint}` : ''}`
+  // 可直接粘贴的纯文本产出（wb_brief 的注入块、wb_draft_read 的正文）：原样给，别包成 JSON 转义
+  if (value.ok && typeof value.data?.text === 'string') return value.data.text
+  if (!value.ok) {
+    // 失败时 `data` 里才是模型能自救的东西（currentRev / candidates / conflictFile / draftId / suggest）。
+    // 只给 code+message+hint 会逼模型多调一次工具、或者干脆猜（2.1.0 的旧行为）。
+    const detail = describeFailureData(value.data)
+    return `✗ ${value.code}: ${value.message}${value.hint ? `\n→ ${value.hint}` : ''}${detail ? `\n${detail}` : ''}`
+  }
   const data = value.data ?? {}
   if (Array.isArray(data.hits)) {
     return data.hits.map((hit) => `- ${hit.name}（${hit.category}｜${hit.field}，行 ${hit.lines?.[0]}-${hit.lines?.[1]}）\n  ${hit.snippet}`).join('\n') || '（没有命中）'
@@ -142,10 +331,6 @@ function currentConfig() {
 }
 
 /* ------------------------------ 工具实现 ------------------------------ */
-//
-// 2026-11-27 矩阵 v2：**所有工具都走 src/tools/impl.mjs 一个出口**（面板也调它）。
-// 所以这里不再有"每个工具一个函数"的实现体，只有：schema 绑定 + 能力开关 + 一行转发。
-// 分类、描述、能力开关全部来自 src/tool-catalog.mjs（单一事实源）。
 
 function schemaOf(tool) {
   switch (tool) {
@@ -206,19 +391,8 @@ function buildDefinitions() {
       handler: (context, args, exec) => invokeTool(context, entry.tool, args, exec),
     })
   }
-  for (const [legacy, target] of Object.entries(CATALOG_ALIASES)) {
-    out.push({
-      tool: legacy,
-      description: `（旧名，等价于 ${target.tool}）${target.note ?? ''}`,
-      parameters: schemaOf(target.tool),
-      feature: featureOf.get(target.tool) ?? null,
-      category: TOOL_CATALOG.find((entry) => entry.tool === target.tool)?.category ?? null,
-      handler: (context, args, exec) => invokeTool(context, legacy, args, exec),
-    })
-  }
   return out
 }
-
 
 /* ------------------------------ 注册 ------------------------------ */
 
@@ -242,7 +416,7 @@ export function apply(ctx, config) {
    */
   setSettingsStore(path.join(CONFIG.dataDir, 'panel-settings.json'))
   /**
-   * 注册：**18 个新名 + 5 个旧名别名**，全部由 tool-catalog 生成（分类/描述/开关都在那份表里）。
+   * 注册：**主名 + 旧名别名**，全部由 tool-catalog 生成（分类/描述/开关都在那份表里）。
    * handler 一律转发到 `invokeTool()` —— 面板走的是同一个出口，不存在"面板另写一份"。
    */
   const definitions = buildDefinitions().map((spec) => defineTool(spec))
@@ -293,7 +467,26 @@ export function apply(ctx, config) {
           requestBody: 'buffered',
           fetch: async (request) => {
             const method = String(request?.method ?? 'GET').toUpperCase()
-            const body = request?.body && typeof request.body === 'object' ? request.body : {}
+            // 宿主给的 body 可能是对象 / JSON 文本 / 字节 / Request —— 统一解析（见 readPanelBody）
+            const body = await readPanelBody(request)
+            /**
+             * 请求落盘（`<dataDir>/panel-requests.log`）。
+             *
+             * 为什么要在**进 handlePanelRequest 之前**记：用户报"面板没数据/按钮不变"时，
+             * 先要分清"请求压根没到插件路由"还是"到了但 body 没解析出来"。这条日志是唯一的十字路口证据。
+             */
+            try {
+              const file = path.join(CONFIG.dataDir, 'panel-requests.log')
+              fs.mkdirSync(CONFIG.dataDir, { recursive: true })
+              fs.appendFileSync(
+                file,
+                `${new Date().toISOString()} ${method} body=${describeRawBody(request)} keys=${describeRequestKeys(request)} parsed=${JSON.stringify(body).slice(0, 200)}\n`,
+                'utf8',
+              )
+              if (fs.statSync(file).size > 400_000) fs.writeFileSync(file, '', 'utf8')
+            } catch {
+              /* 记日志失败不能影响请求本身 */
+            }
             const result = await handlePanelRequest({ method, body, request, config: CONFIG, sessions })
             if (typeof Response === 'function') {
               return new Response(JSON.stringify(result.body), {
@@ -309,8 +502,37 @@ export function apply(ctx, config) {
         CONFIG.panelRoute.error = error?.message ?? String(error)
         logLine(ctx, 'warn', `[worldbook] 面板路由注册失败：${error.message}`)
       }
+      /**
+       * 落一行启动标记（`<dataDir>/panel-boot.log`）。
+       *
+       * 为什么写盘而不是只打日志：宿主日志用户抓不到，而"面板拿不到数据"的第一问永远是
+       * "当前跑的是哪一版、路由到底注册上没有"。有了这个文件，排障的人直接读盘就行，
+       * 不必让用户复述控制台。只追加、不动任何业务数据。
+       */
+      try {
+        fs.mkdirSync(CONFIG.dataDir, { recursive: true })
+        const route = CONFIG.panelRoute
+        fs.appendFileSync(
+          path.join(CONFIG.dataDir, 'panel-boot.log'),
+          `${new Date().toISOString()} entry=${route.entry} registered=${route.registered} service=${route.service} error=${route.error ?? '-'} dataDir=${CONFIG.dataDir}\n`,
+          'utf8',
+        )
+      } catch {
+        /* 写不进去不影响插件 */
+      }
     })
   }
 
-  logLine(ctx, 'info', `[worldbook] 2.1.0 已注册 13 个工具（4 类：${CATEGORIES.map((c) => `${c.label} ${catalogByCategory().find((g) => g.id === c.id).tools.length}`).join(' / ')}）+ 面板通道；组绑定在 ${CONFIG.dataDir}`)
+  // 数字一律从表派生：写成字面量就会漂（历史上出现过 13 / 18 / 19 三种说法）
+  const byCategory = catalogByCategory()
+  const toolCount = TOOL_CATALOG.length
+  logLine(
+    ctx,
+    'info',
+    `[worldbook] 已注册 ${toolCount} 个工具（${byCategory.length} 类：${byCategory.map((group) => `${group.label} ${group.tools.length}`).join(' / ')}）+ 面板通道；组绑定在 ${CONFIG.dataDir}`,
+  )
 }
+
+export { DEFAULT_CONFIG }
+
+

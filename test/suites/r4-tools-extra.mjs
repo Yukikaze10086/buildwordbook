@@ -19,8 +19,8 @@ export const suite = {
       try {
         const plugin = await bootPlugin({ dataDir: ws.dataDir })
         const names = plugin.order.slice().sort()
-        // 矩阵 v2：18 主名 + 5 别名
-        t.eq(names.length, 24, `24 个 wb_* 工具（19 主名 + 5 别名；实际 ${names.length}）`)
+        // 2026-11-30：19 个主名，无别名
+        t.eq(names.length, 19, `19 个 wb_* 工具（全部主名；实际 ${names.length}）`)
         for (const added of ['wb_list', 'wb_lineage', 'wb_draft_write', 'wb_draft_read', 'wb_move', 'wb_graph_link', 'wb_export_book', 'wb_export_mindmap', 'wb_export_graph', 'wb_status']) {
           t.includes(names, added, `${added} 已注册`)
         }
@@ -144,7 +144,7 @@ export const suite = {
         const primary = catalog.map((entry) => entry.tool)
         t.eq(primary.length, 19, `主名工具 19 个（实际 ${primary.length}）`)
         for (const name of primary) t.includes(registered, name, `主名已注册：${name}`)
-        t.eq(registered.length, 24, `共 24 个（19 主名 + 5 别名；实际 ${registered.length}）`)
+        t.eq(registered.length, 19, `共 19 个（全部主名；实际 ${registered.length}）`)
 
         // 分组计数：读 5 / 写 3 / 维护 5 / 生成 5
         const grouped = catalogByCategory()
@@ -159,29 +159,33 @@ export const suite = {
         t.eq(moveEntry.actions, ['move', 'move-batch', 'merge'], '维护的动作：move/move-batch/merge')
         t.eq(writeEntry.actions.filter((a) => moveEntry.actions.includes(a)), [], '两类 action 不重叠（写不碰结构）')
 
-        // 旧名别名必须指向真实主名
-        const aliasNames = Object.keys(ALIASES)
-        t.eq(aliasNames.sort(), ['wb_append', 'wb_evolution', 'wb_export', 'wb_graph', 'wb_mindmap'], '五个旧名别名')
-        for (const legacy of aliasNames) {
-          t.includes(primary, ALIASES[legacy].tool, `别名 ${legacy} → ${ALIASES[legacy].tool} 是主名`)
-          t.includes(registered, legacy, `别名 ${legacy} 仍注册（迁移期不断人）`)
-        }
+        // 旧名别名已在 2.2 摘除（2026-11-30）：注册表里只应有主名
+        t.eq(
+          registered.filter((name) => ['wb_append', 'wb_export', 'wb_mindmap', 'wb_graph', 'wb_evolution'].includes(name)),
+          [],
+          '旧名别名已摘除，注册表里只有主名',
+        )
 
         // 元信息带分类（面板据此分组）
         for (const [name, definition] of plugin.tools) {
           t.includes(['read', 'write', 'maintain', 'generate'], definition.category, `${name} 带 category`)
         }
 
-        // 面板 → 工具映射：只许指向真实主名
+        // 面板 → 工具映射：只许指向真实主名，且**每条都必须真被 server 读过**
+        // （2026-11-27 删了 5 条零消费端的映射：status/move/restore/revisions/sources。
+        //  它们让"面板走工具"这句话看起来成立，实际那几个动作走的是面板自写分支。）
+        const apiSrc = fs.readFileSync(new URL('../../src/server/index.mjs', import.meta.url), 'utf8')
         const panelKeys = Object.keys(PANEL_TOOL)
-        t.ok(panelKeys.length >= 10, `面板→工具映射 ${panelKeys.length} 条`)
-        for (const key of panelKeys) t.includes(primary, PANEL_TOOL[key], `面板 ${key} → ${PANEL_TOOL[key]} 是主名`)
+        t.ok(panelKeys.length >= 8, `面板→工具映射 ${panelKeys.length} 条`)
+        for (const key of panelKeys) {
+          t.includes(primary, PANEL_TOOL[key], `面板 ${key} → ${PANEL_TOOL[key]} 是主名`)
+          t.includes(apiSrc, `PANEL_TOOL.${key}`, `面板 ${key} 的映射真的被 server 用过`)
+        }
 
         /**
          * 复用不是嘴上说：面板通道里必须**真的调** wb 工具（invokeTool + PANEL_TOOL），
          * 而不是各自再调一遍 core。
          */
-        const apiSrc = fs.readFileSync(new URL('../../src/server/index.mjs', import.meta.url), 'utf8')
         t.includes(apiSrc, 'invokeTool(context, PANEL_TOOL.', '面板动作通过 invokeTool 调工具')
         for (const key of ['read', 'write', 'delete', 'export', 'validate']) {
           t.includes(apiSrc, `PANEL_TOOL.${key}`, `面板 ${key} 走工具映射（PANEL_TOOL.${key}）`)
@@ -270,18 +274,9 @@ export const suite = {
         t.eq(panelReadData.markdown, toolRead.data.markdown, '面板 read 与 wb_read 回同一份正文')
         t.eq(panelReadData.rev ?? panelReadData.provenance?.rev, toolRead.data.rev ?? toolRead.data.provenance?.rev, '面板与工具拿到同一个 rev')
 
-        /* ② 别名：wb_export（旧名）与 wb_export_book（新名）指向同一实现 */
+        /* ② 导出（旧名别名已摘除，只测主名） */
         const byNew = await plugin.call('wb_export_book', { format: 'json', outDir: '大肥鱼工作室/成品' }, at)
-        const byOld = await plugin.call('wb_export', { format: 'json', outDir: '大肥鱼工作室/成品' }, at)
         t.eq(byNew.ok, true, 'wb_export_book 可用')
-        t.eq(byOld.ok, true, '旧名 wb_export 仍可用（别名）')
-        t.eq(byOld.data.path ?? byOld.data.file, byNew.data.path ?? byNew.data.file, '新旧名落到同一个产物路径')
-
-        /* ③ 别名：wb_append 等价于 wb_write{action:"append"} */
-        const viaOld = await plugin.call('wb_append', { sid, markdown_text: '旧名追加的一段。', reason: '别名追加' }, at)
-        const viaNew = await plugin.call('wb_write', { action: 'append', sid, markdown_text: '新名追加的一段。', reason: '新名追加' }, at)
-        t.eq(viaOld.ok, true, 'wb_append（旧名）可用')
-        t.eq(viaNew.ok, true, 'wb_write{action:"append"}（新名）可用')
 
         /* ④ 归类硬标准：wb_write 不再接受 move（库操作归维护） */
         const wrong = await plugin.call('wb_write', { action: 'move', sid, newName: '改个名', reason: '试试' }, at)

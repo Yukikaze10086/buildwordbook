@@ -12,5 +12,5 @@
         repoDir: 大肥鱼仓库
         # 工作室：设定条目、草稿、工作日志、成品都放这里
         studioDir: 大肥鱼工作室
-        # 导出成品的默认标题（wb_export 仍要求显式 outDir）
+        # 导出成品的默认标题（wb_export_book 仍要求显式 outDir）
         title: 世界观设定书

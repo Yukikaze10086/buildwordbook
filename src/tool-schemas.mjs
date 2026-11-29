@@ -1,10 +1,6 @@
-// 各工具的 parameters（标准 JSON Schema）。2026-11-26 起 13 个。
-//
-// 单独成文件的两个理由：① index.js 回到"只做注册与转发"（施工 §4：≤300 行）；
-// ② schema 是给模型看的契约，改它比改逻辑频繁，分开 diff 更清楚。
-//
-// 约定：`required` 写在对象层（2.0 踩过"作者方言 required:true 写在属性内"的坑，
-// 那种写法需要 defineTool 编译；2.1 直接给标准 JSON Schema，不经编译）。
+// 各工具的 parameters（标准 JSON Schema）。数量以本文件的 export 为准，注释里不写死。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-tool-schemas
+
 
 export const READ = {
   type: 'object',
@@ -74,7 +70,7 @@ export const WRITE = {
     },
     baseRev: { type: 'integer', description: '既有条目必填：先 wb_read 拿 rev' },
     mode: { type: 'string', enum: ['replace', 'section'], description: 'replace=整篇替换；section=只换 anchor 那个字段' },
-    anchor: { type: 'string', description: 'mode=section 时的字段定位，如「详情」或「生理结构/详情」' },
+    anchor: { type: 'string', description: 'mode=section 时的字段定位（如 详情 / 生理结构/详情）' },
     newName: { type: 'string', description: 'action=move：新条目名' },
     category: { type: 'string', description: 'action=move：新分类' },
     subPath: { type: 'array', items: { type: 'string' } },
@@ -96,7 +92,7 @@ export const DELETE = {
     name: { type: 'string' },
     category: { type: 'string' },
     subPath: { type: 'array', items: { type: 'string' } },
-    baseRev: { type: 'integer' },
+    baseRev: { type: 'integer', description: '改/删既有条目必填，取自 wb_read 的 rev' },
     hard: { type: 'boolean', description: 'true=真删（默认软删，可恢复）' },
     force: { type: 'boolean', description: '有子条目时也要删，就连带软删子树' },
   },
@@ -210,6 +206,7 @@ export const RESTORE = {
     sid: { type: 'string', description: '要恢复的条目 sid（优先）' },
     name: { type: 'string', description: '或按名称找回收站里的条目' },
     category: { type: 'string' },
+    subPath: { type: 'array', items: { type: 'string' }, description: '和 name 一起用：限定子路径，避免同名条目认错' },
     trashFile: { type: 'string', description: '回收站里的具体文件（相对 草稿/），一般不填' },
   },
   required: ['reason'],
@@ -220,20 +217,23 @@ export const GROUPS = {
   type: 'object',
   properties: {
     action: { type: 'string', enum: ['list', 'create', 'rename', 'archive'] },
-    gid: { type: 'string' },
-    name: { type: 'string' },
+    gid: { type: 'string', description: 'rename / archive 必填：要动哪个组' },
+    name: { type: 'string', description: 'create 必填（组名）；rename 必填（新名字）' },
     dir: { type: 'string', description: '组目录名（省略=用组名）' },
-    reason: { type: 'string', description: 'archive 必填' },
+    reason: { type: 'string', description: 'archive 必填：为什么归档（会进台账）' },
   },
   required: ['action'],
 }
 
-/** 2026-11-26 新增：来源清单 + 引用台账（只读）。 */
+/** 2026-11-26 新增：来源清单 + 引用台账（只读）。2026-11-28 加 text：读来源正文（含 docx）。 */
 export const SOURCES = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['list', 'check'], description: 'list=列出已确认来源；check=查某个路径' },
-    path: { type: 'string', description: 'action=check 时必填' },
+    action: { type: 'string', enum: ['list', 'check', 'text'], description: 'list=列出已确认来源；check=查某个路径；text=读来源正文（docx 也能读，行号以本工具为准）' },
+    path: { type: 'string', description: 'action=check / text 时必填（相对工作区）' },
+    from: { type: 'integer', description: 'action=text 的起始行（1 起）' },
+    to: { type: 'integer', description: 'action=text 的结束行' },
+    maxChars: { type: 'integer', description: 'action=text 最多回多少字（默认 12000）' },
     limit: { type: 'integer', description: 'list 最多返回多少条（默认 200）' },
   },
   required: ['action'],
@@ -257,7 +257,7 @@ export const DRAFT_WRITE = {
   type: 'object',
   properties: {
     name: { type: 'string', description: '草稿名（会变成 草稿/拆解/<组>/<名字>.md）' },
-    text: { type: 'string', description: '草稿正文（≤512KB）' },
+    text: { type: 'string', description: '草稿正文（≤512KB）。正文里要写清「来源路径#行区间」，否则写条目时会被判成没拆过' },
     mode: { type: 'string', enum: ['create', 'append', 'replace'], description: '默认 create：已存在就报错' },
     reason: { type: 'string', description: '为什么写这份草稿（可选）' },
   },
@@ -268,6 +268,7 @@ export const DRAFT_READ = {
   type: 'object',
   properties: {
     name: { type: 'string', description: '省略=列清单；给了就读这一份' },
+    entity: { type: 'string', description: '按实体取碎片：把名字/路径含该关键词的草稿全部拼回来（聚合阶段用这个，不要重读语料）' },
     range: { type: 'string', description: '行区间，如 "1-80"' },
     maxChars: { type: 'integer', description: '最多回多少字（默认 6000）' },
   },
@@ -277,14 +278,15 @@ export const MOVE = {
   type: 'object',
   properties: {
     action: { type: 'string', enum: ['move', 'move-batch', 'merge'], description: 'move=改名/换分类；move-batch=批量；merge=合并两条' },
-    sid: { type: 'string' },
+    sid: { type: 'string', description: '要改的条目 sid（move 只认 sid）' },
     name: { type: 'string' },
     category: { type: 'string' },
     subPath: { type: 'array', items: { type: 'string' } },
+    target: { type: 'object', description: '{sid|name|category}，与 sid 二选一' },
     newName: { type: 'string', description: '改名后的名字' },
     newCategory: { type: 'string', description: '换到哪个分类' },
     newSubPath: { type: 'array', items: { type: 'string' } },
-    baseRev: { type: 'integer' },
+    baseRev: { type: 'integer', description: '改/删既有条目必填，取自 wb_read 的 rev' },
     targets: { type: 'array', description: 'move-batch 的批量目标', items: { type: 'object' } },
     sources: { type: 'array', description: 'merge 的源条目', items: { type: 'object' } },
     reason: { type: 'string' },
@@ -296,12 +298,12 @@ export const GRAPH_LINK = {
   type: 'object',
   properties: {
     action: { type: 'string', enum: ['link', 'unlink', 'rebuild-mentions'], description: '建边 / 删边 / 重算提及（查邻居与统计用 wb_export_graph）' },
-    source: { type: 'object', description: '{sid|name|category}' },
-    target: { type: 'object', description: '{sid|name|category}' },
-    relation: { type: 'object', description: '{core, label}' },
+    source: { type: 'object', description: '{sid|name|category}；link 必填' },
+    target: { type: 'object', description: '{sid|name|category}；link 必填' },
+    relation: { type: 'object', description: '{core, label}；link 必填（core 是关系种类，label 可省）' },
     sid: { type: 'string', description: 'query 用' },
     depth: { type: 'integer', description: 'query 深度 1/2' },
-    reason: { type: 'string' },
+    reason: { type: 'string', description: 'link 必填：为什么建这条边（会进台账）' },
   },
   required: ['action'],
 }
@@ -311,8 +313,12 @@ export const GRAPH_EXPORT = {
   type: 'object',
   properties: {
     action: { type: 'string', enum: ['export', 'query', 'stats'] },
-    sid: { type: 'string' },
-    depth: { type: 'integer' },
+    sid: { type: 'string', description: 'action=query：从哪个条目出发' },
+    name: { type: 'string', description: 'action=query：也可以用条目名' },
+    depth: { type: 'integer', description: 'action=query：跳数 1 或 2（默认 1）' },
+    core: { type: 'string', description: 'action=query：只看某一种关系' },
+    includeMention: { type: 'boolean', description: 'action=query：是否带上提及边（默认不带）' },
+    limit: { type: 'integer', description: 'action=query：返回边数上限（默认 50）' },
     out: { type: 'string', description: '导出路径（必须落在 成品/ 内）' },
   },
 }
@@ -321,12 +327,14 @@ export const GRAPH_EXPORT = {
 export const LINEAGE = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['history', 'revision', 'all'], description: 'history=修订列表；revision=某一版全文；all=时间线' },
+    action: { type: 'string', enum: ['history', 'revision', 'timeline', 'all'], description: 'history=修订列表；revision=某一版全文；timeline=这条条目的阶段时间线（给目标时默认）；all=整个组的时间线' },
     sid: { type: 'string' },
     name: { type: 'string' },
     category: { type: 'string' },
     fileName: { type: 'string', description: '面板传来的文件名（=sid）' },
     rev: { type: 'integer', description: 'action=revision：第几版' },
     limit: { type: 'integer' },
+    all: { type: 'boolean', description: 'true=整个组的时间线（不给目标时也是它）' },
+    out: { type: 'string', description: '给了就导出演变 Markdown 到该路径（必须落在 成品/ 内）' },
   },
 }
