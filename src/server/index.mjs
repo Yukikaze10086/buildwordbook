@@ -212,7 +212,7 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
           data: { cwd: explicit, known: [...knownWorkspaceDirs(config)].slice(0, 20), looksLikeWorkspace: false, hint },
         })
       }
-      rememberWorkspace(config, explicit)
+      rememberWorkspace(config, explicit, sessionId)
       rememberSessionWorkspace(sessionId, explicit)
       // P0-5：显式落点被接受时留一条证据（面板"定位"到底把写路径带到哪）
       recordDiagnostic(config, { kind: 'workspace', source: 'explicit', workspace: explicit, sessionId })
@@ -262,7 +262,7 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
 
   if (candidates.length > 0) {
     const hit = candidates[0]
-    rememberWorkspace(config, hit.cwd)
+    rememberWorkspace(config, hit.cwd, sessionId)
     rememberSessionWorkspace(sessionId, hit.cwd)
     const out = { cwd: hit.cwd, source: hit.source, sessionId }
     if (hit.source === 'session-memo') {
@@ -462,19 +462,30 @@ function rememberedWorkspace(config) {
  *      留着只会让人以为"手选的值更权威"；现在只记 cwd + at。
  *   ② **值没变就不写盘**：`resolveWorkspace()` 每个请求都要跑（含每 3 秒的心跳），
  *      先前等于每 3 秒重写一次同一个文件。
+ *
+ * 2026-12-02 第三次修正（P5）：memo 从"单值"改成"按会话"，并加 30 秒节流。
+ * 现场：一次抓取里这个文件出现 **1718 行 ≈ 573 次写**，而同期面板请求只有 798 条 ——
+ * 因为 diagnostics 里两个工作区（不同 session）交替出现，单值 memo 每请求都失效。
+ * 只按会话分还不够（文件仍是单份，A/B 交替照样每次写），所以再加节流。
  */
-let LAST_WORKSPACE_MEMO = null
+const LAST_WORKSPACE_MEMO = new Map()
+const LAST_WORKSPACE_WRITE_THROTTLE_MS = 30_000
+let LAST_WORKSPACE_WRITTEN_AT = 0
 
-function rememberWorkspace(config, cwd) {
+function rememberWorkspace(config, cwd, sessionId = null) {
   const file = lastWorkspaceFile(config)
   if (!file || !cwd) return
-  if (LAST_WORKSPACE_MEMO === cwd) return
+  const key = String(sessionId ?? 'default')
+  const now = Date.now()
+  const sameAsMemo = LAST_WORKSPACE_MEMO.get(key) === cwd
+  if (sameAsMemo && now - LAST_WORKSPACE_WRITTEN_AT < LAST_WORKSPACE_WRITE_THROTTLE_MS) return
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     const tmp = `${file}.tmp-${process.pid}`
     fs.writeFileSync(tmp, JSON.stringify({ cwd, at: new Date().toISOString() }, null, 2), 'utf8')
     fs.renameSync(tmp, file)
-    LAST_WORKSPACE_MEMO = cwd
+    LAST_WORKSPACE_MEMO.set(key, cwd)
+    LAST_WORKSPACE_WRITTEN_AT = now
   } catch {
     /* 记不住不影响本次解析 */
   }

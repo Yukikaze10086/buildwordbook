@@ -190,6 +190,40 @@ function describeRequestKeys(request) {
   }
 }
 
+/**
+ * 「参数本身就是结论」的动作：只截断会把证据切掉（2026-12-02，P4）。
+ *
+ * 实测：三条 confirm 行 342–540 字符，`selected` 断在**第一个元素**、`roles` 整块丢失 ——
+ * 事后回答不了"当时到底勾了哪些来源"，而那正是定位「清单被覆盖成 3 条」最想要的数据。
+ * 这里把大数组换成「[N 项]」并另附一段 summary，剩下的字段原样保留（上限 2000）。
+ */
+const LOG_SUMMARY_ACTIONS = new Set(['confirm', 'scan', 'import', 'task', 'regroup'])
+
+function summarizePanelBodyForLog(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return body
+  const action = typeof body.action === 'string' ? body.action : ''
+  if (!LOG_SUMMARY_ACTIONS.has(action)) return body
+  const selected = Array.isArray(body.selected) ? body.selected : null
+  const roles = body.roles && typeof body.roles === 'object' ? body.roles : null
+  const revoke = Array.isArray(body.revoke) ? body.revoke : null
+  return {
+    ...body,
+    selected: selected ? `[${selected.length} 项]` : body.selected,
+    roles: roles ? `[${Object.keys(roles).length} 项]` : body.roles,
+    revoke: revoke ? `[${revoke.length} 项]` : body.revoke,
+    summary: {
+      action,
+      selectedCount: selected ? selected.length : null,
+      selectedFirst: selected && selected.length > 0 ? selected[0] : null,
+      rolesCount: roles ? Object.keys(roles).length : 0,
+      revokeCount: revoke ? revoke.length : 0,
+      replace: body.replace === true,
+      mode: body.mode ?? null,
+      group: body.group ?? null,
+    },
+  }
+}
+
 
 /**
  * 读一个**可选**的宿主服务。
@@ -515,9 +549,18 @@ export function apply(ctx, config) {
             try {
               const file = path.join(CONFIG.dataDir, 'panel-requests.log')
               fs.mkdirSync(CONFIG.dataDir, { recursive: true })
+              /**
+               * 摘要优先，再截断（2026-12-02，P4）。
+               *
+               * 旧版一律 `slice(0, 200)`：实测三条 confirm 行 342–540 字符，`selected` 断在
+               * **第一个元素**、`roles` 整块丢失 —— 事后无法回答"当时到底勾了哪些来源"，
+               * 而那正是定位「清单被覆盖成 3 条」最想要的数据。上限提到 2000（本文件已有 400 KB 轮转）。
+               */
+              const shown = summarizePanelBodyForLog(body)
+              const parsedKeys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).join(',') || '（空）' : '（非对象）'
               fs.appendFileSync(
                 file,
-                `${new Date().toISOString()} ${method} body=${describeRawBody(request)} keys=${describeRequestKeys(request)} parsed=${JSON.stringify(body).slice(0, 200)}\n`,
+                `${new Date().toISOString()} ${method} body=${describeRawBody(request)} keys=${describeRequestKeys(request)} parsedKeys=${parsedKeys} parsed=${JSON.stringify(shown).slice(0, 2000)}\n`,
                 'utf8',
               )
               if (fs.statSync(file).size > 400_000) fs.writeFileSync(file, '', 'utf8')

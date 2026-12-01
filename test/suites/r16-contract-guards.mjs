@@ -196,6 +196,43 @@ export const suite = {
       const rejectedBody = await rejected.json()
       t.eq(rejectedBody.code, 'WORKSPACE_UNRESOLVED', '未登记的显式 cwd 被拒（不越界建目录）')
       fs.rmSync(outside, { recursive: true, force: true })
+
+      /**
+       * ── P4：请求日志不能再把「参数本身是结论」的动作截断（2026-12-02）──
+       *
+       * 实机现场：三条 confirm 行 342–540 字符，`selected` 断在第一个元素、`roles` 整块丢失，
+       * 于是「当时到底勾了哪些来源」永远查不出来 —— 而那是定位 P1 最想要的数据。
+       */
+      await route.fetch({
+        method: 'POST',
+        body: { action: 'confirm', sessionId: ws.sessionId, selected: ['file:a', 'file:b', 'file:c'], roles: { 'file:a': 'user-material' }, revoke: ['file:z'] },
+        headers: {},
+      })
+      const reqLog = path.join(ws.dataDir, 'panel-requests.log')
+      const logLines = fs.readFileSync(reqLog, 'utf8').trim().split('\n')
+      const confirmLine = [...logLines].reverse().find((line) => line.includes('confirm')) ?? ''
+      t.ok(confirmLine.includes('selectedCount'), 'P4：confirm 行要带结构化 summary（selectedCount）')
+      t.match(confirmLine, /"selectedCount":3/, 'P4：勾选条数要落盘（3 条）')
+      t.match(confirmLine, /"rolesCount":1/, 'P4：roles 数量要落盘')
+      t.match(confirmLine, /"revokeCount":1/, 'P4：撤销数量要落盘')
+      t.match(confirmLine, /parsedKeys=.*selected/, 'P4：解析后的键名要落盘（旧版 stream body 恒为「空」）')
+
+      /**
+       * ── P5：两个会话交替解析工作区，不该每次请求都重写 last-workspace.json ──
+       *
+       * 现场：一次抓取里该文件 1718 行 ≈ 573 次写，而同期面板请求 798 条 ——
+       * 单值 memo 在 A/B 交替时每请求失效。
+       */
+      const lastWsFile = path.join(ws.dataDir, 'last-workspace.json')
+      // 先各自热身一次（每个会话的第一笔写是允许的），之后再量"是否反复重写"
+      await route.fetch({ method: 'GET', body: { sessionId: ws.sessionId }, headers: {} })
+      await route.fetch({ method: 'GET', body: { sessionId: 'alternate-session' }, headers: {} })
+      const wsMtimeBefore = fs.existsSync(lastWsFile) ? fs.statSync(lastWsFile).mtimeMs : null
+      t.ok(wsMtimeBefore !== null, 'last-workspace.json 应已生成')
+      for (let i = 0; i < 6; i += 1) {
+        await route.fetch({ method: 'GET', body: { sessionId: i % 2 === 0 ? ws.sessionId : 'alternate-session' }, headers: {} })
+      }
+      t.eq(fs.statSync(lastWsFile).mtimeMs, wsMtimeBefore, 'P5：30 秒内交替会话不该反复重写 last-workspace.json')
     } finally {
       ws.cleanup()
     }

@@ -124,7 +124,10 @@ export function resolveOrThrow(context, args) {
   const hint =
     result.reason === 'deleted'
       ? '这个条目已被软删：同名重建会沿用原 sid（action:"create"）。'
-      : '换一种写法重试；或先用 wb_search（mode:"content"）搜正文，再决定是否新建。'
+      : args.sid
+        ? // P6（2026-12-02）：agent 编造 sid 时，回执要直接给出下一步 —— 纪律写在 SKILL.md 里它看不到
+          '这个 sid 不在库里：先 wb_search{mode:"index"} 拿真实 sid（displayId 不是 sid），不要凭记忆猜。'
+        : '换一种写法重试；或先用 wb_search（mode:"content"）搜正文，再决定是否新建。'
   throw wbError(CODES.NOT_FOUND, args.sid ? `没有 sid ${args.sid}。` : `没有「${args.category}｜${args.name}」。`, {
     hint,
     data: { suggest: result.suggest ?? [], provenance: result.provenance, escalation: result.escalation },
