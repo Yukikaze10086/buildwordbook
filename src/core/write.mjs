@@ -1,5 +1,10 @@
 // 写路径（施工 §6.4）——**写序不可换**。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-write
+//
+// 2026-12-01 把纯守卫拆成五个具名阶段（不改行为，只让顺序显形）：
+//   commitEntry = 目标解析① → rev/hash 三判② → 算出新正文③ → 两段式+保真④ → 结构校验⑤
+//                 → 写租约 → 原子写 txt → 库事务 → 台账 → 放锁
+// 前五步是纯判断（不持有状态、不改盘），后三段的**顺序本身就是契约**，所以留在原地。
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -218,25 +223,24 @@ function reprojectFile(db, { groupId, fileRel, text, stat }) {
   return { outline, parsed, hash }
 }
 
-/**
- * 提交一次条目写入（create / update / section）。
- * @returns {{sid, displayId, rev, file, lines, warnings, created, indexStale?, draftId?}}
+/* ---------------------- 写路径的五个守卫阶段 ---------------------- */
+/*
+ * commitEntry 原本是一个 385 行、最深 8 层缩进的函数：目标解析、漂移拦截、锁、rev 三判、
+ * 两段式闸门、保真、结构校验、原子写、库事务、台账全塞在一起。每加一条规则就往中间插一段，
+ * 而「写序不可换」这件事只写在文件头一行注释里 —— 改的人看不见顺序。
+ *
+ * 2026-12-01 把**纯守卫**部分拆成五个具名阶段（不改行为，只让顺序显形）：
+ *   ① resolveWriteTarget  目标是谁 / 能不能写
+ *   ② assertRevAndHash    旧文与 rev / hash 三判（读盘在这里发生）
+ *   ③ buildNextText       算出写完之后的样子
+ *   ④ applySourceGates    两段式闸门 + 保真（只挂 warnings 或抛错）
+ *   ⑤ assertBodyStructure 文件名与正文结构（失败先落 草稿/_拒收）
+ * 剩下的部分（锁 → 原子写 → 库事务 → 台账）留在 commitEntry 里，因为它们的**顺序本身**就是契约。
  */
-export function commitEntry(context, { action = 'create', target = {}, markdown, mode = 'replace', anchor = null, baseRev = null, reason, actor = {} } = {}) {
-  if (!String(reason ?? '').trim()) {
-    throw wbError(CODES.INVALID_CONTENT, '写操作必须带 reason（为什么改）。', { hint: '例如「补上换羽假的来历」。' })
-  }
-  const db = context.db
-  if (!db) throw wbError(CODES.INTERNAL_ERROR, '写路径需要库：请以读写模式打开工作区。')
-  const groupId = context.groupId
-  const warnings = []
 
-  // 写之前先把盘上的漂移收进索引：否则"手写的新文件"会被当成不存在而静默覆盖（18b）。
-  // 但"收编"不等于"允许覆盖"——记下这次被外部改过的文件，下面用 `driftItem` 拦（P0-4）。
-  const reconciled = db ? reconcile(context, { level: 'write' }) : null
-
-  // ── 目标解析（子条目不能单独写：它住在父条目的文件里）──────────
-  let row = locateTarget(db, { groupId, sid: target.sid, category: target.category, subPath: target.subPath, name: target.name })
+/** ① 目标解析：子条目不能单独写（它住在父条目的文件里）；create 撞名与 update 找不到都在这里拦。 */
+function resolveWriteTarget(db, { groupId, action, target }) {
+  const row = locateTarget(db, { groupId, sid: target.sid, category: target.category, subPath: target.subPath, name: target.name })
   if (row?.parent_sid) {
     const parent = dao.getEntryBySid(db, row.parent_sid)
     throw wbError(CODES.INVALID_CONTENT, `「${row.name}」是子条目，不是独立条目。`, {
@@ -256,6 +260,178 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
       data: { target },
     })
   }
+  return row
+}
+
+/**
+ * ② 读旧文 + rev / hash 三判。**读盘发生在这里**，后面的阶段都只吃字符串。
+ *
+ * 三道守卫的顺序不能换：先判「盘上有文件但索引里没有」（绝不静默覆盖），
+ * 再判 baseRev 缺省、baseRev 不等、内容 hash 不符。
+ */
+function assertRevAndHash(context, { row, action, entryName, fileName, fileRel, baseRev, markdown, reason, warnings }) {
+  const fileAbs = fileAbsOf(context, fileName)
+  const oldBuffer = readIf(fileAbs)
+  const oldText = oldBuffer ? oldBuffer.toString('utf8') : ''
+
+  // 盘上有同名文件、但索引里没有：先判断它是好是坏，绝不静默覆盖（验收 3）
+  if (!row && oldText.trim()) {
+    const strayParse = parseBody(oldText, { fileName })
+    if (!strayParse.ok || !strayParse.head) {
+      throw wbError(CODES.UNPARSABLE_TXT, `盘上的「${fileRel}」结构不合法，拒绝覆盖。`, {
+        hint: '先修好这个文件（第一行必须是「# 条目名」），或换一个条目名/分类新建。',
+        data: { file: fileRel, errors: strayParse.errors, snippet: oldText.split('\n').slice(0, 3).join('\n') },
+      })
+    }
+    throw wbError(CODES.NEEDS_DRAFT, `盘上已有「${strayParse.head.title}」，但它还没进索引。`, {
+      hint: '先 wb_read 让它对账入库（会分配 sid），之后再用 action:"update" 带 baseRev 改。',
+      data: { draftId: dumpRejected(context, { markdown, errors: ['目标文件已被占用'], name: entryName }) },
+    })
+  }
+
+  if (row) {
+    const currentRev = Number(row.current_rev ?? 0)
+    if (baseRev === null || baseRev === undefined) {
+      throw wbError(CODES.REV_CONFLICT, `「${entryName}」已存在（rev ${currentRev}），但这次写没有带 baseRev。`, {
+        hint: `先 wb_read 拿到 rev，再带 baseRev:${currentRev} 重写。`,
+        data: { currentRev, sid: row.sid },
+      })
+    }
+    if (Number(baseRev) !== currentRev) {
+      const conflictFile = conflictPackage(context, { entryKey: row.entry_key, sid: row.sid, baseRev, currentRev, oldText, newText: markdown, reason })
+      throw wbError(CODES.REV_CONFLICT, `「${entryName}」的 rev 已经变了：你手上是 ${baseRev}，现在是 ${currentRev}。`, {
+        hint: '重新 wb_read 拿最新正文再改。',
+        data: { currentRev, sid: row.sid, conflictFile },
+      })
+    }
+    if (row.hash && oldBuffer && contentHash(oldBuffer) !== row.hash) {
+      const conflictFile = conflictPackage(context, { entryKey: row.entry_key, sid: row.sid, baseRev, currentRev, oldText, newText: markdown, reason })
+      throw wbError(CODES.REV_CONFLICT, `「${entryName}」的 txt 在库外被改过（内容 hash 与索引不一致）。`, {
+        hint: '先 wb_read 看最新正文（读会自动对账），再决定怎么改。',
+        data: { currentRev, sid: row.sid, conflictFile },
+      })
+    }
+  } else if (baseRev !== null && baseRev !== undefined) {
+    warnings.push(warn('BASE_REV_IGNORED', '新建条目不需要 baseRev，已忽略。'))
+  }
+
+  return { oldText }
+}
+
+/** ③ 算出「写完之后的样子」：replace 就是整篇，section 是替换某一个字段。 */
+function buildNextText({ mode, anchor, oldText, markdown, fileRel }) {
+  const markdownChars = String(markdown ?? '').length
+  if (markdownChars > MAX_ENTRY_CHARS) {
+    throw wbError(CODES.TOO_LARGE, `单次写入 ${markdownChars} 字，超过上限 ${MAX_ENTRY_CHARS}。`, { hint: '拆成多次 wb_write，或用 wb_append 分片追加。' })
+  }
+  if (mode !== 'section') return normalizeText(markdown)
+
+  if (!anchor) throw wbError(CODES.INVALID_CONTENT, 'mode:"section" 需要 anchor（例如「详情」，或「生理结构/详情」）。')
+  const outline = outlineOf(oldText)
+  if (!outline.ok) throw wbError(CODES.UNPARSABLE_TXT, `盘上的文件解析失败：${fileRel}`)
+  const [childName, fieldName] = String(anchor).includes('/') ? String(anchor).split('/') : [null, String(anchor)]
+  const block = childName ? outline.children.find((c) => c.title === childName) : outline.head
+  if (!block) throw wbError(CODES.NOT_FOUND, `anchor 指向的子条目不存在：${childName}`, { hint: '先 wb_read{detail:"children"} 看有哪些子条目。' })
+  const next = replaceField(oldText, block, fieldName, markdown)
+  if (next === null) throw wbError(CODES.INVALID_CONTENT, `anchor 字段不存在：${fieldName}`, { hint: '合法字段：简介 / 详情 / 用户原文 / AI 补充。' })
+  return normalizeText(next)
+}
+
+/**
+ * ④ 两道「内容还在不在」的闸门：两段式（顺序对得上草稿）+ 保真（信息点还在正文里）。
+ *
+ * 只做两件事：往 warnings 里挂缺口，或直接抛错。**不写盘、不动库** —— 所以它必须在锁里、写盘前。
+ */
+function applySourceGates(context, { nextText, entryName, warnings }) {
+  // 声明了「用户原文：路径#行区间」就必须有草稿覆盖同一段；没有就拒写。
+  // 放在这里是因为 nextText 已经是**写完之后的样子**（replace 与 section 都齐）。
+  const phase = assertTwoPhase(context, { markdown: nextText, entryName })
+  if (phase.missing && phase.missing.length > 0) {
+    // warn 档：照写，但把缺口摆在回执里——删减必须可见，不能只活在模型的脑子里。
+    const list = phase.missing.slice(0, 4).map((s) => (s.from === null ? s.path : `${s.path}#${s.from}-${s.to}`))
+    const more = phase.missing.length > list.length ? ' 等' : ''
+    warnings.push(
+      warn(
+        'TWO_PHASE_GAP',
+        `这条条目有 ${phase.missing.length} 段引用还没拆解：${list.join('、')}${more}。这些内容不可能是"整理后的原文"——要么先补草稿，要么在对话里说明删了什么。`,
+      ),
+    )
+  } else if (phase.checked && phase.spans > 0) {
+    warnings.push(warn('TWO_PHASE_OK', `溯源已对齐草稿：${phase.spans} 段引用，命中 ${phase.drafts.length} 份拆解稿。`))
+  }
+
+  // 闸门只管"顺序对不对"，这里管"内容还在不在"。删减必须可见，不能只活在模型的脑子里。
+  const fidelity = checkFidelity(context, { markdown: nextText })
+  if (!fidelity.checked || fidelity.missing.length === 0) return
+
+  warnings.push(
+    warn(
+      'FIDELITY_GAP',
+      `来源区间里有 ${fidelity.missing.length} 个信息点没出现在正文：${describeGaps(fidelity)}（覆盖率 ${(fidelity.ratio * 100).toFixed(0)}%）。`,
+    ),
+  )
+  if (omissionNote(nextText)) return
+
+  // 强制档 + 大面积失真 + 不申报 = 拒写。
+  // 判据只看"覆盖率"，不判内容对错：这是唯一能用机器守住"不许把用户原文换成另一种口径"的地方。
+  if (phase.mode === 'enforce' && fidelity.ratio < 0.6) {
+    const lost = Math.round((1 - fidelity.ratio) * 100)
+    throw wbError(
+      CODES.FIDELITY_LOSS,
+      `这条条目把被引用区间的内容删掉了 ${lost}%（覆盖率 ${(fidelity.ratio * 100).toFixed(0)}%）：${describeGaps(fidelity)}。`,
+      {
+        hint:
+          '要么把原文的信息点写回去，要么在条目里加一行「未收录：…」写清删了什么、为什么删。改写本身不是错，隐瞒改写才是。',
+        data: {
+          ratio: Number(fidelity.ratio.toFixed(3)),
+          missing: fidelity.missing.slice(0, 12),
+          spans: fidelity.spans,
+        },
+      },
+    )
+  }
+  warnings.push(warn('NO_OMISSION_NOTE', '改/删了原文却没有「未收录：」申报——读者无法判断这条设定还是不是原文。'))
+}
+
+/** ⑤ 结构校验：文件名合法 + 正文第一行与条目名一致；失败先把原文落进 草稿/_拒收 再抛。 */
+function assertBodyStructure(context, { nextText, fileName, entryName }) {
+  const parsedName = parseFileName(fileName)
+  if (!parsedName.ok) {
+    const draftId = dumpRejected(context, { markdown: nextText, errors: parsedName.errors, name: entryName })
+    throw wbError(CODES.INVALID_NAME, parsedName.errors.join('；'), { hint: '文件名由分类+子路径+条目名拼出；名字里有非法字符就会这样。', data: { draftId } })
+  }
+  const parsed = parseBody(nextText, { fileName })
+  const problems = [...parsed.errors]
+  if (!parsed.head) problems.push('正文第一行必须是「# 条目名」。')
+  else if (parsed.head.title !== entryName) {
+    problems.push(`正文第一行是「# ${parsed.head.title}」，与目标条目名「${entryName}」不一致（必须完全相同）。`)
+  }
+  if (problems.length > 0) {
+    const draftId = dumpRejected(context, { markdown: nextText, errors: problems, name: entryName })
+    throw wbError(CODES.INVALID_CONTENT, problems.join('；'), { hint: '修好 markdown 结构后重试；原文已存进草稿/_拒收。', data: { draftId } })
+  }
+  return parsed
+}
+
+/**
+ * 提交一次条目写入（create / update / section）。
+ * @returns {{sid, displayId, rev, file, lines, warnings, created, indexStale?, draftId?}}
+ */
+export function commitEntry(context, { action = 'create', target = {}, markdown, mode = 'replace', anchor = null, baseRev = null, reason, actor = {} } = {}) {
+  if (!String(reason ?? '').trim()) {
+    throw wbError(CODES.INVALID_CONTENT, '写操作必须带 reason（为什么改）。', { hint: '例如「补上换羽假的来历」。' })
+  }
+  const db = context.db
+  if (!db) throw wbError(CODES.INTERNAL_ERROR, '写路径需要库：请以读写模式打开工作区。')
+  const groupId = context.groupId
+  const warnings = []
+
+  // 写之前先把盘上的漂移收进索引：否则"手写的新文件"会被当成不存在而静默覆盖（18b）。
+  // 但"收编"不等于"允许覆盖"——记下这次被外部改过的文件，下面用 `driftItem` 拦（P0-4）。
+  const reconciled = db ? reconcile(context, { level: 'write' }) : null
+
+  // ── 目标解析（子条目不能单独写：它住在父条目的文件里）──────────
+  const row = resolveWriteTarget(db, { groupId, action, target })
 
   const categoryId = row ? row.category_id : normalizeCategory(target.category)
   const subPath = row ? (row.section_path ? row.section_path.split('｜') : []) : (target.subPath ?? []).filter(Boolean)
@@ -292,139 +468,16 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
   const lock = acquireLock({ lockFile: path.join(context.paths.logs, '.write.lock') })
   try {
     // ── ② 读旧文 + baseRev / hash 校验 ──────────────────────
-    const oldBuffer = readIf(fileAbs)
-    const oldText = oldBuffer ? oldBuffer.toString('utf8') : ''
-
-    // 盘上有同名文件、但索引里没有：先判断它是好是坏，绝不静默覆盖（验收 3）
-    if (!row && oldText.trim()) {
-      const strayParse = parseBody(oldText, { fileName })
-      if (!strayParse.ok || !strayParse.head) {
-        throw wbError(CODES.UNPARSABLE_TXT, `盘上的「${fileRel}」结构不合法，拒绝覆盖。`, {
-          hint: '先修好这个文件（第一行必须是「# 条目名」），或换一个条目名/分类新建。',
-          data: { file: fileRel, errors: strayParse.errors, snippet: oldText.split('\n').slice(0, 3).join('\n') },
-        })
-      }
-      throw wbError(CODES.NEEDS_DRAFT, `盘上已有「${strayParse.head.title}」，但它还没进索引。`, {
-        hint: '先 wb_read 让它对账入库（会分配 sid），之后再用 action:"update" 带 baseRev 改。',
-        data: { draftId: dumpRejected(context, { markdown: markdown, errors: ['目标文件已被占用'], name: entryName }) },
-      })
-    }
-
-    if (row) {
-      const currentRev = Number(row.current_rev ?? 0)
-      if (baseRev === null || baseRev === undefined) {
-        throw wbError(CODES.REV_CONFLICT, `「${entryName}」已存在（rev ${currentRev}），但这次写没有带 baseRev。`, {
-          hint: `先 wb_read 拿到 rev，再带 baseRev:${currentRev} 重写。`,
-          data: { currentRev, sid: row.sid },
-        })
-      }
-      if (Number(baseRev) !== currentRev) {
-        const conflictFile = conflictPackage(context, { entryKey: row.entry_key, sid: row.sid, baseRev, currentRev, oldText, newText: markdown, reason })
-        throw wbError(CODES.REV_CONFLICT, `「${entryName}」的 rev 已经变了：你手上是 ${baseRev}，现在是 ${currentRev}。`, {
-          hint: '重新 wb_read 拿最新正文再改。',
-          data: { currentRev, sid: row.sid, conflictFile },
-        })
-      }
-      if (row.hash && oldBuffer && contentHash(oldBuffer) !== row.hash) {
-        const conflictFile = conflictPackage(context, { entryKey: row.entry_key, sid: row.sid, baseRev, currentRev, oldText, newText: markdown, reason })
-        throw wbError(CODES.REV_CONFLICT, `「${entryName}」的 txt 在库外被改过（内容 hash 与索引不一致）。`, {
-          hint: '先 wb_read 看最新正文（读会自动对账），再决定怎么改。',
-          data: { currentRev, sid: row.sid, conflictFile },
-        })
-      }
-    } else if (baseRev !== null && baseRev !== undefined) {
-      warnings.push(warn('BASE_REV_IGNORED', '新建条目不需要 baseRev，已忽略。'))
-    }
+    const { oldText } = assertRevAndHash(context, { row, action, entryName, fileName, fileRel, baseRev, markdown, reason, warnings })
 
     // ── 正文（replace / section）────────────────────────────
-    const markdownChars = String(markdown ?? '').length
-    if (markdownChars > MAX_ENTRY_CHARS) {
-      throw wbError(CODES.TOO_LARGE, `单次写入 ${markdownChars} 字，超过上限 ${MAX_ENTRY_CHARS}。`, { hint: '拆成多次 wb_write，或用 wb_append 分片追加。' })
-    }
-    let nextText
-    if (mode === 'section') {
-      if (!anchor) throw wbError(CODES.INVALID_CONTENT, 'mode:"section" 需要 anchor（例如「详情」，或「生理结构/详情」）。')
-      const outline = outlineOf(oldText)
-      if (!outline.ok) throw wbError(CODES.UNPARSABLE_TXT, `盘上的文件解析失败：${fileRel}`)
-      const [childName, fieldName] = String(anchor).includes('/') ? String(anchor).split('/') : [null, String(anchor)]
-      const block = childName ? outline.children.find((c) => c.title === childName) : outline.head
-      if (!block) throw wbError(CODES.NOT_FOUND, `anchor 指向的子条目不存在：${childName}`, { hint: '先 wb_read{detail:"children"} 看有哪些子条目。' })
-      const next = replaceField(oldText, block, fieldName, markdown)
-      if (next === null) throw wbError(CODES.INVALID_CONTENT, `anchor 字段不存在：${fieldName}`, { hint: '合法字段：简介 / 详情 / 用户原文 / AI 补充。' })
-      nextText = normalizeText(next)
-    } else {
-      nextText = normalizeText(markdown)
-    }
+    const nextText = buildNextText({ mode, anchor, oldText, markdown, fileRel })
 
-    // ── ②' 两段式闸门：先拆解，后聚合（失败什么都不写）────────
-    // 声明了「用户原文：路径#行区间」就必须有草稿覆盖同一段；没有就拒写。
-    // 放在这里是因为 nextText 已经是**写完之后的样子**（replace 与 section 都齐）。
-    const phase = assertTwoPhase(context, { markdown: nextText, entryName })
-    if (phase.missing && phase.missing.length > 0) {
-      // warn 档：照写，但把缺口摆在回执里——删减必须可见，不能只活在模型的脑子里。
-      const list = phase.missing.slice(0, 4).map((s) => (s.from === null ? s.path : `${s.path}#${s.from}-${s.to}`))
-      const more = phase.missing.length > list.length ? ' 等' : ''
-      warnings.push(
-        warn(
-          'TWO_PHASE_GAP',
-          `这条条目有 ${phase.missing.length} 段引用还没拆解：${list.join('、')}${more}。这些内容不可能是"整理后的原文"——要么先补草稿，要么在对话里说明删了什么。`,
-        ),
-      )
-    } else if (phase.checked && phase.spans > 0) {
-      warnings.push(warn('TWO_PHASE_OK', `溯源已对齐草稿：${phase.spans} 段引用，命中 ${phase.drafts.length} 份拆解稿。`))
-    }
-
-    // ── ②'' 保真：被引用区间里的信息点有没有落进正文 ──────────
-    // 闸门只管"顺序对不对"，这里管"内容还在不在"。删减必须可见，不能只活在模型的脑子里。
-    const fidelity = checkFidelity(context, { markdown: nextText })
-    if (fidelity.checked && fidelity.missing.length > 0) {
-      warnings.push(
-        warn(
-          'FIDELITY_GAP',
-          `来源区间里有 ${fidelity.missing.length} 个信息点没出现在正文：${describeGaps(fidelity)}（覆盖率 ${(fidelity.ratio * 100).toFixed(0)}%）。`,
-        ),
-      )
-      if (!omissionNote(nextText)) {
-        // 强制档 + 大面积失真 + 不申报 = 拒写。
-        // 判据只看"覆盖率"，不判内容对错：这是唯一能用机器守住"不许把用户原文换成另一种口径"的地方。
-        if (phase.mode === 'enforce' && fidelity.ratio < 0.6) {
-          const lost = Math.round((1 - fidelity.ratio) * 100)
-          throw wbError(
-            CODES.FIDELITY_LOSS,
-            `这条条目把被引用区间的内容删掉了 ${lost}%（覆盖率 ${(fidelity.ratio * 100).toFixed(0)}%）：${describeGaps(fidelity)}。`,
-            {
-              hint:
-                '要么把原文的信息点写回去，要么在条目里加一行「未收录：…」写清删了什么、为什么删。改写本身不是错，隐瞒改写才是。',
-              data: {
-                ratio: Number(fidelity.ratio.toFixed(3)),
-                missing: fidelity.missing.slice(0, 12),
-                spans: fidelity.spans,
-              },
-            },
-          )
-        }
-        warnings.push(
-          warn('NO_OMISSION_NOTE', '改/删了原文却没有「未收录：」申报——读者无法判断这条设定还是不是原文。'),
-        )
-      }
-    }
+    // ── ②' 两段式闸门 + ②'' 保真校验（失败什么都不写）──────────
+    applySourceGates(context, { nextText, entryName, warnings })
 
     // ── ③ 校验（失败什么都不写）─────────────────────────────
-    const parsedName = parseFileName(fileName)
-    if (!parsedName.ok) {
-      const draftId = dumpRejected(context, { markdown: nextText, errors: parsedName.errors, name: entryName })
-      throw wbError(CODES.INVALID_NAME, parsedName.errors.join('；'), { hint: '文件名由分类+子路径+条目名拼出；名字里有非法字符就会这样。', data: { draftId } })
-    }
-    const parsed = parseBody(nextText, { fileName })
-    const problems = [...parsed.errors]
-    if (!parsed.head) problems.push('正文第一行必须是「# 条目名」。')
-    else if (parsed.head.title !== entryName) {
-      problems.push(`正文第一行是「# ${parsed.head.title}」，与目标条目名「${entryName}」不一致（必须完全相同）。`)
-    }
-    if (problems.length > 0) {
-      const draftId = dumpRejected(context, { markdown: nextText, errors: problems, name: entryName })
-      throw wbError(CODES.INVALID_CONTENT, problems.join('；'), { hint: '修好 markdown 结构后重试；原文已存进草稿/_拒收。', data: { draftId } })
-    }
+    const parsed = assertBodyStructure(context, { nextText, fileName, entryName })
 
     // ── ④ 写 txt（真相此刻更新）─────────────────────────────
     ensureGroupDirsFor(context.paths, context.group) // 惰性建组目录（验收 31）
