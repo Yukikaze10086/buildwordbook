@@ -124,6 +124,99 @@ export const suite = {
       t.match(String(unknown.body?.hint ?? ''), /重启|重载/, '未知动作的提示里要写清"重启/重载插件"')
       t.includes(clientSrc, 'explainStaleAction', '客户端要把这类错误翻译成"需要重启"')
       t.match(clientSrc, /重启 DSH（或重载插件）/, '客户端提示里要出现重启二字')
+      // P1 客户端契约：取消勾选一条「原本就勾着的」= 撤销，必须真的发出去
+      t.includes(clientSrc, 'const revoke = invEntries', '客户端提交确认要算 revoke 列表')
+      t.includes(clientSrc, 'e.checked === true && checked[e.id] !== true', 'revoke 只认"原本勾着、现在取消"的行')
+      t.includes(clientSrc, "run('confirm', { selected: ids, revoke, roles })", 'confirm 请求要带 revoke')
+      t.includes(clientSrc, '取消勾选 = 撤销', '清单头上要把"取消勾选 = 撤销"讲明白')
+
+      /**
+       * ⑧ P1 并集语义（2026-12-02 实机事故复刻）
+       *
+       * 事故链：增量运行时用户只勾「本次新增」→ 旧实现把 39 条历史来源整条抹掉 →
+       * `来源清单.json` 只剩 3 条 → 168 处 V9 → 导出被拒。这条断言就是那个现场。
+       */
+      fs.writeFileSync(path.join(inbox, '丙.txt'), '丙的开场白。\n', 'utf8')
+      fs.writeFileSync(path.join(ws.cwd, '大肥鱼仓库', '链接清单.txt'), 'https://example.com/share/abc\n', 'utf8')
+      pipeline.scanSources(ctx, {})
+      const inv2 = pipeline.pipelineStatus(ctx).inventory
+      const before = JSON.parse(fs.readFileSync(path.join(logs, '来源清单.json'), 'utf8'))
+      t.ok(before.sources.length >= 2, `并集前清单已有 ${before.sources.length} 条`)
+
+      const freshRows = (inv2.entries ?? []).filter(
+        (e) => e.selectable !== false && (String(e.relPath ?? '').endsWith('丙.txt') || e.id === 'url:https://example.com/share/abc'),
+      )
+      t.eq(freshRows.length, 2, '扫描应发现 1 个新文件 + 1 个新链接')
+
+      const afterUnion = pipeline.confirmSelection(ctx, { selected: freshRows.map((e) => e.id), roles: {} })
+      const manifest2 = JSON.parse(fs.readFileSync(path.join(logs, '来源清单.json'), 'utf8'))
+      t.eq(manifest2.sources.length, before.sources.length + 2, '只勾新增 → 清单应变成并集（旧条目 + 本次 2 条）')
+      t.ok(
+        manifest2.sources.some((s) => String(s.path).endsWith('甲.txt')),
+        '历史来源「甲」必须还在 —— 它被抹掉就是 168 处 V9 的根因',
+      )
+      t.eq(afterUnion.added, 2, '回执应报本次新增 2 条')
+      t.eq(afterUnion.total, manifest2.sources.length, '回执 total 与清单条数一致')
+      t.ok(
+        manifest2.sources.some((s) => s.kind === 'url') && manifest2.sources.some((s) => s.kind === 'file'),
+        '文件与链接并存时身份键不能互相顶掉',
+      )
+      // §7.2：share 角色不是合法 role → 兜底成 user-material，但必须"说出口"
+      t.ok((afterUnion.coercedRoles ?? []).length >= 1, '角色兜底应被回执报出来（share → user-material）')
+
+      // ⑨ W-09 反转：确认后写回"已确认集合"，下次扫描历史项仍是勾着的
+      const checkedFile = JSON.parse(fs.readFileSync(path.join(logs, '清单勾选.json'), 'utf8'))
+      t.ok(Object.keys(checkedFile).length >= 3, `确认后勾选快照应有已确认项（实际 ${Object.keys(checkedFile).length}）`)
+      pipeline.scanSources(ctx, {})
+      const rescanned = pipeline.pipelineStatus(ctx).inventory
+      const jiaAfterScan = (rescanned.entries ?? []).find((e) => String(e.relPath ?? '').endsWith('甲.txt'))
+      t.eq(jiaAfterScan?.checked, true, '再扫描时历史项应仍是勾着的（旧行为：全 false，用户于是只勾新增）')
+
+      /**
+       * ⑨-b 判层闭环（这才是 168 处 V9 的直接开关）：
+       * 并集之后，`roleResolverFor()` 仍必须把历史来源判成 user 层 ——
+       * 只要这里返回 unknown，`wb_export_book` 就会整本拒收。
+       */
+      const { roleResolverFor } = await load('src/core/sources.mjs')
+      const resolver = roleResolverFor(ctx)
+      const jiaLayer = resolver.resolve(jiaAfterScan?.path ?? '大肥鱼仓库/投递/甲.txt')
+      t.eq(jiaLayer.matched, true, '并集之后历史来源仍要「匹配到」')
+      t.eq(jiaLayer.layer, 'user', '并集之后历史来源仍须判出 user 层（V9 的直接开关）')
+
+      // ⑩ 来源分组.json 也不能被"本次"覆盖
+      const gm2 = JSON.parse(fs.readFileSync(path.join(logs, '来源分组.json'), 'utf8'))
+      const allFiles = Object.values(gm2.groups ?? {}).flatMap((g) => Array.isArray(g.files) ? g.files : [])
+      t.ok(
+        allFiles.some((f) => String(f).endsWith('甲.txt')) && allFiles.some((f) => String(f).endsWith('丙.txt')),
+        '来源分组.json 应同时保留历史与新增文件',
+      )
+
+      // ⑪ 显式撤销：取消勾选 ≠ 空操作
+      const bing = (rescanned.entries ?? []).find((e) => String(e.relPath ?? '').endsWith('丙.txt'))
+      t.ok(Boolean(bing?.id), '清单里应能找到丙的 id')
+      const afterRevoke = pipeline.confirmSelection(ctx, { selected: [], revoke: [bing.id] })
+      const manifest3 = JSON.parse(fs.readFileSync(path.join(logs, '来源清单.json'), 'utf8'))
+      t.eq(manifest3.sources.some((s) => String(s.path).endsWith('丙.txt')), false, 'revoke 应真的撤掉丙')
+      t.eq(afterRevoke.removed, 1, '回执应报撤销 1 条')
+      t.ok(manifest3.sources.some((s) => String(s.path).endsWith('甲.txt')), '撤销不该动到别的来源')
+
+      // ⑫ replace:true 才是整体替换（"我确实要清空历史"）
+      const afterReplace = pipeline.confirmSelection(ctx, { selected: freshRows.map((e) => e.id), replace: true })
+      const manifest4 = JSON.parse(fs.readFileSync(path.join(logs, '来源清单.json'), 'utf8'))
+      t.eq(manifest4.sources.length, 2, 'replace:true 只留本次勾选（文件 + 链接）')
+      t.eq(afterReplace.total, 2, 'replace 回执 total 应为本次条数')
+
+      // ⑬ 重复确认幂等：并集之后再来一次，条数不变、台账 times 不被推高
+      const beforeTimes = JSON.parse(fs.readFileSync(path.join(logs, '引用历史.json'), 'utf8')).entries
+      const jiaKey = beforeTimes.find((e) => String(e.path ?? '').endsWith('甲.txt'))?.key
+      const jiaTimesBefore = jiaKey ? beforeTimes.find((e) => e.key === jiaKey)?.times : null
+      pipeline.confirmSelection(ctx, { selected: freshRows.map((e) => e.id) })
+      const manifest5 = JSON.parse(fs.readFileSync(path.join(logs, '来源清单.json'), 'utf8'))
+      t.eq(manifest5.sources.length, 2, '重复确认应幂等（条数不变）')
+      if (jiaKey) {
+        const jiaTimesAfter = JSON.parse(fs.readFileSync(path.join(logs, '引用历史.json'), 'utf8')).entries.find((e) => e.key === jiaKey)?.times
+        t.eq(jiaTimesAfter, jiaTimesBefore, '重复确认不该把历史来源的 times 推高')
+      }
     } finally {
       ws.cleanup()
     }

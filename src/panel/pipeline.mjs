@@ -4,6 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { escapeCell, fmtBytes } from '../util/format.mjs'
+import { VALID_ROLES, coercedRoleEntries, sourceKeyOf, sourcesFromEntries } from './manifest-sources.mjs'
 import { REPO_INBOX_NAME, relativeToWorkspace } from '../workspace-layout.mjs'
 import { discoverCorpus } from '../workspace-corpus.mjs'
 import { groupOptions, createGroup, groupDirsOf } from '../core/groups.mjs'
@@ -43,8 +44,7 @@ export const CHECKLIST_MD_FILE = '来源核对表.md'
 /** W-09：勾选状态（刷新/确认之间保留；确认成功后清空）。 */
 export const CHECKED_FILE = '清单勾选.json'
 /** 合法的投料角色（与 src/source-roles.mjs 同一张表；这里是"能不能写进来源清单"的白名单）。 */
-export const VALID_ROLES = Object.freeze(["user-material","assistant-restate","assistant-output","assistant-reasoning","conversation","exclude"])
-const VALID_ROLE_SET = new Set(VALID_ROLES)
+export { VALID_ROLES }
 /** 链接的自定义名称（url → 用户起的名）。链接清单里只有 URL，名字放这里。 */
 export const LINK_NAMES_FILE = '链接名称.json'
 
@@ -132,6 +132,12 @@ function absKeyOf(cwd, file) {
 function relOf(cwd, file) {
   return path.relative(cwd, file).split(path.sep).join('/')
 }
+
+/**
+ * 「来源清单条目」的身份键：文件按**绝对路径**归一，链接按小写 URL。
+ * 实现在 `manifest-sources.mjs`（与 检测工具/repair-manifest.mjs 共用一份，别在这里再写一遍）。
+ */
+export { sourceKeyOf }
 
 /* --------------------------- 分组映射文件 --------------------------- */
 
@@ -468,8 +474,15 @@ function buildGroupSections(entries, groups, currentGid, extraGids = []) {
  *   `引用历史.json`（累计次数与首次/最近引用时间）
  *   `来源核对表.md`（人可读、可手改）
  *   `来源分组.json`（组 ↔ 文件，供待执行文件用）
+ *
+ * **2026-12-02 语义修正（P1）**：这份清单是「**已确认来源的登记簿**」，不是「本轮任务的来源」。
+ * 旧实现按"本次勾选 = 全部"覆盖写，增量运行时用户只勾新增 → 39 条历史来源被抹掉 →
+ * 168 处 V9 → 导出被拒（见 交接-世界书插件2.3.md §10.3）。现在：
+ *   · 默认**并集**：本次勾选 upsert 进旧清单，旧条目原样保留；
+ *   · `replace: true` 才是整体替换（"我确实要撤销全部历史"）；
+ *   · `revoke: [id]` 显式撤销 —— 有它才能让"取消勾选"不是空操作。
  */
-export function confirmSelection(context, { selected = null, roles = {}, entries: incoming = null } = {}) {
+export function confirmSelection(context, { selected = null, roles = {}, entries: incoming = null, replace = false, revoke = [] } = {}) {
   const paths = pipelinePaths(context.paths)
   const inventory = readJson(paths.inventory)
   if (!inventory || !Array.isArray(inventory.entries)) {
@@ -488,23 +501,48 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
     return entry.checked === true || fromInventory?.checked === true
   })
 
-  if (chosen.length === 0) {
+  const revokeIds = new Set((Array.isArray(revoke) ? revoke : []).map(String))
+  if (chosen.length === 0 && revokeIds.size === 0) {
     throw wbError(CODES.INVALID_CONTENT, '一条都没勾选，没什么可确认的。', {
       hint: '在清单里勾上要处理的来源（至少一条）再点「提交确认」。',
     })
   }
 
-  const sources = chosen.map((entry) => ({
-    path: entry.relPath ?? entry.path ?? entry.url,
-    // 疑似角色（unknown / share / web-page）不是合法 role —— 兜底成 user-material，判层才有结论
-    role: VALID_ROLE_SET.has(roles[entry.id]) ? roles[entry.id] : VALID_ROLE_SET.has(entry.role) ? entry.role : 'user-material',
-    confirmed: true,
-    group: entry.gid ?? context.groupId,
-    kind: entry.kind,
-    fingerprint: entry.fingerprint ?? null,
-    label: entry.label,
-    url: entry.url ?? null,
-  }))
+  const selectedSources = sourcesFromEntries(chosen, { roles, groupId: context.groupId })
+  // §7.2：角色兜底要能被说出口（unknown / share 兜底成 user-material = 权威层）。
+  const coercedRoles = coercedRoleEntries(chosen, roles)
+
+  // 撤销集：id → 身份键（只认本轮清单里出现过的 id；面板只会发它显示过的行）
+  const revokedKeys = new Set(
+    (useIncoming ?? inventory.entries)
+      .filter((entry) => revokeIds.has(String(entry.id)))
+      .map((entry) => sourceKeyOf(context.cwd, entry))
+      .filter(Boolean),
+  )
+
+  // 并集：旧的铺底 → 本次覆盖（角色/分组可更新）→ 撤销的剔掉
+  const previousManifest = replace === true ? null : readJson(paths.manifest)
+  const previousSources = Array.isArray(previousManifest?.sources) ? previousManifest.sources : []
+  const previousKeys = new Set(previousSources.map((source) => sourceKeyOf(context.cwd, source)).filter(Boolean))
+  const byKey = new Map()
+  for (const source of previousSources) {
+    const key = sourceKeyOf(context.cwd, source)
+    if (!key || revokedKeys.has(key)) continue
+    byKey.set(key, source)
+  }
+  for (const source of selectedSources) {
+    const key = sourceKeyOf(context.cwd, source)
+    if (!key) continue
+    byKey.set(key, source)
+  }
+  const sources = [...byKey.values()]
+  if (sources.length === 0) {
+    throw wbError(CODES.INVALID_CONTENT, '确认之后一条来源都不剩了。', {
+      hint: '要清空来源清单请用 replace:true；只想撤掉某几条请用 revoke 并保留其余勾选。',
+    })
+  }
+  const added = sources.filter((source) => !previousKeys.has(sourceKeyOf(context.cwd, source))).length
+  const removed = previousSources.filter((source) => !byKey.has(sourceKeyOf(context.cwd, source))).length
 
   const manifest = { version: 1, generatedAt: new Date().toISOString(), cwd: context.cwd, sources }
   writeJson(paths.manifest, manifest)
@@ -512,39 +550,77 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
   writeJson(paths.inventory, { ...inventory, confirmedAt: manifest.generatedAt })
 
   // 台账：classifySelection 要的是"带勾选的 inventory"，这里造一份最小的
-  const classified = classifySelection({ entries: chosen.map((e) => ({ ...e, checked: true })) }, loadHistory(paths.history))
-  const merged = mergeIntoHistory(loadHistory(paths.history), classified)
+  const history = loadHistory(paths.history)
+  // 回执与核对表看的是"本轮勾选了什么"（历史/新增按台账判）
+  const classified = classifySelection({ entries: chosen.map((e) => ({ ...e, checked: true })) }, history)
+  // 但**写台账只认这次真正新进清单的**：并集之后重复确认不该把 times 一路推高
+  const ledgerClassified = classifySelection(
+    { entries: chosen.filter((e) => !previousKeys.has(sourceKeyOf(context.cwd, e))).map((e) => ({ ...e, checked: true })) },
+    history,
+  )
+  const merged = mergeIntoHistory(history, ledgerClassified)
   saveHistory(paths.history, merged)
   writeText(paths.historyMd, renderHistoryMarkdown({ classified, history: merged, title: '世界书助手' }))
 
-  // 分组映射：只记录**这次确认的**文件，避免把上次的残留当成本次任务
+  /**
+   * 分组映射：**在旧映射上 sync**，不是"用本次重建"。
+   * 只记录本次确认的文件曾让 39 条历史文件从映射里消失（同一个"本次=全部"的误判），
+   * 而完全重建又会把 `regroup` 建出来的空组抹掉 —— 所以保留所有已有组，只重填内容。
+   */
   const groupMap = loadGroupMap(paths.groupMap)
   const nextGroups = {}
+  for (const [gid, group] of Object.entries(groupMap.groups ?? {})) {
+    nextGroups[gid] = { name: group?.name ?? groupNameOf(groupOptions(context.db), gid), files: [], urls: [] }
+  }
   for (const source of sources) {
     const gid = source.group ?? context.groupId
-    // 链接也要留在分组映射里：否则确认之后「这个链接属于哪个组」就丢了（2026-11-25 反馈）
-    if (source.kind !== 'file' && source.kind !== 'url') continue
     nextGroups[gid] = nextGroups[gid] ?? { name: groupNameOf(groupOptions(context.db), gid), files: [], urls: [] }
+    nextGroups[gid].name = nextGroups[gid].name || groupNameOf(groupOptions(context.db), gid)
     if (source.kind === 'file') nextGroups[gid].files.push(source.path)
-    else {
-      nextGroups[gid].urls = nextGroups[gid].urls ?? []
+    else if (source.kind === 'url') {
       const url = String(source.url ?? source.path ?? '').trim()
       if (url) nextGroups[gid].urls.push(url)
     }
   }
   saveGroupMap(paths.groupMap, { ...groupMap, groups: nextGroups })
 
-  writeText(paths.checklist, renderChecklist(manifest, context))
-  // W-09：确认成功后清掉勾选快照 —— 已入库的来源不该下次还勾着
-  writeJson(paths.checked, {})
+  writeText(
+    paths.checklist,
+    renderChecklist(manifest, context, {
+      coercedKeys: new Set(
+        coercedRoles
+          .map((item) => {
+            const entry = chosen.find((e) => e.id === item.id)
+            return entry ? sourceKeyOf(context.cwd, entry) : ''
+          })
+          .filter(Boolean),
+      ),
+    }),
+  )
+  /**
+   * W-09 反转（2026-12-02）：确认成功后**不再清空**勾选快照，而是写回"已确认集合"。
+   * 旧行为让下一次扫描把 39 项历史全显示成未勾 —— 用户于是只勾新增，正好踩中 P1。
+   * 现在"勾 = 已确认"：下次扫描历史项仍是勾着的，观感与登记簿语义一致。
+   */
+  const checkedMap = {}
+  for (const source of sources) {
+    const key = checkedKeyOf(source)
+    if (key) checkedMap[key] = true
+  }
+  writeJson(paths.checked, checkedMap)
 
   return {
     ok: true,
-    confirmed: sources.length,
+    confirmed: chosen.length,
+    total: sources.length,
+    added,
+    removed,
     counts: classified.counts,
     fresh: classified.fresh.map((i) => i.label),
     historical: classified.historical.map((i) => i.label),
     renamed: classified.renamed,
+    /** 角色被兜底成 user-material 的来源（§7.2：让"角色未定"可见，不阻塞） */
+    coercedRoles,
     confirmedGroups: Object.entries(nextGroups).map(([gid, g]) => ({ gid, name: g.name, files: g.files.length })),
     manifestPath: relativeToWorkspace(context.paths, paths.manifest),
     historyPath: relativeToWorkspace(context.paths, paths.history),
@@ -705,7 +781,7 @@ export function regroupSources(context, { createGroup: createName = null, moves 
   }
 }
 
-function renderChecklist(manifest, context) {
+function renderChecklist(manifest, context, { coercedKeys = new Set() } = {}) {
   const lines = [
     '# 来源核对表',
     '',
@@ -717,8 +793,17 @@ function renderChecklist(manifest, context) {
     '|---|---|---|---|---|',
   ]
   manifest.sources.forEach((source, i) => {
-    lines.push(`| ${i + 1} | ${escapeCell(source.path)} | ${source.group ?? context.groupId} | ${source.role} | ${source.fingerprint ? '有' : '—'} |`)
+    // ⚠ = 角色是兜底出来的（unknown / share / web-page → user-material）：不是人定的，别当既成事实
+    const mark = coercedKeys.has(sourceKeyOf(context.cwd, source)) ? ' ⚠' : ''
+    lines.push(`| ${i + 1} | ${escapeCell(source.path)} | ${source.group ?? context.groupId} | ${source.role}${mark} | ${source.fingerprint ? '有' : '—'} |`)
   })
+  if (coercedKeys.size > 0) {
+    lines.push(
+      '',
+      `> ⚠ ${coercedKeys.size} 项来源的 role 不是人定的（原值 unknown / share / web-page），已按 \`user-material\` 记账。`,
+      '> 这意味着它们的引用会被判成「用户原文」层 —— 若其中有 AI 转述，请手动把 role 改成 `assistant-restate` / `assistant-output`。',
+    )
+  }
   lines.push('', '> 想改角色就直接改这张表的 `role` 列，然后让 agent 按它写条目；', '> 面板下次「提交确认」会以勾选时选的角色为准覆盖本表。', '')
   return lines.join('\n')
 }

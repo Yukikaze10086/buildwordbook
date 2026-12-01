@@ -4601,18 +4601,27 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         setNotice(
           total === 0
             ? p.next ?? '没扫到来源：点「智能导入」把资料放进来，或写进 大肥鱼仓库/链接清单.txt。'
-            : `已生成清单：${total} 项（新增 ${p.inventory?.counts?.fresh ?? 0} / 历史 ${p.inventory?.counts?.historical ?? 0}）。勾选后点左侧同一个按钮「提交确认」。`,
+            : `已生成清单：${total} 项（新增 ${p.inventory?.counts?.fresh ?? 0} / 历史 ${p.inventory?.counts?.historical ?? 0}）。历史项默认是勾着的（= 已确认），只勾本次新增即可，清单会保持并集。`,
         )
       }
 
-      /** 提交确认：勾选 → 来源清单 + 引用台账 + 分组映射（判层从此是真的）。 */
+      /**
+       * 提交确认：勾选 → 来源清单 + 引用台账 + 分组映射（判层从此是真的）。
+       *
+       * 2026-12-02（P1）：这份清单是「**已确认来源的登记簿**」，后端默认并集。
+       * 于是「取消勾选」必须显式表达成 `revoke`，否则它是一个空操作：
+       * 只有「原本就是勾着的（= 已确认过）现在被取消」才算撤销。
+       */
       const submitConfirm = async () => {
         const ids = invEntries.filter((e) => e.selectable !== false && checked[e.id] === true).map((e) => e.id)
-        if (ids.length === 0) {
+        const revoke = invEntries
+          .filter((e) => e.selectable !== false && e.checked === true && checked[e.id] !== true)
+          .map((e) => e.id)
+        if (ids.length === 0 && revoke.length === 0) {
           setNotice('先勾选至少一条来源，再点「提交确认」。')
           return
         }
-        const data = await run('confirm', { selected: ids, roles })
+        const data = await run('confirm', { selected: ids, revoke, roles })
         const p = pickPayload(data) ?? {}
         if (p.ok === false || data?.ok === false) {
           setNotice(`提交确认失败：${p.error ?? p.hint ?? data?.message ?? '未知原因'}`)
@@ -4621,8 +4630,14 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         setInventoryOpen(false)
         // 清单在盘上被打了 confirmedAt：本地也不再当它是"待确认"
         setState((s) => ({ ...s, result: { ...s.result, inventory: s.result?.inventory ? { ...s.result.inventory, confirmedAt: new Date().toISOString() } : null } }))
+        // 并集语义：本次勾选 + 历史保留 = 登记簿总数（不是"本次覆盖"）
+        const added = p.added ?? 0
+        const removed = p.removed ?? 0
+        const coerced = Array.isArray(p.coercedRoles) ? p.coercedRoles.length : 0
         setNotice(
-          `已确认 ${p.confirmed ?? ids.length} 项来源（历史 ${p.counts?.historical ?? 0} / 新增 ${p.counts?.fresh ?? 0}）。` +
+          `已确认：本次 ${p.confirmed ?? ids.length} 项${removed > 0 ? `、撤销 ${removed} 项` : ''}` +
+            `，来源清单共 ${p.total ?? p.confirmed ?? ids.length} 项（其中本次新增 ${added}）。` +
+            (coerced > 0 ? ` ⚠️ ${coerced} 条来源角色未定，已按 user-material 记账，请核对。` : '') +
             '来源清单已写进 工作区/工作日志/ —— 从此「用户原文」的判层有依据了。',
         )
         void refresh()
@@ -5701,7 +5716,12 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               'div',
               { className: 'wb-sheetHead' },
               h('span', { className: 'wb-sheetTitle' }, '待确认清单'),
-              h('span', { className: 'wb-meta' }, `${invEntries.length} 项 · 已勾选 ${checkedSelectable}`),
+              /*
+               * 2026-12-02（P1）：勾选 = 「这条来源已确认进登记簿」，不是「本轮要处理它」。
+               * 取消勾选一条已确认项 = 撤销（后端 revoke），所以这里必须把话讲明白，
+               * 否则用户会以为"不勾"只是本次跳过。
+               */
+              h('span', { className: 'wb-meta', title: '勾 = 已确认来源；取消勾选一条已确认项 = 撤销它' }, `${invEntries.length} 项 · 已勾选 ${checkedSelectable}（取消勾选 = 撤销）`),
               h('span', { style: { flex: 1 } }),
               h('button', { className: 'wb-btn', disabled: busy !== null, title: '回到载入区', onClick: () => setInventoryOpen(false) }, '收起 ✕'),
               /*
