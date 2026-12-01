@@ -17,6 +17,7 @@ import { buildForExport, exportGraphHtml, exportMindmap, exportWorldbook } from 
 import { validateWorldbook } from '../core/validate.mjs'
 import { revisionDetail, revisionHistory } from '../core/evolution.mjs'
 import { FEATURE_ORDER, readFeatures, writeFeatures } from '../core/features.mjs'
+import { auditForContext } from '../core/native-audit.mjs'
 import { prepareForRead } from '../core/reconcile.mjs'
 import { CODES, fail, ok, toReceipt, warn, wbError } from '../core/envelope.mjs'
 import { buildTask, confirmSelection, importSources, pipelineStatus, progressOf, regroupSources, saveChecked, saveOnboarding, scanSources } from '../panel/pipeline.mjs'
@@ -558,6 +559,33 @@ function productState(context) {
   }
 }
 
+/**
+ * 原生访问诊断（2026-12-02，E1）：只在「有会话日志 + 命中数超阈值 + 距上次记录 ≥5 分钟」时落一条。
+ * 心跳 `progress` 不记、`status` 也不每 3 秒记 —— 这是 2026-11-26 那次写放大的经验。
+ */
+const LAST_NATIVE_AUDIT = new Map()
+
+function maybeRecordNativeAudit(config, context, audit) {
+  if (!audit?.available || !audit.high) return
+  const key = String(context?.sessionId ?? 'default')
+  const now = Date.now()
+  if (now - (LAST_NATIVE_AUDIT.get(key) ?? 0) < 5 * 60 * 1000) return
+  LAST_NATIVE_AUDIT.set(key, now)
+  const counts = audit.counts ?? {}
+  recordDiagnostic(config, {
+    kind: 'native-audit',
+    action: 'status',
+    ok: true,
+    workspace: context?.cwd ?? null,
+    sessionId: context?.sessionId ?? null,
+    managed: counts.managed ?? 0,
+    read: counts.readManaged ?? 0,
+    shell: counts.shellManaged ?? 0,
+    threshold: audit.threshold,
+    samples: (counts.samples ?? []).slice(0, 3),
+  })
+}
+
 async function runAction(context, action, body, config) {
   switch (action) {
     case 'status': {
@@ -572,6 +600,13 @@ async function runAction(context, action, body, config) {
        */
       // 唯一口径在 dao.groupCounts（与 wb_status 同源；以前两处各写一份裸 SQL，数字会打架）
       const counts = db ? dao.groupCounts(db, group.gid) : { entries: 0, topEntries: 0, deleted: 0, revisions: 0, relations: 0 }
+      /**
+       * 原生访问统计（2026-12-02，E1）：面板每次 status 顺手看一眼"agent 有没有用原生
+       * read/pwsh 碰受管目录"。日志解析有缓存（同 mtime 不重复解压），诊断**每 5 分钟最多记一条**
+       * —— 否则 3 秒一次的心跳会把 panel-diagnostics.jsonl 刷满。
+       */
+      const nativeAudit = auditForContext(context)
+      maybeRecordNativeAudit(config, context, nativeAudit)
       return {
         version: bundleVersionOf(config),
         workspace: paths.cwd,
@@ -588,9 +623,9 @@ async function runAction(context, action, body, config) {
         features,
         featureOrder: FEATURE_ORDER,
         featuresFile: relativeToWorkspace(paths, paths.features),
+        nativeAccess: nativeAudit?.available ? nativeAudit : { available: false, reason: nativeAudit?.reason ?? null },
       }
     }
-
     case 'locate': {
       const { paths, group } = context
       return {

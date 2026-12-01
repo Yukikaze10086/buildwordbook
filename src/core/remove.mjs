@@ -10,6 +10,7 @@ import { resolveOrThrow } from './resolve.mjs'
 import { displayId, assertInside } from './identity.mjs'
 import { normalizeCategory } from '../categories.mjs'
 import { wbError, CODES, warn } from './envelope.mjs'
+import { pushReasonWarning } from './reason.mjs'
 import { nowIso } from './fault.mjs'
 import { relPath } from './context.mjs'
 import { trashDirOf } from '../workspace-layout.mjs'
@@ -80,6 +81,7 @@ export function deleteEntry(context, { sid = null, name = null, category = null,
   })
 
   const warnings = []
+  pushReasonWarning(warnings, reason)
   if (children.length > 0 && (hard || force)) {
     warnings.push(warn('CASCADE_DELETED', `连带软删了 ${children.length} 个子条目。`))
   }

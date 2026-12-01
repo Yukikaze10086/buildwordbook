@@ -54,6 +54,8 @@ export const WARNING_CODES = Object.freeze({
   EMPTY_APPEND: 'EMPTY_APPEND',
   CASCADE_DELETED: 'CASCADE_DELETED',
   RELATIONS_LOST: 'RELATIONS_LOST',
+  /** 2026-12-02：`reason` 只有「更新 / 修改 / 修一下」这类空话 —— 警告，不拦。 */
+  REASON_THIN: 'REASON_THIN',
   // 工作区 / 会话 / 组
   WORKSPACE_INFERRED: 'WORKSPACE_INFERRED',
   WORKSPACE_FROM_CACHE: 'WORKSPACE_FROM_CACHE',
@@ -68,6 +70,11 @@ export const WARNING_CODES = Object.freeze({
   UNLOCK_USED: 'UNLOCK_USED',
   /** 传参查询失败次数已累计，回执里提示还差几次就能拿钥匙。 */
   UNLOCK_PENDING: 'UNLOCK_PENDING',
+  /**
+   * 2026-12-02：会话日志里数到 agent 用**原生 read / pwsh** 动受管目录的次数超阈值。
+   * 插件层拦不住宿主工具，但至少要让它"看得见"（wb_status.data.nativeAccess + 诊断流水）。
+   */
+  NATIVE_ACCESS_HIGH: 'NATIVE_ACCESS_HIGH',
   // 两段式（先拆解后聚合）
   TWO_PHASE_OK: 'TWO_PHASE_OK',
   FIDELITY_GAP: 'FIDELITY_GAP',

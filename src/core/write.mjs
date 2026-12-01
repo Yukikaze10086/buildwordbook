@@ -21,6 +21,7 @@ import { appendRevision } from '../store/ledger.mjs'
 import * as dao from '../store/dao.mjs'
 import { withWriteTx } from '../store/tx.mjs'
 import { wbError, CODES, warn } from './envelope.mjs'
+import { pushReasonWarning } from './reason.mjs'
 import { faulted, nowIso } from './fault.mjs'
 import { relPath } from './context.mjs'
 import { assertTwoPhase } from './two-phase.mjs'
@@ -425,6 +426,7 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
   if (!db) throw wbError(CODES.INTERNAL_ERROR, '写路径需要库：请以读写模式打开工作区。')
   const groupId = context.groupId
   const warnings = []
+  pushReasonWarning(warnings, reason)
 
   // 写之前先把盘上的漂移收进索引：否则"手写的新文件"会被当成不存在而静默覆盖（18b）。
   // 但"收编"不等于"允许覆盖"——记下这次被外部改过的文件，下面用 `driftItem` 拦（P0-4）。
@@ -692,6 +694,7 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
   const retitled = /^#\s+/m.test(oldText) ? oldText.replace(/^#\s+.*$/m, `# ${nextName}`) : `# ${nextName}\n${oldText}`
   /** 收尾阶段的警告（旧文件删不掉等）：与 commitEntry 同一套，别让失败只剩一句注释。 */
   const warnings = []
+  pushReasonWarning(warnings, reason)
   const lock = acquireLock({ lockFile: path.join(context.paths.logs, '.write.lock') })
   try {
     fs.mkdirSync(path.dirname(nextAbs), { recursive: true })

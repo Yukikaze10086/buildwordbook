@@ -6,6 +6,8 @@ import path from 'node:path'
 import * as dao from '../store/dao.mjs'
 import { groupOptions } from './groups.mjs'
 import { readFeatures } from './features.mjs'
+import { warn } from './envelope.mjs'
+import { auditForContext } from './native-audit.mjs'
 
 export function workspaceStatus(context) {
   const db = context.db
@@ -38,6 +40,26 @@ export function workspaceStatus(context) {
   }
   const { features } = readFeatures(context.paths.features)
 
+  /**
+   * 原生访问统计（2026-12-02，E1）：数 agent 用宿主原生 read/grep/pwsh 碰受管目录的次数。
+   *
+   * 代理层门禁只看得见 `wb_*` 的参数，看不见原生工具；这里把"绕过"变成**可见的计数**：
+   * 起过阈值就带一条 NATIVE_ACCESS_HIGH 警告（不拦），并附最近几条样本供人判断。
+   */
+  const nativeAccess = auditForContext(context)
+  const warnings = []
+  if (nativeAccess?.high) {
+    const counts = nativeAccess.counts ?? {}
+    warnings.push(
+      warn(
+        'NATIVE_ACCESS_HIGH',
+        `本次会话有 ${counts.managed} 次原生工具（read ${counts.readManaged} / shell ${counts.shellManaged}）直接碰到受管目录，` +
+          `超过阈值 ${nativeAccess.threshold}。这些调用没有锁、没有台账、rev 不参与三判 —— 删减会不可见。` +
+          (counts.samples?.length ? `最近样本：${counts.samples.slice(0, 2).join('；')}` : ''),
+      ),
+    )
+  }
+
   /** 下一步建议：按"最卡住人的那一环"给一条，而不是列一堆 */
   let next = null
   if (!pipeline.hasManifest) next = '还没有确认过的来源：请用户在面板「载入」里生成清单并提交确认（工具面不替人挑选来源）。'
@@ -64,6 +86,9 @@ export function workspaceStatus(context) {
      * 一条工具调用就能判断是路由没挂上（宿主 200 回 HTML）还是别的问题。
      */
     panel: context.config?.panelRoute ?? null,
+    /** 原生访问计数（agent 用 read/pwsh 绕过代理层的次数；插件拦不住，但让人看得见） */
+    nativeAccess,
+    warnings,
     next,
   }
 }
