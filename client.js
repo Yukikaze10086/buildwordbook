@@ -454,8 +454,12 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-ledGroup[open]>.wb-ddHead{border-bottom-left-radius:0;border-bottom-right-radius:0}
 .wb-ledGroup>.wb-ddBody{padding:6px 0 0 12px;border-top:0}
 /* 提示词注入片段：点一下进/出（开=实心） */
-.wb-injectRow{display:flex;flex-wrap:wrap;gap:6px}
-.wb-inject{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;
+/* 四个注入片段**等分整行**（用户 2026-12-01）：靠 flex:1 1 0 平分宽度。
+   以前是按内容宽度排（flex:0），四个短语长短不一时行尾会留一段空白；
+   min-width:0 + 省略号是兜底 —— 面板窄到放不下四个时让字先省略，
+   而不是把其中一个挤到第二行（那看起来像少了一个按钮）。 */
+.wb-injectRow{display:flex;flex-wrap:wrap;gap:6px;align-items:stretch}
+.wb-inject{flex:1 1 0;min-width:0;justify-content:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:inline-flex;align-items:center;gap:6px;padding:5px 6px;border-radius:999px;
   border:.5px solid var(--dsw-alias-border-l2);background-color:var(--dsw-alias-bg-layer-1);
   color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxxs-11);cursor:pointer;transition:all .12s}
 .wb-inject:hover{border-color:var(--dsw-alias-state-business-primary)}
@@ -3448,6 +3452,33 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         void savePanelSetting({ prompt: text, promptTags, prompts, activePromptId: activeId }, null, { quiet: true })
       }
 
+      /**
+       * 点注入片段时，把它的**正文**同步进提示词模板（2026-12-01 用户要求：
+       * 「快速注入新提示词时，可以在提示词模板看到对应的提示词」）。
+       *
+       * 为什么可以放心写进用户提示词：src/panel-settings.mjs 的 composePrompt() 会跳过
+       * 「用户文本里已经出现过」的片段（`filter((text) => !user.includes(text))`），
+       * 所以任务书里不会重复；写进模板只是把「最终到底会注入什么」提前摊开给人看。
+       * 关掉时把那一句摘掉 —— 摘的是**整句固定文案**，不做模糊匹配。
+       */
+      const applyTagToPrompt = (text, piece, on) => {
+        const body = String(text ?? '')
+        const chunk = String(piece ?? '').trim()
+        if (!chunk) return body
+        const has = body.includes(chunk)
+        if (on) {
+          if (has) return body
+          const trimmed = body.replace(/\s+$/, '')
+          return trimmed ? trimmed + '\n' + chunk : chunk
+        }
+        if (!has) return body
+        return body
+          .replace(chunk, '')
+          .replace(/\n{3,}/g, '\n\n')
+          .replace(/^\s*\n+/, '')
+          .replace(/\s+$/, '')
+      }
+
       const promptCard = h(
         Card,
         {
@@ -3479,8 +3510,24 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 title: tag.text,
                 disabled: busy !== null,
                 onClick: () => {
-                  const next = promptTags.includes(tag.key) ? promptTags.filter((k) => k !== tag.key) : [...promptTags, tag.key]
-                  setState((s) => ({ ...s, result: { ...s.result, settings: { ...(s.result?.settings ?? {}), promptTags: next } } }))
+                  const on = !promptTags.includes(tag.key)
+                  const nextTags = on ? [...promptTags, tag.key] : promptTags.filter((k) => k !== tag.key)
+                  /**
+                   * 模板里立刻能看到这一句（2026-12-01）：
+                   * 以**当前显示的内容**为基准拼接 —— 输入框为空时显示的是默认提示词，
+                   * 从默认提示词接下去才不会让人以为「我刚写的被吃了」。
+                   */
+                  const shown = editorText || promptLib.defaultPrompt || ''
+                  const nextText = applyTagToPrompt(shown, tag.text, on)
+                  setPromptTouched(true)
+                  setPrompt(nextText)
+                  setState((s) => ({
+                    ...s,
+                    result: { ...s.result, settings: { ...(s.result?.settings ?? {}), prompt: nextText, promptTags: nextTags } },
+                  }))
+                  // 本地先落（刷新也在），再尽力同步服务端（任务书要用）
+                  patchLocalSettings({ prompt: nextText, promptTags: nextTags })
+                  void savePanelSetting({ prompt: nextText, promptTags: nextTags }, null, { quiet: true })
                 },
               },
               tag.label,

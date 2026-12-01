@@ -966,6 +966,23 @@ export const suite = {
       const injectTags = Array.isArray(RENDER_POPULATED.result.promptLibrary?.tags) ? RENDER_POPULATED.result.promptLibrary.tags : []
       t.eq(injects.length, injectTags.length, `注入片段按钮 = 提示词库里的片段数（${injectTags.length} 个）`)
       t.ok(injects.length >= 1, '至少渲染出一个注入片段')
+      /**
+       * 四个注入片段**等分整行**（用户 2026-12-01）。
+       * 守两件事：flex:1 1 0（平分宽度，不是按内容长短排）+ min-width:0（窄了先省略，
+       * 而不是把其中一个挤到第二行 —— 那看起来像少了一个按钮）。
+       */
+      t.match(source, /\.wb-inject\{flex:1 1 0;min-width:0;/, '注入片段等分整行（flex:1 1 0 + min-width:0）')
+      t.match(source, /\.wb-injectRow\{display:flex;flex-wrap:wrap;gap:6px;align-items:stretch\}/, '注入片段行是 flex 容器且竖向拉伸（四个按钮等高）')
+      /**
+       * 点一下就能在模板里看到那一句（用户 2026-12-01）：
+       * 之前片段只改 promptTags，输入框里的文本不变 —— 人看不到"最终会注入什么"。
+       * 现在点击会走 applyTagToPrompt 把片段正文并进提示词，并同时落到本地设置 + 服务端。
+       */
+      t.includes(source, 'applyTagToPrompt(shown, tag.text, on)', '片段点击会把正文并进提示词模板')
+      t.includes(source, 'const applyTagToPrompt = (text, piece, on)', '提示词合并是具名函数（可单独读、可单独改）')
+      t.includes(source, 'if (has) return body', '重复点同一片段不会把句子插两遍（幂等）')
+      t.includes(source, 'patchLocalSettings({ prompt: nextText, promptTags: nextTags })', '注入结果落本地设置（刷新后仍在）')
+      t.includes(source, "void savePanelSetting({ prompt: nextText, promptTags: nextTags }, null, { quiet: true })", '注入结果同步服务端（任务书要用）')
 
       /* ⑥ 面板设置：高峰期警告 / 工作日志 / 版本迁移（一键 + 演练） */
       const panelText = text(cards.find((card) => text(card).startsWith('面板设置')))
