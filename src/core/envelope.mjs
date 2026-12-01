@@ -1,4 +1,4 @@
-﻿// 回执与错误码：施工 §8 那张表的唯一落点。
+// 回执与错误码：施工 §8 那张表的唯一落点。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-envelope
 
 export const CODES = Object.freeze({
@@ -8,6 +8,8 @@ export const CODES = Object.freeze({
   DUPLICATE_NAME: 'DUPLICATE_NAME',
   NOT_FOUND: 'NOT_FOUND',
   NEEDS_DRAFT: 'NEEDS_DRAFT',
+  /** 绕过传参直接读本地文件，且本会话还没有钥匙（连续 2 次传参查询失败后会发）。 */
+  NEEDS_KEY: 'NEEDS_KEY',
   FIDELITY_LOSS: 'FIDELITY_LOSS',
   REV_CONFLICT: 'REV_CONFLICT',
   UNPARSABLE_TXT: 'UNPARSABLE_TXT',
@@ -60,6 +62,12 @@ export const WARNING_CODES = Object.freeze({
   FEATURES_BROKEN: 'FEATURES_BROKEN',
   // 扫描范围
   PARTIAL_SCOPE: 'PARTIAL_SCOPE',
+  // 代理层守卫（2026-12-01）：agent 绕过 wb_* 直接动本地文件时劝回结构化传参
+  PROXY_ROUTE: 'PROXY_ROUTE',
+  /** 这次原始读取是拿钥匙放行的（留痕，但不拦）。 */
+  UNLOCK_USED: 'UNLOCK_USED',
+  /** 传参查询失败次数已累计，回执里提示还差几次就能拿钥匙。 */
+  UNLOCK_PENDING: 'UNLOCK_PENDING',
   // 两段式（先拆解后聚合）
   TWO_PHASE_OK: 'TWO_PHASE_OK',
   FIDELITY_GAP: 'FIDELITY_GAP',

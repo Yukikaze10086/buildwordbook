@@ -197,7 +197,13 @@ export const suite = {
       await ok('wb_lineage{timeline}', 'wb_lineage', { sid: a.data.sid })
       await ok('wb_lineage{history}', 'wb_lineage', { sid: a.data.sid, action: 'history' })
       await ok('wb_lineage{revision}', 'wb_lineage', { sid: a.data.sid, action: 'revision', rev: 1 })
-      await ok('wb_lineage{all}', 'wb_lineage', { action: 'all' })
+      /**
+       * wb_lineage{all}（**不带 out**）= 把整库台账倒进上下文。
+       * 2026-12-01 起这一形态归代理层门禁：agent 没有钥匙时回 NEEDS_KEY，
+       * 提示它改用结构化入口，或带 out 落文件（下一行就是那条路）。
+       * 动作本身仍然可用 —— 这里两种形态都点灯，覆盖不减。
+       */
+      await expectCode('wb_lineage{all} 整读台账被门禁拦', 'wb_lineage', { action: 'all' }, 'NEEDS_KEY')
       await ok('wb_lineage{导出}', 'wb_lineage', { out: '大肥鱼工作室/成品/演变时间线.md', all: true })
 
       /* ── wb_validate 三种用法 ── */

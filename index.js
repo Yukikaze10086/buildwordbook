@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { contextForExec } from './src/core/context.mjs'
 import { assertFeature } from './src/core/features.mjs'
 import { ok, toReceipt, warn, CODES, wbError } from './src/core/envelope.mjs'
+import { unlockStatus } from './src/core/unlock.mjs'
 import { handlePanelRequest } from './src/server/index.mjs'
 import { setSettingsStore } from './src/panel-settings.mjs'
 import { makeBundledSkillProvider } from './src/skill-provider.mjs'
@@ -310,15 +311,51 @@ function defineTool({ tool, description, parameters, feature = null, handler, re
     output: { schema: PERMISSIVE, render: (_args, value) => [{ type: 'text', text: render ? render(value) : textOf(value) }] },
     async execute(args = {}, exec) {
       const action = tool
+      /**
+       * context 提到 try 外面（2026-12-01）：代理层守卫的结论挂在 context 上，
+       * 而**失败的回执恰恰最需要它** —— agent 用 grep 的思路去调工具、被规则拒了，
+       * 这时候告诉它「该走结构化传参」才有人看。以前 catch 里拿不到 context，这条线索就丢了。
+       */
+      let context = null
       try {
-        const context = contextForExec(exec, currentConfig(), { mode: 'rw' })
+        context = contextForExec(exec, currentConfig(), { mode: 'rw' })
         if (feature) assertFeature(context.paths.features, feature)
         const data = await handler(context, args ?? {}, exec)
         // core 在自己载荷里附带的结构化告警（如 wb_validate 的 PARTIAL_SCOPE）提到回执级
         const extra = Array.isArray(data?.warnings) ? data.warnings.filter((w) => w && typeof w === 'object' && w.code) : []
-        return ok(action, data, { warnings: [...context.groupWarnings(), ...extra] })
+        return ok(action, data, { warnings: [...context.groupWarnings(), ...(context.proxyWarnings ?? []), ...extra] })
       } catch (error) {
-        return toReceipt(action, error)
+        const receipt = toReceipt(action, error)
+        const proxy = context?.proxyWarnings ?? []
+        if (proxy.length > 0) receipt.warnings = [...(receipt.warnings ?? []), ...proxy]
+        /**
+         * 递钥匙（2026-12-01）。
+         *
+         * 连续 2 次传参查询失败后，别让 agent 干瞪眼：直接把钥匙放进失败回执，
+         * 让它能拿原始数据去核对「是查询幻觉，还是记录真的错了」。
+         * 还没够次数时只提一句还差几次——这不是拦人，是让人知道门在哪。
+         */
+        if (context) {
+          const unlock = unlockStatus(context)
+          // 有失败记录或已解锁时，把状态一并给出：让 agent 看得见"还差几次"，而不是只看到报错
+          if (unlock.unlocked || unlock.failures > 0) {
+            receipt.data = { ...(receipt.data ?? {}), unlock }
+          }
+          if (unlock.unlocked) {
+            receipt.hint = [
+              receipt.hint,
+              `已发钥匙 ${unlock.key}（到 ${unlock.expiresAt} 有效）：现在可以传 args.key 解锁原始读取，去核对是查询幻觉还是记录错误。`,
+            ]
+              .filter(Boolean)
+              .join(' ')
+          } else if (unlock.failures > 0) {
+            receipt.warnings = [
+              ...(receipt.warnings ?? []),
+              warn('UNLOCK_PENDING', `传参查询已连续失败 ${unlock.failures} 次；再失败 ${unlock.needed} 次会发钥匙，届时可解锁原始读取。`),
+            ]
+          }
+        }
+        return receipt
       }
     },
   }

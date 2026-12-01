@@ -1,4 +1,4 @@
-﻿// 工具实现（**单一出口**）：wb_* 工具与面板通道都从这里进。
+// 工具实现（**单一出口**）：wb_* 工具与面板通道都从这里进。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-tools-impl
 
 import { readEntry } from '../core/read.mjs'
@@ -17,6 +17,8 @@ import { buildBrief } from '../core/brief.mjs'
 import { workspaceStatus } from '../core/status.mjs'
 import { draftWrite, draftRead } from '../core/drafts.mjs'
 import { wbError, CODES } from '../core/envelope.mjs'
+import { assertProxyAllowed, rememberProxyWarnings } from '../core/proxy-guard.mjs'
+import { noteLookupFailure, noteStructuredSuccess } from '../core/unlock.mjs'
 import { assertFeature } from '../core/features.mjs'
 import { resolveOrThrow } from '../core/resolve.mjs'
 import { displayId } from '../core/identity.mjs'
@@ -324,8 +326,36 @@ export async function invokeTool(context, tool, args = {}, exec = null) {
   assertFlatArgs(args)
   const resolved = resolveToolCall(tool, args)
   const handler = TOOL_IMPL[resolved.tool]
-  const actor = exec?.agent?.session?.header?.id ? { actor: 'agent', sessionId: exec.agent.session.header.id } : {}
+  const sessionId = exec?.agent?.session?.header?.id ?? null
+  const actor = sessionId ? { actor: 'agent', sessionId } : {}
   const payload = actor.actor ? { ...resolved.args, actor: { ...(resolved.args.actor ?? {}), ...actor } } : resolved.args
-  return handler(context, payload)
+
+  /**
+   * 代理层门禁（2026-12-01）。
+   *
+   * **只对 agent 生效**：面板与脚本是人在操作，没有"传参失败→自我修正"这回事，
+   * 而且面板的 read 动作本来就按 fileName 走，一律拦会把面板打死。
+   *
+   * 判据只盯一件事：**不传参、直接读本地文件**（绝对路径 / 受管目录 / grep 形状 / 整读）。
+   * 命中且本会话还没有钥匙 → NEEDS_KEY（回执里写明怎么挣钥匙）；
+   * 命中但有钥匙 → 放行，并留一条 UNLOCK_USED 痕迹。
+   */
+  const bypass = sessionId ? assertProxyAllowed(context, { tool: resolved.tool, args: resolved.args }) : null
+  if (bypass) rememberProxyWarnings(context, bypass.warnings)
+
+  if (!sessionId) return handler(context, payload)
+
+  /**
+   * 失败计数只数**传参查询**（2026-12-01）：
+   * 绕过型调用即使失败也不计数 —— 否则连点两次门禁就能自己把钥匙换出来，门禁等于没有。
+   */
+  try {
+    const data = await handler(context, payload)
+    if (!bypass.verdict.bypass) noteStructuredSuccess(context)
+    return data
+  } catch (error) {
+    if (!bypass.verdict.bypass) noteLookupFailure(context, { tool: resolved.tool, error })
+    throw error
+  }
 }
 

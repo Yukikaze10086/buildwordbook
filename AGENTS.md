@@ -67,6 +67,32 @@
 > 分类与描述的唯一事实源是 `src/tool-catalog.mjs`；工具注册、面板分类、文档都从它派生。
 > 工具参数一律**平铺在顶层**，不要包一层 `args` / `payload` / `params`（会直接报错）。
 
+### 2.1 代理层门禁与钥匙（2026-12-01）
+
+**`wb_*` 就是代理层**：锁、台账、rev 三判、两段式闸门、保真校验都在这一层。绕过它去 grep / read 本地文件，
+台账就断链、rev 就失效、删减就不可见。所以下面四种「不传参、直接读本地」的形态会被 `NEEDS_KEY` 拦下：
+
+| 会被拦 | 正确姿势 |
+|---|---|
+| 参数里塞本地绝对路径（盘符路径、家目录路径） | 用 `sid`，或 `name` + `category` 定位 |
+| 参数直接指到 `设定条目/` `成品/` `工作日志/` `草稿/` `.db` `features.json` | 用 `wb_read` / `wb_list` / `wb_export_*` |
+| `wb_search{q:"grep -r 天使 ."}`（检索词写成命令） | `q` 只放关键词；工具不转发命令 |
+| `limit` ≥ 1000，或 `all:true` 且无目标（整读台账/库） | 带上 `sid`，或给 `out` 让它落文件 |
+
+**钥匙**：连续 **2 次**传参查询失败（`NOT_FOUND` / `AMBIGUOUS` / `INVALID_CONTENT`）后自动发放，
+失败回执带 `data.unlock.key` 与 hint。拿到后：
+
+```jsonc
+{ "action": "check", "path": "<绝对路径>", "key": "<data.unlock.key>" }
+```
+
+- 钥匙**会话级 + 30 分钟**；拿到后不重复传 `key` 也放行（降低卡顿感）；
+- 每次解锁读取带 `UNLOCK_USED` 警告：留痕，不拦；
+- 传参查询一旦成功，失败计数清零；钥匙过期回到门禁态；
+- **正常传参永不拦**：投递侧路径（`大肥鱼仓库/投递/…`）、`outDir:"…/成品"`、正文里的来源路径都不算绕过。
+
+> 一句话记住：**先传参查；查不到两次，系统给你钥匙；拿到钥匙再动手，别在门口空转。**
+
 ---
 
 ## 3. 工具详解
@@ -458,6 +484,7 @@ wb_status → 读 next
 | 10 | `mentions` 只能重算，不能手写；不能跨组建边 | `INVALID_RELATION` / `CROSS_GROUP_RELATION` |
 | 11 | 不手改 `设定条目/`、`成品/`、`.db`、`features.json`、`bindings.json` | 断台账 / 绕过开关 / 破坏绑定 |
 | 12 | 多组环境不要猜组；没绑定就停下问 | `GROUP_REQUIRED` |
+| 13 | 不绕过代理层直接读本地文件（绝对路径 / 受管目录 / grep 命令 / 整读） | `NEEDS_KEY`；连错 2 次发钥匙（§2.1） |
 
 ### 条目文档格式（写之前必读）
 
@@ -497,6 +524,7 @@ AI 补充：
 | `REV_CONFLICT` | 版本冲突 | 重新 `wb_read` 拿 `rev`，改完再写；看 `conflictFile` |
 | `INDEX_STALE` | 库落后（警告） | 不用修，下次读自动对账 |
 | `NEEDS_DRAFT` | 引用未拆解 | 先 `wb_draft_write`，再写 |
+| `NEEDS_KEY` | 绕过传参直接读本地文件（§2.1） | 改用结构化入口；连续 2 次查询失败后回执会给钥匙，用 `args.key` 解锁 |
 | `TOO_LARGE` | 一次太多 | `append` 分片（≤2000 字）或拆多次 |
 | `LOCKED` | 别人在写 | 等 TTL 30 秒；不要删锁、不要杀进程 |
 | `FIDELITY_LOSS` | 改写丢失过多 | 回原文补齐，或写「未收录：…」申报 |
@@ -632,6 +660,7 @@ AI 补充：
 ### 11.2 分类与关系
 
 - 分类（7）：`world` `geography` `species` `organization` `artifact` `history` `other`；
+  **各分类的“不该放什么”与全分类禁写项见 [`docs/写作规则.md`](docs/写作规则.md)**（负向清单，拿不准时先看它）。
 - 关系（16）：`part-of` `kind-of` `instance-of` `derives-from` `depends-on` `causes`
   `influences` `opposes` `aligns` `locates` `precedes` `equivalent` `similar-to`
   `used-for` `capable-of` `mentions`。
