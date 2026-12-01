@@ -35,6 +35,39 @@ const LOOKUP_FAILURE_CODES = new Set([
   'NO_TIMESTAMP_SOURCE',
 ])
 
+/**
+ * 只有**传参查询类**工具的失败才计数（2026-12-02，P2）。
+ *
+ * 为什么必须按工具分：`INVALID_CONTENT` 在这套系统里是**过载**的 ——
+ *   · `wb_read` 参数形状不对 → 「你不会传参」，值得发钥匙；
+ *   · `wb_export_book` 内容校验不过 → 「系统正确拦住了坏数据」，发钥匙等于奖励坏数据。
+ * 2026-12-01 那次就是两次导出被拒 → 发了一把可读原始文件的会话钥匙（unlock.json 有据）。
+ *
+ * 多动作工具用 `{default, allow}` 描述：`action` 缺省时按工具自己的默认动作算。
+ * 注意 `wb_export_graph` 的默认动作是 `export`（不是查询）；`wb_lineage` 的默认是 `timeline`。
+ */
+const LOOKUP_TOOLS = new Map([
+  ['wb_read', null],
+  ['wb_search', null],
+  ['wb_list', null],
+  ['wb_brief', null],
+  ['wb_sources', { default: 'list', allow: ['list', 'check', 'text'] }],
+  ['wb_lineage', { default: 'timeline', allow: ['history', 'revision', 'timeline'] }],
+  ['wb_export_graph', { default: 'export', allow: ['query'] }],
+])
+
+/** 这次失败算不算「传参查询失败」。（导出 / 统计 / 写类工具恒为 false。） */
+export function isLookupCall(tool, action = null) {
+  const key = String(tool ?? '')
+  if (!LOOKUP_TOOLS.has(key)) return false
+  const rule = LOOKUP_TOOLS.get(key)
+  if (!rule) return true
+  return rule.allow.includes(String(action ?? rule.default ?? ''))
+}
+
+/** 钥匙使用痕迹的上限（防止 unlock.json 无限长）。 */
+const USAGE_CAP = 20
+
 /** 钥匙落在插件数据目录（与 bindings.json 同层）；没有数据目录就退到工作区日志目录。 */
 function storeFile(context) {
   const dir = context?.config?.dataDir ?? context?.paths?.logs ?? null
@@ -95,8 +128,22 @@ export function isUnlocked(context, providedKey = null) {
   return active
 }
 
+/** 把失败清单按工具分组，让 `why` 读得通（旧版把两个导出并列写成「传参查询失败」）。 */
+function describeFailures(failures) {
+  const byTool = new Map()
+  for (const item of failures) {
+    const tool = String(item?.tool ?? '(未知工具)')
+    const list = byTool.get(tool) ?? []
+    list.push(String(item?.code ?? ''))
+    byTool.set(tool, list)
+  }
+  return [...byTool.entries()].map(([tool, codes]) => `${tool}(${codes.join('/')})`).join('、')
+}
+
 /** 记一次传参查询失败；够次数就发钥匙。 */
-export function noteLookupFailure(context, { tool = '', error = null } = {}) {
+export function noteLookupFailure(context, { tool = '', action = null, error = null } = {}) {
+  // P2：导出被内容校验拒掉不是"查不到"，不该拿钥匙（那等于奖励坏数据）
+  if (!isLookupCall(tool, action)) return { counted: false, count: 0, issued: null }
   const code = String(error?.code ?? error?.name ?? '')
   if (!LOOKUP_FAILURE_CODES.has(code)) return { counted: false, count: 0, issued: null }
   const subject = subjectKeyOf(context)
@@ -109,12 +156,30 @@ export function noteLookupFailure(context, { tool = '', error = null } = {}) {
       key: crypto.randomBytes(9).toString('hex'),
       at: new Date().toISOString(),
       ttl: KEY_TTL_MS,
-      why: `连续 ${next.length} 次传参查询失败：${next.map((item) => `${item.tool}(${item.code})`).join('、')}`,
+      why: `连续 ${next.length} 次传参查询失败：${describeFailures(next)}`,
+      usage: [],
     }
   }
   store.subjects[subject] = { failures: next, key: issued }
   writeStore(context, store)
   return { counted: true, count: next.length, issued: issued && issued.key !== key?.key ? issued : null }
+}
+
+/**
+ * 记一次「钥匙被用于原始读取」（2026-12-02）。
+ *
+ * 旧版只把 `UNLOCK_USED` 写进回执 warning —— 回执看完就没了，事后无法回答
+ * 「这把钥匙发出去之后，agent 到底读了什么」。留痕要留在盘上。
+ */
+export function noteUnlockUsed(context, { tool = '' } = {}) {
+  const subject = subjectKeyOf(context)
+  const store = readStore(context)
+  const current = store.subjects[subject]
+  if (!current || !current.key) return { recorded: false, count: 0 }
+  const usage = [...(Array.isArray(current.key.usage) ? current.key.usage : []), { at: new Date().toISOString(), tool: String(tool ?? '') }].slice(-USAGE_CAP)
+  store.subjects[subject] = { failures: current.failures ?? [], key: { ...current.key, usage } }
+  writeStore(context, store)
+  return { recorded: true, count: usage.length }
 }
 
 /** 传参查询成功 → 清零（它已经会用结构化入口了）。 */
@@ -141,5 +206,8 @@ export function unlockStatus(context) {
     expiresAt: active ? new Date((Date.parse(active.at) || 0) + (Number(active.ttl) || KEY_TTL_MS)).toISOString() : null,
     lastFailure: failures.at(-1) ?? null,
     hasIssuedKey: Boolean(key),
+    /** 这把钥匙被用于原始读取的次数（审计用：只记"发过"不够） */
+    usageCount: Array.isArray(key?.usage) ? key.usage.length : 0,
+    lastUsedAt: Array.isArray(key?.usage) && key.usage.length > 0 ? key.usage.at(-1)?.at ?? null : null,
   }
 }

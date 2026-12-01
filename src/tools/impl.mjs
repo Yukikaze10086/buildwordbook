@@ -18,7 +18,7 @@ import { workspaceStatus } from '../core/status.mjs'
 import { draftWrite, draftRead } from '../core/drafts.mjs'
 import { wbError, CODES } from '../core/envelope.mjs'
 import { assertProxyAllowed, rememberProxyWarnings } from '../core/proxy-guard.mjs'
-import { noteLookupFailure, noteStructuredSuccess } from '../core/unlock.mjs'
+import { noteLookupFailure, noteStructuredSuccess, noteUnlockUsed } from '../core/unlock.mjs'
 import { assertFeature } from '../core/features.mjs'
 import { resolveOrThrow } from '../core/resolve.mjs'
 import { displayId } from '../core/identity.mjs'
@@ -341,7 +341,11 @@ export async function invokeTool(context, tool, args = {}, exec = null) {
    * 命中但有钥匙 → 放行，并留一条 UNLOCK_USED 痕迹。
    */
   const bypass = sessionId ? assertProxyAllowed(context, { tool: resolved.tool, args: resolved.args }) : null
-  if (bypass) rememberProxyWarnings(context, bypass.warnings)
+  if (bypass) {
+    rememberProxyWarnings(context, bypass.warnings)
+    // 钥匙被用来读原始文件 → 落盘留痕（只进回执的话，事后查不到）
+    if (bypass.unlocked) noteUnlockUsed(context, { tool: resolved.tool })
+  }
 
   if (!sessionId) return handler(context, payload)
 
@@ -354,7 +358,7 @@ export async function invokeTool(context, tool, args = {}, exec = null) {
     if (!bypass.verdict.bypass) noteStructuredSuccess(context)
     return data
   } catch (error) {
-    if (!bypass.verdict.bypass) noteLookupFailure(context, { tool: resolved.tool, error })
+    if (!bypass.verdict.bypass) noteLookupFailure(context, { tool: resolved.tool, action: resolved.args?.action ?? null, error })
     throw error
   }
 }

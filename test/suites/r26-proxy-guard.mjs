@@ -8,8 +8,10 @@
 //
 // 拦住的出路是**给钥匙**：连续 2 次传参查询失败就发，拿到后原始读取全放行。
 // 机器只数次数，不替人判断「该不该看原文」。
+import fs from 'node:fs'
+import path from 'node:path'
 import { assertProxyAllowed, classifyProxyCall } from '../../src/core/proxy-guard.mjs'
-import { FAILURES_BEFORE_KEY } from '../../src/core/unlock.mjs'
+import { FAILURES_BEFORE_KEY, isLookupCall } from '../../src/core/unlock.mjs'
 import { invokeTool } from '../../src/tools/impl.mjs'
 import { bootPlugin } from '../support/plugin.mjs'
 import { makeWorkspace } from '../support/workspace.mjs'
@@ -104,8 +106,118 @@ export const suite = {
       /* 钥匙是会话级隔离的：别的会话不会蹭到 */
       const other = await plugin.call('wb_sources', { action: 'check', path: ABS }, where('s-other'))
       t.eq(other.code, 'NEEDS_KEY', '钥匙不跨会话共享')
+
+      /* ── P6：编造 sid 时必须指路（纪律写在 SKILL.md 里，agent 失败时看不到）── */
+      const fakeSid = await plugin.call('wb_read', { detail: 'full', sid: '6N8SBK' }, where('s-sid'))
+      t.eq(fakeSid.ok, false, '编造的 sid 查不到')
+      t.eq(fakeSid.code, 'NOT_FOUND', '失败码是 NOT_FOUND')
+      t.match(String(fakeSid.hint ?? ''), /wb_search/, 'P6：回执要指向 wb_search{mode:"index"}')
+      t.match(String(fakeSid.hint ?? ''), /不要凭记忆猜|别凭记忆猜/, 'P6：回执要说明"别凭记忆猜 sid"')
     } finally {
       ws.cleanup()
+    }
+
+    /**
+     * ── P2：导出被内容校验拒 ≠ 「传参查询失败」（2026-12-02）──────────────
+     *
+     * 现场证据（unlock.json）：两次 `wb_export_book` / `wb_export_mindmap` 的 INVALID_CONTENT
+     * 凑够 2 次，于是发了一把「可读本地文件」的会话钥匙。导出被拒恰恰说明系统**拦得对**，
+     * 不该奖励 agent 去看原文。
+     */
+    const lookupCases = [
+      ['wb_read', undefined, true, 'wb_read 默认算查询'],
+      ['wb_search', undefined, true, 'wb_search 算查询'],
+      ['wb_brief', undefined, true, 'wb_brief 算查询'],
+      ['wb_lineage', undefined, true, 'wb_lineage 缺省动作是 timeline（查询）'],
+      ['wb_lineage', 'history', true, 'lineage history 算查询'],
+      ['wb_sources', undefined, true, 'wb_sources 缺省动作是 list（查询）'],
+      ['wb_sources', 'check', true, 'sources check 算查询'],
+      ['wb_export_graph', 'query', true, '图谱 query 算查询'],
+      ['wb_export_graph', 'export', false, '图谱 export 不算查询'],
+      ['wb_export_graph', 'stats', false, '图谱 stats 不算查询'],
+      ['wb_export_graph', undefined, false, '图谱缺省动作是 export（不算查询）'],
+      ['wb_export_book', 'export', false, 'wb_export_book 永不算查询'],
+      ['wb_export_mindmap', 'export', false, 'wb_export_mindmap 永不算查询'],
+      ['wb_write', 'create', false, '写类工具永不算查询'],
+    ]
+    for (const [tool, action, expected, label] of lookupCases) {
+      t.eq(isLookupCall(tool, action), expected, label)
+    }
+
+    // 真实链路：内容校验不过的导出连发两次 → 一次都不该计数，更不该发钥匙
+    const ws2 = await makeWorkspace({
+      name: 'p2-export',
+      docs: [
+        {
+          file: '条目.txt',
+          text:
+            '# 条目' + String.fromCharCode(10) +
+            '简介：x。' + String.fromCharCode(10) +
+            '详情：y。' + String.fromCharCode(10) +
+            '用户原文：' + String.fromCharCode(10) +
+            '大肥鱼仓库/投递/稿子.txt' + String.fromCharCode(10),
+        },
+      ],
+      features: { read: true, search: true, write: true, export: true, validate: true },
+    })
+    // 清单里只确认「别的.txt」→ 条目引用的「稿子.txt」判成 unknown → V9 → 导出必被拒
+    const manifestFile = path.join(ws2.cwd, '大肥鱼工作室', '工作区', '工作日志', '来源清单.json')
+    fs.mkdirSync(path.dirname(manifestFile), { recursive: true })
+    fs.writeFileSync(
+      manifestFile,
+      JSON.stringify(
+        {
+          version: 1,
+          generatedAt: new Date().toISOString(),
+          cwd: ws2.cwd,
+          sources: [{ path: '大肥鱼仓库/投递/别的.txt', role: 'user-material', confirmed: true, group: '00', kind: 'file', fingerprint: null, label: '别的.txt', url: null }],
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    const plugin2 = await bootPlugin({ dataDir: ws2.dataDir })
+    /** 文件不存在 = 一次都没记（这正是"导出失败不计数"最干净的表现）。 */
+    const readUnlock = () => {
+      try {
+        return JSON.parse(fs.readFileSync(path.join(ws2.dataDir, 'unlock.json'), 'utf8'))
+      } catch {
+        return { subjects: {} }
+      }
+    }
+    try {
+      const at = { cwd: ws2.cwd, sessionId: 's-export' }
+      const refused1 = await plugin2.call('wb_export_book', { format: 'html', outDir: '大肥鱼工作室/成品' }, at)
+      t.eq(refused1.ok, false, '内容校验不过时导出被拒（这本身是正确行为）')
+      t.eq(refused1.code, 'INVALID_CONTENT', '导出被拒的理由是 INVALID_CONTENT')
+      // 回执层只在「解锁了」或「有失败计数」时才挂 unlock 段 —— 不出现就是"一次都没计"
+      t.eq(refused1.data?.unlock ?? null, null, '导出失败**不该**计入传参查询失败（第 1 次，回执无 unlock 段）')
+
+      const refused2 = await plugin2.call('wb_export_mindmap', { format: 'html', out: '大肥鱼工作室/成品' }, at)
+      t.eq(refused2.ok, false, '导图同样被内容校验拒')
+      t.eq(refused2.data?.unlock ?? null, null, '导出失败**不该**计入传参查询失败（第 2 次）')
+      const afterExports = readUnlock().subjects?.['s-export'] ?? null
+      t.eq(afterExports?.key ?? null, null, '两次导出被拒 **绝不该**换来一把钥匙（unlock.json 里没有 key）')
+
+      // 同一会话里，真正的传参查询失败照旧计数并发钥匙（回归）
+      const missA = await plugin2.call('wb_read', { detail: 'full', name: '不存在的条目甲', category: 'species' }, at)
+      t.eq(missA.data?.unlock?.failures, 1, '传参查询失败仍照常计数')
+      const missB = await plugin2.call('wb_read', { detail: 'full', name: '不存在的条目乙', category: 'species' }, at)
+      t.eq(missB.data?.unlock?.unlocked, true, '连续两次查询失败仍照旧发钥匙')
+      const why = String(readUnlock().subjects?.['s-export']?.key?.why ?? '')
+      t.eq(/wb_export/.test(why), false, 'why 里不该出现导出（那两次没计数）')
+      t.match(why, /wb_read/, 'why 按工具分组，写清是哪个工具失败')
+
+      // 钥匙用了才留痕（旧版只写回执 warning，事后查不到）
+      const key = missB.data.unlock.key
+      const used = await plugin2.call('wb_sources', { action: 'check', path: ABS, key }, at)
+      t.eq(used.ok, true, '钥匙可解锁原始读取')
+      const subject = readUnlock().subjects?.['s-export']
+      t.ok((subject?.key?.usage ?? []).length >= 1, '钥匙使用痕迹必须落盘（unlock.json.key.usage）')
+      t.eq(subject?.key?.usage?.at(-1)?.tool, 'wb_sources', 'usage 记下了是哪个工具读的')
+    } finally {
+      ws2.cleanup()
     }
   },
 }
