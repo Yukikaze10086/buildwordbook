@@ -135,6 +135,32 @@ export const suite = {
       t.eq(DEFAULT_CONFIG.twoPhase, 'enforce', 'DEFAULT_CONFIG 应把 twoPhase 设为 enforce（工具层强制）')
       const bare = createContext({ cwd: ws.cwd, config: { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', dataDir: ws.dataDir }, subject: ws.subject, mode: 'ro' })
       t.eq(twoPhaseMode(bare), 'warn', 'core 无配置时走兼容档（面板/脚本不被一刀切）')
+
+      // ⑥ 感官词表外置（2026-12-01）：默认表不变，但可以被配置覆盖；配坏了退回默认
+      // extractPoints 在文件头已经取过，这里只补词表相关的新出口
+      const { DEFAULT_SENSORY_LEXICON, sensoryLexiconOf } = await load('src/core/fidelity.mjs')
+      t.ok(DEFAULT_SENSORY_LEXICON.includes('灼热'), '默认词表里仍有「灼热」（行为不变）')
+      t.eq(sensoryLexiconOf(bare), DEFAULT_SENSORY_LEXICON, '没配时取默认表')
+
+      const custom = createContext({
+        cwd: ws.cwd,
+        config: { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', dataDir: ws.dataDir, sensoryLexicon: [' 独创词 ', '灼热', '独创词', ''] },
+        subject: ws.subject,
+        mode: 'ro',
+      })
+      t.eq(Array.from(sensoryLexiconOf(custom)), ['独创词', '灼热'], '配置的表被采用，且去空白/去重')
+
+      const withCustom = extractPoints('这句里有独创词，也有快感。', { lexicon: sensoryLexiconOf(custom) })
+      t.ok(withCustom.some((point) => point.value === '独创词'), '自定义词会被抽成信息点')
+      t.eq(withCustom.some((point) => point.value === '快感'), false, '不在自定义表里的词不再算信息点')
+
+      const broken = createContext({
+        cwd: ws.cwd,
+        config: { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', dataDir: ws.dataDir, sensoryLexicon: '不是数组' },
+        subject: ws.subject,
+        mode: 'ro',
+      })
+      t.eq(sensoryLexiconOf(broken), DEFAULT_SENSORY_LEXICON, '配置写坏了退回默认表（不把写路径炸掉）')
     } finally {
       ws.cleanup()
     }
