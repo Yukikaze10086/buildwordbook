@@ -79,8 +79,11 @@
 | `wb_search{q:"grep -r 天使 ."}`（检索词写成命令） | `q` 只放关键词；工具不转发命令 |
 | `limit` ≥ 1000，或 `all:true` 且无目标（整读台账/库） | 带上 `sid`，或给 `out` 让它落文件 |
 
-**钥匙**：连续 **2 次**传参查询失败（`NOT_FOUND` / `AMBIGUOUS` / `INVALID_CONTENT`）后自动发放，
-失败回执带 `data.unlock.key` 与 hint。拿到后：
+**钥匙**：连续 **2 次传参查询失败**后自动发放，失败回执带 `data.unlock.key` 与 hint。
+「传参查询」只算**查询类工具**（`wb_read` / `wb_search` / `wb_list` / `wb_brief` /
+`wb_sources{list|check|text}` / `wb_lineage{history|revision|timeline}` / `wb_export_graph{query}`）；
+**导出类工具被内容校验拒（`INVALID_CONTENT`）不算** —— 那说明系统拦得对，不该奖励你去看原文
+（2026-12-02 修：旧版两次导出被拒就发了一把钥匙）。拿到钥匙后：
 
 ```jsonc
 { "action": "check", "path": "<绝对路径>", "key": "<data.unlock.key>" }
@@ -394,6 +397,11 @@ wb_status → 读 next
 | **智能导入** | `import` | 文件复制进 `大肥鱼仓库/投递/<组>/`；链接追加进 `链接清单.txt`（重复跳过）；DS 分享链接拆成 `分享链接/*.txt`；**不改已有文件内容** |
 | **生成清单** | `scan` | 扫 `大肥鱼仓库/` → `工作日志/清单.json`：新增/历史、角色、体量；**不写设定条目** |
 | **提交确认** | `confirm` | 勾选 + 角色 → `来源清单.json` + 引用台账（`引用历史.json/.md`）+ `来源核对表.md` + `来源分组.json` |
+
+> **`来源清单.json` 是「已确认来源的登记簿」，默认并集（2026-12-02 修）**：
+> 本次勾选 upsert 进旧清单，**历史来源不会被覆盖掉**；`replace:true` 才是整体替换，
+> 取消勾选一条本来勾着的项 = 显式 `revoke`。旧版按「本次勾选 = 全部」覆盖写，
+> 增量运行时只勾新增就把 39 条历史来源抹掉了（168 处 V9 → 导出被拒）。
 
 > **这是只有人能做的一步**：哪些来源算数、哪段算用户原文，工具面不替你挑。
 > 你要做的是：读 `来源清单.json` / `wb_sources{list}`，按已确认范围写，不要自己扩大范围。
