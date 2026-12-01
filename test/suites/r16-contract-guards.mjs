@@ -241,5 +241,58 @@ export const suite = {
     // 它们只能人工保持同步（client.js 不能 import Host 模块），所以用一条守卫钉住。
     const host = await import(`file:///${path.join(ROOT, 'src', 'server', 'index.mjs').replace(/\\/g, '/')}`)
     const clientSrc = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+
+    /**
+     * ── rc.5 元数据 / 声明守卫（2026-12-02）───────────────────────────────
+     *
+     * 这几条都是「RC5 兼容性校验」里抓到的缺口，用断言钉住，防止下次又漂：
+     *   ① locale 自述只讲已实现的工具（旧版还在列 5 个已移除的旧名）；
+     *   ② engines.node 与运行时要求对齐（存储层用 node:sqlite，22 上是 experimental）；
+     *   ③ files 覆盖 icon / locale / docs / assets（漏 assets 会丢市场卡片图）；
+     *   ④ dsh.client 三键与 ./client、./locale、./icon 导出齐全；
+     *   ⑤ 可见文案走 locale 服务且**必须有中文兜底**（rc.3 没有该服务）。
+     */
+    const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
+    const locales = ['zh', 'en'].map((id) => JSON.parse(fs.readFileSync(path.join(ROOT, 'locale', `${id}.json`), 'utf8')))
+
+    const REMOVED_TOOLS = ['wb_append', 'wb_export_', 'wb_mindmap', 'wb_evolution']
+    for (const [index, doc] of locales.entries()) {
+      const lang = ['zh', 'en'][index]
+      const description = String(doc?.meta?.description ?? '')
+      t.ok(description.length > 40, `locale/${lang}.json 有实质 meta.description`)
+      for (const banned of REMOVED_TOOLS) {
+        // wb_export_book 是现役工具，所以只禁 `wb_export_` 之外的旧名精确形态
+        const hit = banned === 'wb_export_' ? /wb_export(?![_a-z])/.test(description) : description.includes(banned)
+        t.eq(hit, false, `locale/${lang}.json 自述不含已移除的工具名（${banned.replace('_', '')}）`)
+      }
+      t.ok(/19\s*(个|wb_)/.test(description), `locale/${lang}.json 写明 19 个工具`)
+    }
+    t.ok(fs.existsSync(path.join(ROOT, locales[0].meta.detail)), 'zh 的 meta.detail 文件存在')
+    t.ok(fs.existsSync(path.join(ROOT, locales[1].meta.detail)), 'en 的 meta.detail 文件存在')
+
+    const nodeFloor = String(manifest?.engines?.node ?? '')
+    const floor = Number((/(\d+)\.(\d+)/.exec(nodeFloor) ?? []).slice(1).reduce((acc, part, i) => acc + Number(part) * (i === 0 ? 1000 : 1), 0))
+    t.ok(floor >= 24009, `engines.node 覆盖 Node 24.9+（现在 ${nodeFloor}）`)
+    t.ok(typeof manifest?.engines?.dsh === 'string' && manifest.engines.dsh.startsWith('>='), 'engines.dsh 是 >= 范围（rc 预发布版也能被 includePrerelease 接受）')
+
+    for (const need of ['cordis.patch.yml', 'icon.svg', 'locale', 'docs', 'assets', 'index.js', 'client.js']) {
+      t.eq((manifest.files ?? []).includes(need), true, `files 覆盖 ${need}`)
+    }
+    for (const path2 of ['assets/icon-180.png', 'docs/DETAIL.md', 'docs/DETAIL.zh.md']) {
+      t.eq(fs.existsSync(path.join(ROOT, path2)), true, `${path2} 真的存在（声明了就不能缺）`)
+    }
+
+    t.eq(manifest?.dsh?.client?.platform, 'web', 'dsh.client.platform = web')
+    t.eq(manifest?.dsh?.client?.immediately, true, 'dsh.client.immediately = true')
+    t.ok(Array.isArray(manifest?.dsh?.client?.inject) && manifest.dsh.client.inject.length > 0, 'dsh.client.inject 非空')
+    for (const sub of ['./client', './locale/*.json', './icon']) {
+      t.eq(typeof manifest.exports?.[sub], 'string', `exports 保留 ${sub}`)
+    }
+
+    /* ⑤ 文案：走 locale 服务 + 中文兜底（rc.3 没有 ctx.locale，必须还能显示） */
+    t.includes(clientSrc, 'resolveText', '可见文案接 Client locale 服务（ctx.locale.resolveText）')
+    t.includes(clientSrc, 'return zh', '服务缺席时回退中文（兼容 rc.3）')
+    t.includes(clientSrc, "tr('刷新', 'Refresh')", '顶层按钮文案已走 tr()')
+    t.eq((clientSrc.match(/\btr\('/g) ?? []).length >= 10, true, '至少 10 处可见文案走 tr()')
   },
 }

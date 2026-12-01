@@ -7,6 +7,28 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
 
+    /**
+     * 可见文案的取词口（2026-12-02）：**先走宿主 Client locale 服务，服务缺席就回退中文**。
+     *
+     * rc.5 提供 `ctx.locale.resolveText({ zh, en })`（见 @deepseek-ai/dsh-client-locale 的
+     * LocaleRuntime.resolveText）；rc.3 没有这个服务。所以这里必须 try + 兜底 ——
+     * 这就是「匹配 rc.5、同时兼容 rc.3」的全部要害：有服务就用服务，没有就照旧中文，
+     * 任何一侧都不该白屏。
+     *
+     * 语言切换后的实时刷新需要 ctx.slots.installLocale（本面板暂未接）：切换语言后
+     * 重开面板即可看到新语言的已翻译文案；未翻译的文案本来就走中文兜底。
+     */
+    let LOCALE_CTX = null
+    const tr = (zh, en) => {
+      try {
+        const resolve = LOCALE_CTX && LOCALE_CTX.locale && LOCALE_CTX.locale.resolveText
+        if (typeof resolve === 'function') return LOCALE_CTX.locale.resolveText({ zh: zh, en: en })
+      } catch {
+        /* 服务形态变了就当没有：回退中文，绝不让面板挂掉 */
+      }
+      return zh
+    }
+
     const ROUTE = 'api/worldbook' // 文档相对形式（不带前导斜杠）
     /**
      * 面板入口候选（按可信度排序）。
@@ -2881,9 +2903,9 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               setOnboardOpen(true)
             },
           },
-          '引导',
+          tr('引导', 'Guide'),
         ),
-        h('button', { className: 'wb-btn', disabled: busy !== null, title: '重查工作区状态与成品（工作区变了点这个）', onClick: () => void refresh() }, '刷新'),
+        h('button', { className: 'wb-btn', disabled: busy !== null, title: '重查工作区状态与成品（工作区变了点这个）', onClick: () => void refresh() }, tr('刷新', 'Refresh')),
         h(
           'button',
           {
@@ -2892,7 +2914,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             title: view === 'book' ? '再点一次返回流程' : '浏览产物：世界书 / 设定条目 / 思维导图 / 知识图谱',
             onClick: () => toggleView('book'),
           },
-          '世界书',
+          tr('世界书', 'Worldbook'),
         ),
         h(
           'button',
@@ -2902,7 +2924,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             title: view === 'settings' ? '再点一次返回流程' : '索引、校验、提示词、路径、规则',
             onClick: () => toggleView('settings'),
           },
-          '设置',
+          tr('设置', 'Settings'),
         ),
       )
 
@@ -3140,7 +3162,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           'div',
           { 'data-wb-pane': true },
           // 统一布局：搜索 75% + 组下拉 25%（「打开 HTML」控件已按用户要求移除）
-          searchRow('bar', '世界书'),
+          searchRow('bar', tr('世界书', 'Worldbook')),
           !worldbook
             ? h(
                 'div',
@@ -3318,7 +3340,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           h(
             'div',
             { className: 'wb-tabs', key: 'tabs' },
-            tabBtn('book', '世界书'),
+            tabBtn('book', tr('世界书', 'Worldbook')),
             tabBtn('docs', '设定条目'),
             tabBtn('map', '思维导图', mindmapOn || products?.mindmap?.tree != null),
             tabBtn('graph', '知识图谱', graphOn || viewGroup?.graph === true),
@@ -3488,7 +3510,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         Card,
         {
           key: 'prompt',
-          title: '提示词',
+          title: tr('提示词', 'Prompt'),
           hint: '这段文字会**注入到生成的任务书里**。空 = 用默认提示词 + 契约。设置存在面板自己的配置文件里，不跟工作区走。',
         },
         // ① 提示词输入框
@@ -3780,7 +3802,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           Card,
           {
             key: 'basic',
-            title: '基础设置',
+            title: tr('基础设置', 'Basics'),
             hint: '这几项决定这本文书怎么长。开关存在面板自己的配置文件里（插件目录下的 panel-settings.json，不跟工作区走）；导图/图谱这类同时会同步 features.json，agent 那边才调得到。',
           },
           h(
@@ -3839,7 +3861,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           Card,
           {
             key: 'advanced',
-            title: '高级设置',
+            title: tr('高级设置', 'Advanced'),
             hint: '四项进阶能力，**默认关闭**。打开后任务书会多出对应步骤，agent 那边也才调得到。',
           },
           h(LedSwitch, {
@@ -4016,7 +4038,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           Card,
           {
             key: 'panel',
-            title: '面板设置',
+            title: tr('面板设置', 'Panel'),
             hint: '这几项只影响面板自己怎么提醒、怎么记日志、怎么升级，不影响 agent 干活；同样存在面板配置文件里。',
           },
           boolRow({ field: 'warnings', label: '高峰期警告', desc: '在高峰期复制执行指令时，弹窗提示可能的开销与建议等待时间（可随手关掉，不阻断操作）。', reverse: true }),
@@ -4108,7 +4130,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 h(
                   'div',
                   { className: 'wb-modalFoot' },
-                  h('button', { className: 'wb-btn', onClick: () => setAsk(null) }, '取消'),
+                  h('button', { className: 'wb-btn', onClick: () => setAsk(null) }, tr('取消', 'Cancel')),
                   h(
                     'button',
                     {
@@ -4679,7 +4701,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       }
 
       const scanButtonLabel =
-        busy === 'scan' ? '扫描中…' : busy === 'confirm' ? '提交中…' : listOpen ? '提交确认' : '生成清单'
+        busy === 'scan' ? '扫描中…' : busy === 'confirm' ? '提交中…' : listOpen ? tr('提交确认', 'Confirm selection') : tr('生成清单', 'Scan sources')
       const checkedSelectable = invEntries.filter((e) => e.selectable !== false && checked[e.id] === true).length
 
       /** 引导行：四步，按当前状态高亮。 */
@@ -4732,7 +4754,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                   : '缺什么建什么，一次建齐工作区目录（幂等，不删任何文件）',
                 onClick: () => (wsReady ? openImport() : void checkAndCreate()),
               },
-              busy === 'status' ? '检查中…' : wsReady ? '智能导入' : '检查工作区',
+              busy === 'status' ? '检查中…' : wsReady ? tr('智能导入', 'Smart import') : tr('检查工作区', 'Check workspace'),
             ),
             h(
               'button',
@@ -4978,7 +5000,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                   title: '删除这个组：条目软删进 回收站/（可恢复），目录保留',
                   onClick: () => void archiveGroup(runGroup ?? currentGid),
                 },
-                '删除组',
+                tr('删除组', 'Delete group'),
               ),
             ),
           ),
@@ -5093,7 +5115,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 void generateInstruction(runMode)
               },
             },
-            busy === 'task' ? '生成中…' : '生成指令',
+            busy === 'task' ? '生成中…' : tr('生成指令', 'Generate task'),
           ),
           h(
             'button',
@@ -5194,7 +5216,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               h(
                 'div',
                 { className: 'wb-modalHead' },
-                h('span', { className: 'wb-modalTitle' }, '智能导入'),
+                h('span', { className: 'wb-modalTitle' }, tr('智能导入', 'Smart import')),
                 h('span', { className: 'wb-meta' }, `目标：${relPath(repoDir, workspaceRef.current)}/投递/`),
                 h('span', { style: { flex: 1 } }),
                 h('button', { className: 'wb-btn', onClick: () => setImportOpen(false) }, '关闭 ✕'),
@@ -5203,8 +5225,8 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               h(
                 'div',
                 { className: 'wb-actions wb-two', style: { padding: '8px 10px 0' } },
-                h('button', { className: 'wb-btn primary', onClick: () => addImportGroup() }, '＋ 创建组'),
-                h('button', { className: 'wb-btn', disabled: busy !== null || !wsReady, onClick: () => void openDir(repoDir, '打开大肥鱼仓库') }, '打开仓库'),
+                h('button', { className: 'wb-btn primary', onClick: () => addImportGroup() }, tr('＋ 创建组', '+ New group')),
+                h('button', { className: 'wb-btn', disabled: busy !== null || !wsReady, onClick: () => void openDir(repoDir, '打开大肥鱼仓库') }, tr('打开仓库', 'Open folder')),
               ),
               h(
                 'div',
@@ -5259,7 +5281,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                             h(
                               'button',
                               { className: 'wb-btn primary', key: 'create', disabled: importBusy !== null, onClick: () => void createImportGroup(group) },
-                              '一键创建',
+                              tr('一键创建', 'Create'),
                             ),
                             h(
                               'button',
@@ -5269,7 +5291,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                                 disabled: importBusy !== null,
                                 onClick: () => setImportGroups((list) => list.map((it) => (it.id === group.id ? { ...it, mode: 'pick', name: '' } : it))),
                               },
-                              '取消',
+                              tr('取消', 'Cancel'),
                             ),
                           ]
                         : [
@@ -5278,9 +5300,9 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                               value: group.name,
                               wide: true,
                               title: '选一个已有组；默认组 = 会话当前组',
-                              placeholder: '默认组（未分组）',
+                              placeholder: tr('默认组（未分组）', 'Default group'),
                               options: [
-                                { value: '', label: '默认组（未分组）' },
+                                { value: '', label: tr('默认组（未分组）', 'Default group') },
                                 ...groupList
                                   .filter((row) => !row.archived)
                                   .map((row) => ({ value: row.name, label: `${row.name}（${row.gid}）` })),
@@ -5300,7 +5322,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                                 disabled: importBusy !== null,
                                 onClick: () => setImportGroups((list) => list.map((it) => (it.id === group.id ? { ...it, mode: 'create', name: '' } : it))),
                               },
-                              '＋ 新组',
+                              tr('＋ 新组', '+ New group'),
                             ),
                           ],
                       h(
@@ -5315,7 +5337,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                           disabled: importGroups.length <= 1,
                           onClick: () => setImportGroups((list) => list.filter((it) => it.id !== group.id)),
                         },
-                        '删除组',
+                        tr('删除组', 'Delete group'),
                       ),
                     ),
                     h(
@@ -5480,7 +5502,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                   `待导入：${importFileCount} 个文件 · ${importLinkCount} 条链接`,
                 ),
                 h('span', { style: { flex: 1 } }),
-                h('button', { className: 'wb-btn', onClick: () => setImportOpen(false) }, '取消'),
+                h('button', { className: 'wb-btn', onClick: () => setImportOpen(false) }, tr('取消', 'Cancel')),
                 h(
                   'button',
                   {
@@ -5937,6 +5959,8 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         // 它可能存在也可能不存在（老版本 / 非 Web profile），所以走可选注入，
         // 拿不到就由降级链兜底 —— 绝不让整个页签因为一个可选的打开通道而装不上。
         PLUGIN_CTX = ctx
+        // 语言服务（rc.5 有 ctx.locale，rc.3 没有）：tr() 会自己判空并回退中文
+        LOCALE_CTX = ctx
         try {
           ctx.inject(['remote'], (scope) => {
             REMOTE_SERVICE = scope.remote

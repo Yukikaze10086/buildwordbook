@@ -13,7 +13,7 @@
     "url": "https://github.com/Yukikaze10086/dsh-worldbook/issues"
   },
   "engines": {
-    "node": ">=22.13.0",
+    "node": ">=24.9.0",
     "dsh": ">=0.2.0"
   },
   "exports": {
@@ -34,6 +34,7 @@
     "skills",
     "docs",
     "scripts",
+    "assets",
     "cordis.patch.yml",
     "icon.svg",
     "README.md",

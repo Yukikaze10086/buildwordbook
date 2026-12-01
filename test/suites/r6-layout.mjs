@@ -28,9 +28,15 @@ export const suite = {
     t.ok(/\.wb-searchRow>\.wb-searchGroup\{flex:1 1 auto/.test(src), '组下拉吃剩下 25%')
 
     // ② 四格都走同一套 searchRow（世界书 / 设定条目 / 思维导图 / 知识图谱）
+    //    2026-12-02：标题文案走 tr()（Client locale 服务，缺席回退中文），断言跟着改
     const searchRows = (src.match(/searchRow\('/g) ?? []).length
     t.ok(searchRows >= 4, `四个子页面都用了 searchRow（实际 ${searchRows} 处）`)
-    for (const key of ["searchRow('bar1', '设定条目')", "searchRow('bar', '世界书')", "searchRow('bar', '思维导图')", "searchRow('bar', '知识图谱')"]) {
+    for (const key of [
+      "searchRow('bar1', '设定条目')",
+      "searchRow('bar', tr('世界书', 'Worldbook'))",
+      "searchRow('bar', '思维导图')",
+      "searchRow('bar', '知识图谱')",
+    ]) {
       t.includes(src, key, `统一布局：${key}`)
     }
 

@@ -728,7 +728,8 @@ export const suite = {
       // 2026-11-26：面板设置改由 localStorage 存（用户裁决），但**工作区**绝不写进去
       t.eq(/localStorage[\s\S]{0,80}workspace/i.test(source), false, '客户端不把工作区写进 localStorage（只存面板设置）')
       t.includes(source, "'dsh-worldbook:settings'", '面板设置确实存在 localStorage（本地面板权威）')
-      t.includes(source, 'void refresh() }, \'刷新\')', '「刷新」仍是重新对齐工作区的入口（2.0 手感）')
+      // 2026-12-02：按钮文案走 tr()（先 Client locale 服务、缺席回退中文），断言跟着改
+      t.includes(source, "void refresh() }, tr('刷新', 'Refresh')", '「刷新」仍是重新对齐工作区的入口（2.0 手感）')
     }
 
     /* ── 渲染烟雾：empty / populated × flow / settings / book / map ──

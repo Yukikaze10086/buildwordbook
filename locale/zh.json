@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "世界书助手",
-    "description": "维护一份可溯源的世界观设定书：设定条目是纯文本、是唯一真相，插件只做定位/切片/校验/记账。十个独立工具（wb_read / wb_search / wb_write / wb_delete / wb_append / wb_export / wb_mindmap / wb_graph / wb_evolution / wb_validate）分别负责一件事：读按行区间现读并带 rev 水印、写走「先 txt 后库」的写序（带写租约、baseRev 与内容 hash 双校验）、删是软删除可恢复、导出只回路径且校验不过不动已有成品。库只是索引：删掉它不丢正文，因为正文永远从 txt 现读。分组把一次任务的语料隔开，agent 只能访问本会话绑定的组（越组回 GROUP_FORBIDDEN，不是空结果）。图谱与演变时间线默认关闭，在 工作区/工作日志/features.json 里打开。",
+    "description": "维护一份可溯源的世界观设定书：设定条目是纯文本、是唯一真相，库只是索引，成品全部由脚本派生。19 个 wb_* 工具分四类：读（wb_list / wb_search / wb_read / wb_lineage / wb_brief / wb_sources）、写（wb_draft_write / wb_draft_read / wb_write）、维护（wb_move / wb_delete / wb_restore / wb_groups / wb_graph_link）、生成（wb_export_book / wb_export_mindmap / wb_export_graph / wb_status / wb_validate）。工作区结构：大肥鱼工作室/{创作台（设定条目 · 草稿/拆解 · 工作日志 · 索引库）, 成品库, 回收站}。用法：右侧栏「世界书助手」页签里依次点 检查工作区 → 智能导入 → 生成清单 → 提交确认 → 生成任务书，再让 agent 按任务书写。限制：界面文案中文优先、未翻译处以中文兜底；成品只能由 wb_export_* 派生，手写 HTML 不被承认；「用户原文」只能引用已确认来源。",
     "detail": "docs/DETAIL.zh.md"
   }
 }
