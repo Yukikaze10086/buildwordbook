@@ -211,11 +211,20 @@ const groups = (context, args) => {
   const snapshot = () => groupOptions(db, { includeArchived: true }).map((row) => ({ ...row, entries: countOf(row.gid) }))
   if (action === 'list') return { groups: snapshot(), total: snapshot().length, current: context.groupId }
   if (action === 'create') {
+    /**
+     * 2026-12-02：`name` 可以留空 —— 由 core/groups.mjs#nextGroupName 自动命名（第 N 组）。
+     * 面板「智能导入 → 一键创建」就靠这条：它只传 create:true，不拼默认名。
+     */
     const name = String(args?.name ?? '').trim()
-    if (!name) throw wbError(CODES.INVALID_CONTENT, '建组要带 name。', { hint: '例如 {"action":"create","name":"第二卷"}。' })
     const created = createGroup({ db, name, dir: args?.dir ?? null })
     ensureGroupDirsFor(context.paths, created)
-    return { created, groups: snapshot(), note: '组已建好，目录骨架也建了；要写这一组，请在面板里把会话绑过去（工具不改绑定）。' }
+    return {
+      created,
+      groups: snapshot(),
+      note: name
+        ? '组已建好，目录骨架也建了；要写这一组，请在面板里把会话绑过去（工具不改绑定）。'
+        : `没给名字，已自动命名「${created.name}」；目录骨架也建了。要写这一组，请在面板里把会话绑过去（工具不改绑定）。`,
+    }
   }
   if (action === 'rename') {
     const gid = String(args?.gid ?? '').trim()

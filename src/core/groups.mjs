@@ -38,12 +38,30 @@ export function ensureGroupDirsFor(paths, group) {
 }
 
 /**
+ * 自动组名：`第 N 组`（N 从 1 起，跳过已被占用的名字，包含已归档的）。
+ *
+ * 为什么放在 core 而不是面板：面板、`wb_groups` 工具、脚本三条路都要"不填名字时给个默认"，
+ * 命名规则只能有一份（2.3 交接 §6.2 的教训：两处各写一份 build() 必然走形）。
+ */
+export function nextGroupName(db) {
+  const taken = new Set(dao.listGroups(db, { includeArchived: true }).map((row) => String(row.name)))
+  for (let i = 1; i < 10000; i += 1) {
+    const name = `第 ${i} 组`
+    if (!taken.has(name)) return name
+  }
+  throw wbError(CODES.INVALID_NAME, '自动组名用完了：请自己起一个名字。')
+}
+
+/**
  * 建组。`dir` 建组时固定（可改 name，不动磁盘，D-26）。
  * 目录**此刻不建**——等第一次投料/导出（验收 30/31）。
+ *
+ * 2026-12-02：`name` 留空 = 自动命名（`第 N 组`）。以前留空直接报 INVALID_NAME，
+ * 于是面板只能自己编一个默认名，和工具侧分成两套。
  */
 export function createGroup({ db, name, dir = null, now = () => new Date().toISOString() }) {
-  const cleanName = String(name ?? '').trim()
-  if (!cleanName) throw wbError(CODES.INVALID_NAME, '组名不能为空。', { hint: '例如「第二卷」「外传」。' })
+  const given = String(name ?? '').trim()
+  const cleanName = given || nextGroupName(db)
   if (dao.groupNameTaken(db, { name: cleanName })) {
     throw wbError(CODES.DUPLICATE_NAME, `组名「${cleanName}」已存在。`, { hint: '换一个名字；组名唯一。' })
   }

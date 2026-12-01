@@ -750,9 +750,15 @@ async function runAction(context, action, body, config) {
         bindSession(config.dataDir, context.sessionId, gid)
         return { bound: gid, groups: groupOptions(context.db) }
       }
-      if (typeof body.create === 'string' && body.create.trim()) {
+      /**
+       * 建组（2026-12-02）：`create` 既可以是组名，也可以是 `true`。
+       * `true` = 「留空自动命名」——名字由 core/groups.mjs#nextGroupName 递推（第 1 组 / 第 2 组…），
+       * 面板不再自己拼一个默认名（那样 express 与工具两条路会各写一份命名规则）。
+       */
+      if (body.create === true || (typeof body.create === 'string' && body.create.trim())) {
         // 走工具：它会顺手建目录骨架（ensureGroupDirsFor），面板自写版不会。
-        const created = await invokeTool(context, PANEL_TOOL.groups, { action: 'create', name: body.create.trim(), dir: body.dir ?? null })
+        const name = typeof body.create === 'string' ? body.create.trim() : ''
+        const created = await invokeTool(context, PANEL_TOOL.groups, { action: 'create', name, dir: body.dir ?? null })
         return { created: created.created, groups: groupOptions(context.db), note: created.note }
       }
       // W-18：删组入口（条目软删、目录保留、可恢复）。
