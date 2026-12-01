@@ -46,7 +46,7 @@ function makeLegacyWorkspace(root, { unresolvableRevisions = 0 } = {}) {
       '用户原文：',
       '大肥鱼仓库/投递/稿子.txt',
     ].join('\n') + '\n',
-    [`世界地理${SEP}东境.txt`]: ['# 东境', '简介：灵潮最稠密的大陆。', '详情：低处的岩石缓慢结晶。', '用户原文：', '大肥鱼仓库/投递/稿子.txt'].join('\n') + '\n',
+    [`世界地理${SEP}东境.txt`]: ['# 东境', '简介：示例最稠密的大陆。', '详情：低处的岩石缓慢结晶。', '用户原文：', '大肥鱼仓库/投递/稿子.txt'].join('\n') + '\n',
   }
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(docs, name), text, 'utf8')
 
@@ -67,11 +67,11 @@ function makeLegacyWorkspace(root, { unresolvableRevisions = 0 } = {}) {
   )
   insertNode.run('n1', null, 0, '天使', 'species', '', `种族与生命${SEP}天使.txt`, 1, 13, '情绪驱动显形', now, now, 3)
   insertNode.run('n2', 'n1', 0, '生理结构', 'species', '', `种族与生命${SEP}天使.txt`, 8, 13, '肩胛浅窝', now, now, 3)
-  insertNode.run('n3', null, 0, '东境', 'geography', '', `世界地理${SEP}东境.txt`, 1, 5, '灵潮最稠密', now, now, 1)
+  insertNode.run('n3', null, 0, '东境', 'geography', '', `世界地理${SEP}东境.txt`, 1, 5, '示例最稠密', now, now, 1)
   const insertRev = legacy.prepare('INSERT INTO revisions(at,actor,action,node_id,entry_key,field,reason,before,after) VALUES (?,?,?,?,?,?,?,?,?)')
   insertRev.run(now, 'agent', 'write', 'n1', `种族与生命${SEP}天使`, '详情', '初版', 'a', 'b')
   insertRev.run(now, 'agent', 'write', 'n2', `种族与生命${SEP}天使`, '简介', '补子条目', 'c', 'd')
-  insertRev.run(now, 'user', 'write', 'n9', `世界观${SEP}灵潮`, '详情', 'node 已不在（要能按 entry_key 反推）', 'e', 'f')
+  insertRev.run(now, 'user', 'write', 'n9', `世界观${SEP}示例`, '详情', 'node 已不在（要能按 entry_key 反推）', 'e', 'f')
   // W-02 夹具：这些 revision 既查不到 node，entry_key 也反推不出分类 → entry_key 只能是 NULL
   for (let i = 0; i < unresolvableRevisions; i += 1) {
     insertRev.run(now, 'agent', 'write', `missing-${i}`, `未知分类${SEP}查不到条目${i}`, '详情', '覆盖率为 50% 的夹具', 'g', 'h')

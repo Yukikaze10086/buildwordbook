@@ -151,8 +151,8 @@ wb_write{action:"append", sid, baseRev:7, markdown:"这一段（≤2000 字）",
 条目里只要写了 `用户原文：路径#起-止`，就必须能在 `草稿/拆解/` 找到覆盖同区间的草稿，否则 `NEEDS_DRAFT`。
 
 ```
-wb_draft_write{name:"拆解-世界泡1",
-               text:"### 天使\n来源：大肥鱼仓库/投递/世界泡1.txt#21-48\n…"}
+wb_draft_write{name:"拆解-示例稿",
+               text:"### 天使\n来源：大肥鱼仓库/投递/示例稿.txt#21-48\n…"}
 wb_draft_read{entity:"天使"}          # 只取该实体的碎片聚合，不要重读整篇语料
 wb_write{action:"create", …}
 ```
@@ -184,7 +184,7 @@ wb_groups{action:"archive", gid:"01", reason:"这一卷不写了"}
 
 ```
 wb_sources{action:"list"}                                  # 路径 / 角色 / 新增还是历史 / 引用次数
-wb_sources{action:"check", path:"大肥鱼仓库/投递/世界泡1.txt"}
+wb_sources{action:"check", path:"大肥鱼仓库/投递/示例稿.txt"}
 wb_sources{action:"text", path:"大肥鱼仓库/投递/稿子.docx", from:1, to:40}
 ```
 

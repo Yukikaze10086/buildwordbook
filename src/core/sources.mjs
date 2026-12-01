@@ -1,4 +1,4 @@
-﻿// 「来源清单」的读取与判层解析器（2.1 补：面板的「提交确认」会写这份文件）。
+// 「来源清单」的读取与判层解析器（2.1 补：面板的「提交确认」会写这份文件）。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-sources
 
 import fs from 'node:fs'
@@ -110,7 +110,7 @@ export function listSources(context, { limit = 200 } = {}) {
 /** 单个路径是不是已确认来源（`wb_sources{action:"check"}`）。 */
 export function checkSource(context, { path: rawPath = null } = {}) {
   const wanted = normalizePath(rawPath)
-  if (!wanted) throw wbError(CODES.INVALID_CONTENT, 'check 需要 path。', { hint: '传相对工作区的路径，例如 大肥鱼仓库/投递/世界泡1.txt' })
+  if (!wanted) throw wbError(CODES.INVALID_CONTENT, 'check 需要 path。', { hint: '传相对工作区的路径，例如 大肥鱼仓库/投递/示例稿.txt' })
   const listed = listSources(context, { limit: 500 })
   const hit = listed.sources.find((source) => normalizePath(source.path) === wanted || normalizePath(source.url) === wanted)
   if (hit) return { ok: true, found: true, source: hit, counts: listed.counts }

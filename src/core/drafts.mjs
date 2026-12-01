@@ -18,7 +18,7 @@ function draftRoot(context) {
 /** 把用户给的名字变成一个安全的 .md 文件名（拒绝越界、拒绝奇怪后缀）。 */
 function safeDraftName(raw) {
   const text = String(raw ?? '').trim()
-  if (!text) throw wbError(CODES.INVALID_CONTENT, '草稿要带 name。', { hint: '例如 {"name":"世界泡1-人物"}' })
+  if (!text) throw wbError(CODES.INVALID_CONTENT, '草稿要带 name。', { hint: '例如 {"name":"示例稿-人物"}' })
   const base = text
     .replace(/[\\/]+/g, '-')
     .replace(/[:*?"<>|]+/g, '-')

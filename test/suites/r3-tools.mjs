@@ -133,7 +133,7 @@ export const suite = {
       try {
         const plugin = await bootPlugin({ dataDir: ws.dataDir })
         const ids = {}
-        for (const name of ['天使', '东境', '灵潮']) {
+        for (const name of ['天使', '东境', '示例']) {
           const result = await plugin.call('wb_write', {
             action: 'create',
             target: { category: 'species', name },
@@ -160,11 +160,11 @@ export const suite = {
 
         // 删掉被提及的条目 → 重算后 script 边被清掉
         const readAngel = await plugin.call('wb_read', { detail: 'brief', sid: ids['天使'] }, { cwd: ws.cwd, sessionId: ws.sessionId })
-        await plugin.call('wb_delete', { sid: ids['灵潮'], baseRev: 1, reason: '验收24 先删掉' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        await plugin.call('wb_delete', { sid: ids['示例'], baseRev: 1, reason: '验收24 先删掉' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         const rebuilt2 = await plugin.call('wb_graph_link', { action: 'rebuild-mentions' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.ok(rebuilt2.ok, '验收24 重建图谱成功')
         const after = await plugin.call('wb_export_graph', { action: 'query', sid: ids['天使'], includeMention: true }, { cwd: ws.cwd, sessionId: ws.sessionId })
-        t.eq(after.data.edges.every((edge) => edge.core !== 'mentions' || edge.target !== ids['灵潮']), true, '验收24 已删条目的 script 边被清掉')
+        t.eq(after.data.edges.every((edge) => edge.core !== 'mentions' || edge.target !== ids['示例']), true, '验收24 已删条目的 script 边被清掉')
         t.ok(readAngel.ok, '验收23 读取正常')
 
         // 25：关掉某个能力 → FEATURE_DISABLED + hint 指向那个能力
