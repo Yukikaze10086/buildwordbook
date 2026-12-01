@@ -9,6 +9,7 @@ import { ok } from '../core/envelope.mjs'
 import { readEntry } from '../core/read.mjs'
 import { relPath } from '../core/context.mjs'
 import { renderMindmapJson } from '../mindmap.mjs'
+import * as dao from '../store/dao.mjs'
 // 2.0 面板兼容层（2026-11-27 从 server/index.mjs 拆出）。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-server-panel-legacy
 
@@ -155,7 +156,7 @@ export function productsOf(context) {
   const counts = countsOf(context)
   let schemaVersion = null
   try {
-    schemaVersion = db ? db.prepare('SELECT value FROM meta WHERE key=?').get('schema_version')?.value ?? null : null
+    schemaVersion = db ? dao.getMeta(db, 'schema_version') : null
   } catch {
     schemaVersion = null
   }
@@ -254,7 +255,8 @@ export function groupProductsOf(context) {
 function groupOptionsSafe(db) {
   try {
     if (!db) return []
-    return db.prepare('SELECT gid, name, dir FROM groups WHERE archived_at IS NULL ORDER BY gid').all()
+    // 只要三个字段（面板下拉用），但行来源仍是 dao.listGroups，别在这里另立一份 SQL
+    return dao.listGroups(db, { includeArchived: false }).map((row) => ({ gid: row.gid, name: row.name, dir: row.dir }))
   } catch {
     return []
   }
@@ -265,13 +267,15 @@ function countsOf(context) {
   const empty = { entries: 0, children: 0, deleted: 0, revisions: 0, relations: 0 }
   if (!db) return empty
   try {
-    const gid = context.groupId
+    const counts = dao.groupCounts(db, context.groupId)
+    // 面板这一格叫 entries 但指的是**顶层**条目（子条目单列 children）——映射在这里写清楚，
+    // 别再让"entries 到底含不含子条目"靠读 SQL 猜。
     return {
-      entries: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL AND parent_sid IS NULL').get(gid).n,
-      children: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL AND parent_sid IS NOT NULL').get(gid).n,
-      deleted: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NOT NULL').get(gid).n,
-      revisions: db.prepare('SELECT COUNT(*) AS n FROM revisions WHERE group_id=?').get(gid).n,
-      relations: db.prepare('SELECT COUNT(*) AS n FROM relations WHERE group_id=?').get(gid).n,
+      entries: counts.topEntries,
+      children: counts.children,
+      deleted: counts.deleted,
+      revisions: counts.revisions,
+      relations: counts.relations,
     }
   } catch {
     return empty

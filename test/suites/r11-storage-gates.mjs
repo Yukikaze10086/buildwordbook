@@ -114,6 +114,49 @@ export const suite = {
       const oldRows = a.db.prepare('SELECT COUNT(*) AS n FROM revisions WHERE sid=?').get(victim.sid).n
       t.ok(oldRows >= 3, `台账连续：写入 + 删除 + 复活后再写（${oldRows} 条）`)
       t.eq(recreated.rev > victim.rev, true, `复活后 rev 接着涨（${victim.rev} → ${recreated.rev}）`)
+      /* ── ⑤ 写租约：作用域内可重入，作用域外仍只有一个赢家（2026-12-01）── */
+      {
+        const { acquireLock, withWriteLease } = await import('../../src/core/lock.mjs')
+        const { mergeEntries } = await import('../../src/core/write.mjs')
+        const lockFile = path.join(a.paths.logs, '.write.lock')
+
+        // 作用域外：第二个写者仍然被挡住（验收 42 / M-13 依赖的就是这条）
+        const solo = acquireLock({ lockFile })
+        let blocked = null
+        try {
+          acquireLock({ lockFile })
+        } catch (error) {
+          blocked = error
+        }
+        t.eq(blocked?.code, 'LOCKED', '作用域外再抢同一片工作区仍然回 LOCKED（跨写者语义没松）')
+        solo.release()
+        t.eq(fs.existsSync(lockFile), false, '释放后锁文件消失')
+
+        // 作用域内：同一次逻辑写里的第二、三次 acquire 应当 join
+        let innerToken = null
+        let innerDepth = 0
+        let fileExistsInside = null
+        withWriteLease(lockFile, () => {
+          const inner = acquireLock({ lockFile })
+          innerToken = inner.token
+          innerDepth = inner.depth
+          fileExistsInside = fs.existsSync(lockFile)
+          inner.release()
+        })
+        t.eq(typeof innerToken, 'string', '作用域内第二次 acquire 成功 join（不是第二把锁）')
+        t.eq(innerDepth, 2, 'join 后深度是 2')
+        t.eq(fileExistsInside, true, '作用域内锁文件始终在')
+        t.eq(fs.existsSync(lockFile), false, '作用域结束后锁被释放（没有漏锁）')
+
+        // 合并要「改目标 + 删来源」两步；有作用域才可能在第二步前不丢租约
+        const keep = commitEntry(a, { action: 'create', target: { category: 'world', name: '合并目标' }, markdown: doc('合并目标', '目标正文。'), reason: '建目标' })
+        const drop = commitEntry(a, { action: 'create', target: { category: 'world', name: '合并来源' }, markdown: doc('合并来源', '来源正文。'), reason: '建来源' })
+        const merged = mergeEntries(a, { target: { sid: keep.sid }, sources: [{ sid: drop.sid }], baseRev: keep.rev, reason: '两条重复，合起来' })
+        t.eq(merged.merged, 1, '合并成功合并 1 条')
+        t.eq(fs.existsSync(lockFile), false, '合并结束后租约已释放（没有漏锁）')
+        const dropped = a.db.prepare('SELECT deleted_at FROM entries WHERE sid=?').get(drop.sid)
+        t.ok(Boolean(dropped?.deleted_at), '被合并的来源条目已软删')
+      }
     } finally {
       try {
         dbB?.close()

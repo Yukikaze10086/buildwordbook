@@ -13,7 +13,7 @@ import { parseBody, parseFileName } from '../shortdoc.mjs'
 import { normalizeCategory } from '../categories.mjs'
 import { outlineOf, replaceField, sliceLines } from './outline.mjs'
 import { fileNameOf, safeSegment, entryKeyOf, newSid, ensureCategoryCode, ensureFileCode, displayId, contentHash, safeDumpName, assertInside } from './identity.mjs'
-import { acquireLock } from './lock.mjs'
+import { acquireLock, withWriteLease } from './lock.mjs'
 import { deleteEntry } from './remove.mjs'
 import { ensureGroupDirsFor } from './groups.mjs'
 import { reconcile } from './reconcile.mjs'
@@ -509,7 +509,7 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
           warnings.push(warn('REVIVED', `同名的软删条目已复活（沿用 sid ${soft.sid}）。`))
         } else {
           // reset 之后重建：台账里还留着这个 entry_key 的 sid，优先沿用（验收 45）
-          const fromLedger = db.prepare('SELECT sid FROM revisions WHERE entry_key=? AND sid IS NOT NULL ORDER BY rev DESC LIMIT 1').get(key)?.sid
+          const fromLedger = dao.latestSidByEntryKey(db, key)
           const sid = fromLedger && !dao.getEntryBySid(db, fromLedger) ? fromLedger : newSid(db)
           const categoryCode = ensureCategoryCode(db, groupId, categoryId, { now: () => nowIso() })
           const fileCode = ensureFileCode(db, `sid:${sid}`, { now: () => nowIso() })
@@ -714,7 +714,7 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
         updated_at: nowIso(),
         current_rev: currentRev,
       })
-      db.prepare('UPDATE entries SET file=? WHERE parent_sid=?').run(nextRel, row.sid)
+      dao.reassignChildrenFile(db, { parentSid: row.sid, file: nextRel })
       reprojectFile(db, { groupId, fileRel: nextRel, text: retitled, stat })
       const revision = appendRevision(db, {
         action: 'move',
@@ -842,8 +842,27 @@ export function mergeEntries(context, { target = {}, sources = [], reason, baseR
   if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '合并必须带 reason。', { hint: '例如「两条重复，合并后删掉旧的那条」。' })
   const db = context.db
   if (!db) throw wbError(CODES.INTERNAL_ERROR, '合并需要库：请以读写模式打开工作区。')
-  const groupId = context.groupId
 
+  /**
+   * 外层持租约（2026-12-01）。
+   *
+   * 合并 = 「改目标」+「删来源」两步。原先两步之间**没有任何租约**：commitEntry 自己抢一次又放掉，
+   * deleteEntry 根本不抢锁 —— 于是中间崩掉会留下「目标已合并、来源还在」的半成品，
+   * 台账里只有一条 merge、没有对应的删除记录，事后没人看得出差了什么。
+   *
+   * 现在整段包在**一把**租约里。租约进程内可重入（core/lock.mjs 的 HELD），
+   * 所以里面的 commitEntry / reconcile 照常抢，不会自己和自己打架。
+   */
+  // 显式租约作用域：整段合并只持一把锁，里面的 commitEntry / reconcile 会 join（不会自己和自己打架）
+  return withWriteLease(path.join(context.paths.logs, '.write.lock'), () =>
+    mergeEntriesLocked(context, { target, sources, reason, baseRev }),
+  )
+}
+
+/** mergeEntries 的持锁部分（外层保证这一整段是同一次租约）。 */
+function mergeEntriesLocked(context, { target = {}, sources = [], reason, baseRev = null } = {}) {
+  const db = context.db
+  const groupId = context.groupId
   const targetRow = locateTarget(db, { groupId, sid: target.sid, category: target.category, subPath: target.subPath, name: target.name })
   if (!targetRow) {
     throw wbError(CODES.NOT_FOUND, `找不到合并目标：${target.name ?? target.sid ?? '(未给)'}`, { hint: '先 wb_search{mode:"index"} 查到 sid。' })

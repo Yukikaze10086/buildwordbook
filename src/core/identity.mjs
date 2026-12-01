@@ -6,6 +6,7 @@ import path from 'node:path'
 import { CATEGORIES, categoryById } from '../categories.mjs'
 import { SEPARATOR } from '../shortdoc.mjs'
 import { wbError, CODES } from './envelope.mjs'
+import * as dao from '../store/dao.mjs'
 
 const ILLEGAL = /[\\/:*?"<>|\uFF5C]/
 const CONTROL = /[\u0000-\u001F\u007F]/
@@ -105,12 +106,11 @@ function toBase36(n, width) {
  * 免得 reset 之后复用了一个旧 sid、让台账指到新条目上。
  */
 export function newSid(db, { attempts = 32 } = {}) {
-  const existsEntry = db.prepare('SELECT 1 FROM entries WHERE sid=? LIMIT 1')
-  const existsRev = db.prepare('SELECT 1 FROM revisions WHERE sid=? LIMIT 1')
   for (let i = 0; i < attempts; i += 1) {
     let sid = ''
     for (let c = 0; c < 6; c += 1) sid += BASE36[crypto.randomInt(0, 36)]
-    if (existsEntry.get(sid) || existsRev.get(sid)) continue
+    // 跨表查重收在 dao.sidTaken（2026-12-01）：以前这里两条裸 SQL，与别处的查重各写一份
+    if (dao.sidTaken(db, sid)) continue
     return sid
   }
   throw wbError(CODES.INTERNAL_ERROR, '分配 sid 失败：连续 32 次撞码。', { hint: '库太大或随机源异常；重试一次，仍失败就报告。' })
@@ -122,15 +122,14 @@ export function newSid(db, { attempts = 32 } = {}) {
  */
 export function ensureCategoryCode(db, groupId, categoryId, { now = () => new Date().toISOString() } = {}) {
   const key = `${groupId}|${categoryId}`
-  const hit = db.prepare("SELECT code FROM codebook WHERE scope='category' AND key=?").get(key)
-  if (hit) return hit.code
-  const current = Number(db.prepare("SELECT value FROM meta WHERE key='next_code_category'").get()?.value ?? 0)
+  const hit = dao.getCodebookCode(db, { scope: 'category', key })
+  if (hit) return hit
+  const current = Number(dao.getMeta(db, 'next_code_category') ?? 0)
   const next = current + 1
   if (next > 99) throw wbError(CODES.INTERNAL_ERROR, '分类码耗尽（上限 99）。', { hint: '不扩位：合并分类或归档不用的组。' })
   const code = String(next).padStart(2, '0')
-  db.prepare("UPDATE meta SET value=? WHERE key='next_code_category'").run(String(next))
-  db.prepare("INSERT INTO codebook(scope,key,code,created_at) VALUES ('category',?,?,?)").run(key, code, now())
-  return code
+  dao.setMeta(db, 'next_code_category', next)
+  return dao.insertCodebookEntry(db, { scope: 'category', key, code, createdAt: now() })
 }
 
 /**
@@ -138,15 +137,14 @@ export function ensureCategoryCode(db, groupId, categoryId, { now = () => new Da
  * key 是**文件相对路径**，不是 entry_key——一篇 txt 里的父条目与子条目共用同一个文件码（§4.1 / P0-2）。
  */
 export function ensureFileCode(db, file, { now = () => new Date().toISOString() } = {}) {
-  const hit = db.prepare("SELECT code FROM codebook WHERE scope='file' AND key=?").get(file)
-  if (hit) return hit.code
-  const current = Number(db.prepare("SELECT value FROM meta WHERE key='next_code_file'").get()?.value ?? 0)
+  const hit = dao.getCodebookCode(db, { scope: 'file', key: file })
+  if (hit) return hit
+  const current = Number(dao.getMeta(db, 'next_code_file') ?? 0)
   const next = current + 1
   if (next > 46655) throw wbError(CODES.INTERNAL_ERROR, '文件码耗尽（上限 46655）。', { hint: '不扩位：归档不用的组。' })
   const code = toBase36(next, 3)
-  db.prepare("UPDATE meta SET value=? WHERE key='next_code_file'").run(String(next))
-  db.prepare("INSERT INTO codebook(scope,key,code,created_at) VALUES ('file',?,?,?)").run(file, code, now())
-  return code
+  dao.setMeta(db, 'next_code_file', next)
+  return dao.insertCodebookEntry(db, { scope: 'file', key: file, code, createdAt: now() })
 }
 
 /** `组码-分类码-文件码-sid`。 */

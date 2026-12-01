@@ -44,7 +44,7 @@ export function ensureGroupDirsFor(paths, group) {
 export function createGroup({ db, name, dir = null, now = () => new Date().toISOString() }) {
   const cleanName = String(name ?? '').trim()
   if (!cleanName) throw wbError(CODES.INVALID_NAME, '组名不能为空。', { hint: '例如「第二卷」「外传」。' })
-  if (db.prepare('SELECT 1 FROM groups WHERE name=?').get(cleanName)) {
+  if (dao.groupNameTaken(db, { name: cleanName })) {
     throw wbError(CODES.DUPLICATE_NAME, `组名「${cleanName}」已存在。`, { hint: '换一个名字；组名唯一。' })
   }
   const gid = dao.nextGroupGid(db)
@@ -59,7 +59,7 @@ export function createGroup({ db, name, dir = null, now = () => new Date().toISO
 export function renameGroup({ db, gid, name }) {
   const clean = String(name ?? '').trim()
   if (!clean) throw wbError(CODES.INVALID_NAME, '组名不能为空。')
-  if (db.prepare('SELECT 1 FROM groups WHERE name=? AND gid<>?').get(clean, gid)) {
+  if (dao.groupNameTaken(db, { name: clean, excludeGid: gid })) {
     throw wbError(CODES.DUPLICATE_NAME, `组名「${clean}」已存在。`)
   }
   dao.renameGroup(db, gid, clean)
@@ -69,8 +69,8 @@ export function renameGroup({ db, gid, name }) {
 /** 归档组：不硬删（FK 会挡），条目递归软删，目录保留。 */
 export function archiveGroupWithEntries({ db, gid, now = () => new Date().toISOString() }) {
   const at = now()
-  const rows = db.prepare('SELECT sid FROM entries WHERE group_id=? AND deleted_at IS NULL').all(gid)
-  for (const row of rows) dao.softDeleteEntry(db, row.sid, at)
+  const sids = dao.listLiveSids(db, { groupId: gid })
+  for (const sid of sids) dao.softDeleteEntry(db, sid, at)
   dao.archiveGroup(db, gid, at)
-  return { gid, softDeleted: rows.length, at }
+  return { gid, softDeleted: sids.length, at }
 }

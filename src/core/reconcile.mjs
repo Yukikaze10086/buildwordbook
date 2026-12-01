@@ -56,7 +56,8 @@ export function indexFile(context, { fileRel, text, stat, actor = 'external', re
     let created = false
     if (!row) {
       // reset 之后重建索引：台账里还留着这个 entry_key 的 sid，优先沿用（验收 45）
-      const fromLedger = db.prepare('SELECT sid FROM revisions WHERE entry_key=? AND sid IS NOT NULL ORDER BY rev DESC LIMIT 1').get(key)?.sid
+      // 「reset 之后重建要不要沿用旧 sid」的判定只有一份（dao.latestSidByEntryKey），别在这里再写一遍
+    const fromLedger = dao.latestSidByEntryKey(db, key)
       const sid = fromLedger && !dao.getEntryBySid(db, fromLedger) ? fromLedger : newSid(db)
       dao.insertEntry(db, {
         sid,

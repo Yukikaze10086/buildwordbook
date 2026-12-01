@@ -1,4 +1,4 @@
-﻿// 面板独占通道（扫描 → 确认 → 任务书 → 导入）。
+// 面板独占通道（扫描 → 确认 → 任务书 → 导入）。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-panel-pipeline
 
 import fs from 'node:fs'
@@ -7,6 +7,7 @@ import { escapeCell, fmtBytes } from '../util/format.mjs'
 import { REPO_INBOX_NAME, relativeToWorkspace } from '../workspace-layout.mjs'
 import { discoverCorpus } from '../workspace-corpus.mjs'
 import { groupOptions, createGroup, groupDirsOf } from '../core/groups.mjs'
+import * as dao from '../store/dao.mjs'
 import { bindSession } from '../core/subject.mjs'
 import { wbError, CODES } from '../core/envelope.mjs'
 import {
@@ -863,10 +864,11 @@ export function clipboardInstruction({ taskRel = '', label = '' } = {}) {
   return [head, '先读任务书：来源清单、本次口径、诚实纪律都在里面。处理不了就停下说明原因，不要改写用户原文。'].join('\n')
 }
 
+/** 顶层条目数。库可能没打开（面板首次进入），所以这里容错回 0 —— 计数口径本身在 dao。 */
 function countEntries(db, gid) {
   if (!db) return 0
   try {
-    return db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL AND parent_sid IS NULL').get(gid).n
+    return dao.countTopEntries(db, { groupId: gid })
   } catch {
     return 0
   }
@@ -1283,8 +1285,8 @@ export async function importSources(context, input = {}) {
 function countRevisions(db, gid) {
   if (!db) return { total: 0, lastAt: null }
   try {
-    const row = db.prepare('SELECT COUNT(*) AS n, MAX(at) AS at FROM revisions WHERE group_id=?').get(gid)
-    return { total: row?.n ?? 0, lastAt: row?.at ?? null }
+    const stats = dao.revisionStats(db, { groupId: gid })
+    return { total: stats.count, lastAt: stats.latestAt }
   } catch {
     return { total: 0, lastAt: null }
   }

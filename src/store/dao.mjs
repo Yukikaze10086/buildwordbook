@@ -198,6 +198,7 @@ export function groupCounts(db, groupId) {
   return {
     entries: one('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL', groupId),
     topEntries: one('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL AND parent_sid IS NULL', groupId),
+    children: one('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL AND parent_sid IS NOT NULL', groupId),
     deleted: one('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NOT NULL', groupId),
     revisions: one('SELECT COUNT(*) AS n FROM revisions WHERE group_id=?', groupId),
     relations: one('SELECT COUNT(*) AS n FROM relations WHERE group_id=?', groupId),
@@ -490,4 +491,83 @@ export function storeCounts(db) {
   }
 }
 
+
+/* --------------- 2026-12-01：把散在 core / panel 的裸 SQL 收回来 --------------- */
+
+/** 本组「顶层条目」数（不含子条目）。面板执行区与动作层都要这个数。 */
+export function countTopEntries(db, { groupId }) {
+  return Number(db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL AND parent_sid IS NULL').get(groupId)?.n ?? 0)
+}
+
+/**
+ * sid 是否已被占用（entries 含软删 + revisions 都查）。
+ *
+ * 为什么要跨表：reset 之后重建条目时，旧台账里可能还留着这个 sid ——
+ * 只查 entries 会复用旧 sid，让台账指到新条目上。
+ */
+export function sidTaken(db, sid) {
+  const inEntries = db.prepare('SELECT 1 FROM entries WHERE sid=? LIMIT 1').get(sid)
+  if (inEntries) return true
+  return Boolean(db.prepare('SELECT 1 FROM revisions WHERE sid=? LIMIT 1').get(sid))
+}
+
+/** 代码本：`scope` 为 category / file，`key` 是分类键或文件相对路径。 */
+export function getCodebookCode(db, { scope, key }) {
+  return db.prepare('SELECT code FROM codebook WHERE scope=? AND key=?').get(scope, key)?.code ?? null
+}
+
+export function insertCodebookEntry(db, { scope, key, code, createdAt }) {
+  db.prepare('INSERT INTO codebook(scope,key,code,created_at) VALUES (?,?,?,?)').run(scope, key, code, createdAt)
+  return code
+}
+
+/**
+ * 某 entry_key 在台账里最后一任 sid。
+ *
+ * 同一段逻辑原先在 `core/write.mjs` 与 `core/reconcile.mjs` 各写了一遍 ——
+ * 两份「reset 之后重建要不要沿用旧 sid」的判定，改一处忘一处就会分叉。
+ */
+export function latestSidByEntryKey(db, entryKey) {
+  return db.prepare('SELECT sid FROM revisions WHERE entry_key=? AND sid IS NOT NULL ORDER BY rev DESC LIMIT 1').get(entryKey)?.sid ?? null
+}
+
+/** 父条目改名/换分类后，把子条目的 file 列一起搬到新文件名。 */
+export function reassignChildrenFile(db, { parentSid, file }) {
+  return db.prepare('UPDATE entries SET file=? WHERE parent_sid=?').run(file, parentSid).changes
+}
+
+/** 组名是否已被占用（可排除自己，供改名用）。 */
+export function groupNameTaken(db, { name, excludeGid = null } = {}) {
+  const row = excludeGid
+    ? db.prepare('SELECT 1 FROM groups WHERE name=? AND gid<>?').get(name, excludeGid)
+    : db.prepare('SELECT 1 FROM groups WHERE name=?').get(name)
+  return Boolean(row)
+}
+
+/** 本组存活条目的 sid 列表（归档时按 sid 逐个软删）。 */
+export function listLiveSids(db, { groupId }) {
+  return db.prepare('SELECT sid FROM entries WHERE group_id=? AND deleted_at IS NULL').all(groupId).map((row) => row.sid)
+}
+
+/** 台账概况：条数 + 最后一次修订时间（面板进度用）。 */
+export function revisionStats(db, { groupId }) {
+  const row = db.prepare('SELECT COUNT(*) AS n, MAX(at) AS at FROM revisions WHERE group_id=?').get(groupId)
+  return { count: Number(row?.n ?? 0), latestAt: row?.at ?? null }
+}
+
+/** 导出一组时把库裁成「只有这一组」：先清其它组，再回收空间并自检。 */
+export function purgeOtherGroups(db, { groupId }) {
+  db.exec('PRAGMA foreign_keys = ON')
+  db.prepare('DELETE FROM entries WHERE group_id <> ?').run(groupId)
+  db.prepare('DELETE FROM revisions WHERE group_id IS NOT NULL AND group_id <> ?').run(groupId)
+  db.prepare('DELETE FROM relations WHERE group_id <> ?').run(groupId)
+  db.prepare('DELETE FROM groups WHERE gid <> ?').run(groupId)
+  db.exec('VACUUM')
+  return db.prepare('PRAGMA integrity_check').get()
+}
+
+/** 存活条目总数（导出后核对用）。 */
+export function countLiveEntries(db) {
+  return Number(db.prepare('SELECT COUNT(*) AS n FROM entries WHERE deleted_at IS NULL').get()?.n ?? 0)
+}
 export { nowOf }

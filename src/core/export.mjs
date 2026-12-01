@@ -10,6 +10,7 @@ import { renderWorldbookHtml } from '../render/html.mjs'
 import { renderMindmapHtml, renderMindmapMarkdown, renderMindmapJson } from '../mindmap.mjs'
 import { validateEntriesDocument } from '../entries.mjs'
 import { renderGraphHtml } from './graph.mjs'
+import * as dao from '../store/dao.mjs'
 import { RESULTS_BOOK_HTML, RESULTS_BOOK_JSON, RESULTS_MINDMAP_HTML, RESULTS_MINDMAP_MD, RESULTS_MINDMAP_JSON, RESULTS_GRAPH_HTML, RESULTS_EVOLUTION_MD, STORE_FILE_NAME } from '../workspace-layout.mjs'
 import { wbError, CODES, warn } from './envelope.mjs'
 import { relPath } from './context.mjs'
@@ -82,19 +83,12 @@ export function exportGroupStore(context, dirAbs) {
     fs.copyFileSync(srcFile, tmp)
     const db = new DatabaseSync(tmp)
     try {
-      db.exec('PRAGMA foreign_keys = ON')
-      for (const table of ['relations', 'source_events', 'variants']) {
-        db.prepare(`DELETE FROM ${table} WHERE group_id IS NOT NULL AND group_id <> ?`).run(gid)
-      }
-      db.prepare('DELETE FROM revisions WHERE group_id IS NOT NULL AND group_id <> ?').run(gid)
-      // entries 必须先删（FK 指向 groups），否则删 groups 会被外键挡下
-      db.prepare('DELETE FROM entries WHERE group_id <> ?').run(gid)
-      db.prepare('DELETE FROM groups WHERE gid <> ?').run(gid)
-      db.exec('VACUUM')
-      const integrity = db.prepare('PRAGMA integrity_check').get()
+      // 裁剪 + 自检 + 计数都收在 dao.purgeOtherGroups（2026-12-01）：这里原来有 8 条裸 SQL，
+      // 其中「先删 entries 再删 groups」的 FK 顺序是隐性契约，藏在导出的 try 里没人看得见。
+      const integrity = dao.purgeOtherGroups(db, { groupId: gid })
       const verdict = String(Object.values(integrity ?? {})[0] ?? 'unknown')
       if (verdict !== 'ok') throw new Error(`integrity_check=${verdict}`)
-      const entries = db.prepare('SELECT COUNT(*) AS n FROM entries WHERE deleted_at IS NULL').get().n
+      const entries = dao.countLiveEntries(db)
       db.close()
       fs.renameSync(tmp, target)
       return { path: relPath(context, target), file: STORE_FILE_NAME, bytes: fs.statSync(target).size, entries, group: gid }

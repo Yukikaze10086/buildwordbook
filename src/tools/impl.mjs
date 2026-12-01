@@ -207,7 +207,7 @@ const restore = (context, args) => restoreEntry(context, args)
 const groups = (context, args) => {
   const db = context.db
   const action = String(args?.action ?? 'list').trim()
-  const countOf = (gid) => db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL').get(gid)?.n ?? 0
+  const countOf = (gid) => dao.countEntries(db, { groupId: gid })
   const snapshot = () => groupOptions(db, { includeArchived: true }).map((row) => ({ ...row, entries: countOf(row.gid) }))
   if (action === 'list') return { groups: snapshot(), total: snapshot().length, current: context.groupId }
   if (action === 'create') {
