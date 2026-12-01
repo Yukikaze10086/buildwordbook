@@ -660,8 +660,9 @@ export const suite = {
         t.ok(failedDiag.some((item) => item.code === 'WORKSPACE_UNRESOLVED'), '失败的请求也记了错误码')
 
         /* 候选目录：把 ~/.dsh/sessions 的目录名解回路径（面板拿不到会话时的兜底入口） */
-        const decoded = decodeSessionDirName('--D-deepseek-~4E16~754C~4E66~63D2~4EF6~5F00~53D1--')
-        t.eq(decoded, 'D:\\deepseek\\世界书插件开发', '会话目录名的编码可逆（\\ 与 : 都是 -，非 ASCII 是 ~XXXX~）')
+        // 用合成的路径，不写真实本机路径：这条测的是**编码可逆**，与具体目录无关。
+        const decoded = decodeSessionDirName('--C-~793A~4F8B-~4E16~754C~4E66~5DE5~4F5C~533A--')
+        t.eq(decoded, 'C:\\示例\\世界书工作区', '会话目录名的编码可逆（\\ 与 : 都是 -，非 ASCII 是 ~XXXX~）')
         t.eq(decodeSessionDirName('not-a-session-dir'), null, '不是会话目录就回 null（不瞎解）')
       } finally {
         ws.cleanup()

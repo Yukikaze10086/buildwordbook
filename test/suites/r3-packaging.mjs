@@ -5,6 +5,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { leaksIn } from '../support/leak-patterns.mjs'
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 
@@ -84,21 +86,51 @@ export const suite = {
     t.eq(/BEGIN PRIVATE KEY|sk-[A-Za-z0-9]{16}/.test(skill), false, '技能里没有密钥样式的串')
 
     /* ── 本机路径不泄漏 ────────────────────────────────── */
-    const leak = []
+    /**
+     * 扫描范围**含 test/**。
+     *
+     * 以前这里把 test 也 skip 掉了，于是测试里写死的本机路径
+     * （r4-panel 里那条被转义的仓库根）从来没被这条守卫看见过 —— 守卫和盲区一起交了出去。
+     */
+    const leaks = []
+    const SKIP_DIRS = new Set(['node_modules', '.git', '_tmp', '_backup', 'dist'])
+    const LEAK_ROOTS = [ROOT, path.resolve(ROOT, '..'), path.resolve(ROOT, '..', '..')]
     const walk = (dir, depth = 0) => {
-      if (depth > 4) return
+      if (depth > 6) return
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (['node_modules', '.git', '_tmp', '_backup', 'test'].includes(entry.name)) continue
+        if (SKIP_DIRS.has(entry.name)) continue
         const full = path.join(dir, entry.name)
         if (entry.isDirectory()) walk(full, depth + 1)
-        else if (/\.(js|mjs|json|yml|md|svg)$/.test(entry.name)) {
-          const text = fs.readFileSync(full, 'utf8')
-          if (/D:\\deepseek|C:\\Users\\22511/.test(text)) leak.push(path.relative(ROOT, full))
+        else if (/\.(js|mjs|json|yml|md|svg|txt)$/.test(entry.name)) {
+          const hits = leaksIn(fs.readFileSync(full, 'utf8'), { roots: LEAK_ROOTS })
+          if (hits.length > 0) leaks.push(`${path.relative(ROOT, full)}（${hits.map((hit) => hit.kind).join('、')}）`)
         }
       }
     }
     walk(ROOT)
-    t.eq(leak, [], '仓库里没有本机绝对路径（发布前检查）')
+    t.eq(leaks, [], '仓库里没有本机绝对路径（发布前检查：含 test/）')
+
+    /**
+     * 守卫**自身**必须被证明有效。
+     *
+     * 教训：这条正则曾要求两个反斜杠，判定了一整轮都没命中过任何东西，测试却一直是绿的。
+     * 所以这里喂几个必须命中的样本 —— 正则写坏就当场红，而不是静默失效。
+     *
+     * 样本**运行时拼接**：写死字面量的话，这个文件本身会被上面那条守卫判成泄漏（自指）。
+     */
+    const BS = String.fromCharCode(92)
+    const sampleAbs = ['C:', 'Users', 'alice', 'proj', 'a.txt'].join(BS)
+    const sampleEscaped = ['D:', '', 'deepseek', '', 'x'].join(BS)
+    const sampleHome = ['', 'home', 'bob', 'notes.md'].join('/')
+    const sampleUsers = ['', 'Users', 'carol', 'x'].join('/')
+    t.ok(leaksIn(sampleAbs).length > 0, '守卫能命中「盘符 + Users + 用户名」形态')
+    t.ok(leaksIn(sampleHome).length > 0, '守卫能命中 Linux 家目录形态')
+    t.ok(leaksIn(sampleUsers).length > 0, '守卫能命中 macOS 家目录形态')
+    t.ok(
+      leaksIn(sampleEscaped, { roots: [['D:', 'deepseek'].join(BS)] }).length > 0,
+      '守卫能命中转义形态的仓库根（双反斜杠写法）',
+    )
+    t.eq(leaksIn('普通正文，没有任何路径', { roots: [['D:', 'nowhere'].join(BS)] }).length, 0, '守卫不误报普通正文')
 
     /* ── 精选列表（dsh-market 的真实收录口）────────────────── */
     const entryFile = path.join(ROOT, 'docs/awesome-dsh-plugin-entry.yml')

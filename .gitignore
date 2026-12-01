@@ -35,5 +35,11 @@ Thumbs.db
 # 分发用压缩包不进仓库
 *.rar
 
-# �ֶ����ݣ���ɾ��ǰ�� panel-legacy �������������ֿ�
+# 手动备份（如删改前的 panel-legacy 副本），不进仓库
 *.bak-*
+
+# 夹具里的「示例来源」必须进仓库：r1 依赖它做判层，而上面的 大肥鱼仓库/ 会把它一起忽略掉。
+# 注意 git 的规则：目录被忽略后，里面的文件再加 ! 也救不回来 —— 所以先把目录本身放回来。
+!test/fixtures/workspace/
+!test/fixtures/workspace/大肥鱼仓库/
+!test/fixtures/workspace/大肥鱼仓库/**

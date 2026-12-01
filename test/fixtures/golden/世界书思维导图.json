@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "generatedAt": "2026-11-23T19:08:47.037Z",
-  "title": "灵潮纪 · 世界观设定书",
+  "generatedAt": "2026-12-01T11:29:50.163Z",
+  "title": "示例设定书",
   "counts": {
     "categories": 5,
     "sections": 5,
-    "entries": 5,
+    "entries": 6,
     "children": 7
   },
   "categories": [
@@ -17,18 +17,43 @@
           "name": "世界法则",
           "entries": [
             {
-              "title": "灵潮",
-              "key": "灵潮",
+              "title": "基准法则",
+              "key": "基准法则",
               "children": [
                 {
-                  "title": "涨落周期",
-                  "key": "灵潮｜涨落周期"
+                  "title": "规模",
+                  "key": "基准法则｜规模"
                 },
                 {
-                  "title": "灯塔",
-                  "key": "灵潮｜灯塔"
+                  "title": "稳定度",
+                  "key": "基准法则｜稳定度"
+                },
+                {
+                  "title": "代价",
+                  "key": "基准法则｜代价"
+                },
+                {
+                  "title": "换算",
+                  "key": "基准法则｜换算"
+                },
+                {
+                  "title": "边界",
+                  "key": "基准法则｜边界"
+                },
+                {
+                  "title": "误用",
+                  "key": "基准法则｜误用"
+                },
+                {
+                  "title": "示例",
+                  "key": "基准法则｜示例"
                 }
               ]
+            },
+            {
+              "title": "计量与换算",
+              "key": "计量与换算",
+              "children": []
             }
           ]
         }
@@ -42,14 +67,9 @@
           "name": "大陆",
           "entries": [
             {
-              "title": "东境",
-              "key": "东境",
-              "children": [
-                {
-                  "title": "针林",
-                  "key": "东境｜针林"
-                }
-              ]
+              "title": "东部大陆",
+              "key": "东部大陆",
+              "children": []
             }
           ]
         }
@@ -63,18 +83,9 @@
           "name": "种族",
           "entries": [
             {
-              "title": "天使",
-              "key": "天使",
-              "children": [
-                {
-                  "title": "生理结构",
-                  "key": "天使｜生理结构"
-                },
-                {
-                  "title": "社会习俗",
-                  "key": "天使｜社会习俗"
-                }
-              ]
+              "title": "示例族群",
+              "key": "示例族群",
+              "children": []
             }
           ]
         }
@@ -88,18 +99,9 @@
           "name": "器物",
           "entries": [
             {
-              "title": "断罪之剑",
-              "key": "断罪之剑",
-              "children": [
-                {
-                  "title": "刃体",
-                  "key": "断罪之剑｜刃体"
-                },
-                {
-                  "title": "保管",
-                  "key": "断罪之剑｜保管"
-                }
-              ]
+              "title": "示例装置",
+              "key": "示例装置",
+              "children": []
             }
           ]
         }
@@ -113,8 +115,8 @@
           "name": "未归类",
           "entries": [
             {
-              "title": "旧闻",
-              "key": "旧闻",
+              "title": "待归类笔记",
+              "key": "待归类笔记",
               "children": []
             }
           ]
