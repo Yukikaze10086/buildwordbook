@@ -10,16 +10,18 @@ import { readFeatures } from './features.mjs'
 export function workspaceStatus(context) {
   const db = context.db
   const gid = context.groupId
-  const counts = db
-    ? {
-        entries: dao.countEntries(db, { groupId: gid }).total ?? dao.countEntries(db, { groupId: gid }),
-        all: dao.countEntries(db, { groupId: null }),
-      }
-    : null
+  /**
+   * 计数一律走 dao（2026-12-01）。
+   *
+   * 这里原来有两处裸 SQL，还有一处 `countEntries(...).total ?? countEntries(...)` ——
+   * countEntries 返回的是 number，`.total` 永远是 undefined，于是**每次都多查一次库**，
+   * 纯属历史残留。现在同一口径只在 dao.groupCounts / dao.countEntries 里。
+   */
+  const counts = db ? { entries: dao.groupCounts(db, gid).entries, all: dao.countEntries(db, { groupId: null }) } : null
   const groups = db
     ? groupOptions(db, { includeArchived: true }).map((row) => ({
         ...row,
-        entries: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL').get(row.gid)?.n ?? 0,
+        entries: dao.countEntries(db, { groupId: row.gid }),
       }))
     : []
 

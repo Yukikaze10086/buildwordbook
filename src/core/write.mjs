@@ -30,11 +30,20 @@ function normalizeText(text) {
   return String(text ?? '').replace(/\r\n/g, '\n').replace(/\s+$/u, '') + '\n'
 }
 
+/**
+ * 读文件；**只有"不存在"算正常分支**。
+ *
+ * 2026-12-01 收紧：以前一律 `catch { return null }`，于是 EACCES / EBUSY / EISDIR 与 ENOENT
+ * 不可区分 —— 「盘上有残留文件」那道守卫（commitEntry 里 `!row && oldText.trim()`）会因为
+ * 读失败而被跳过，然后一路走到 atomicWrite，最后抛的是一个跟真实原因无关的裸 errno。
+ * 现在只有 ENOENT / ENOTDIR 返回 null，其余原样上抛。
+ */
 function readIf(file) {
   try {
     return fs.readFileSync(file)
-  } catch {
-    return null
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null
+    throw error
   }
 }
 
@@ -128,15 +137,34 @@ function collectTimestampedEvents(text, blocks) {
   return events
 }
 
+/**
+ * 原子写：临时文件 → fsync → rename。
+ *
+ * 2026-12-01 修：失败分支以前只 `finally { closeSync }`，写了一半的 `.tmp-<pid>-<hex>`
+ * 会永久留在 设定条目/ 里 —— 下次 reconcile 还得把它当"陌生文件"处理一遍，
+ * 用户也会在目录里看到一堆垃圾。现在失败即删。
+ */
 function atomicWrite(fileAbs, text) {
   const tmp = `${fileAbs}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`
-  const fd = fs.openSync(tmp, 'w')
+  let fd = null
   try {
+    fd = fs.openSync(tmp, 'w')
     fs.writeFileSync(fd, text, 'utf8')
     fs.fsyncSync(fd)
-  } finally {
-    fs.closeSync(fd)
+  } catch (error) {
+    try {
+      if (fd !== null) fs.closeSync(fd)
+    } catch {
+      /* 已经关了 */
+    }
+    try {
+      fs.unlinkSync(tmp)
+    } catch {
+      /* 根本没建出来 */
+    }
+    throw error
   }
+  fs.closeSync(fd)
   fs.renameSync(tmp, fileAbs)
   return fileAbs
 }
@@ -609,6 +637,8 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
   }
 
   const retitled = /^#\s+/m.test(oldText) ? oldText.replace(/^#\s+.*$/m, `# ${nextName}`) : `# ${nextName}\n${oldText}`
+  /** 收尾阶段的警告（旧文件删不掉等）：与 commitEntry 同一套，别让失败只剩一句注释。 */
+  const warnings = []
   const lock = acquireLock({ lockFile: path.join(context.paths.logs, '.write.lock') })
   try {
     fs.mkdirSync(path.dirname(nextAbs), { recursive: true })
@@ -651,11 +681,19 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
     // 最后删旧（崩在中间时对账只会看到"新文件多了一篇"，不会判成"删条目"错位）
     try {
       fs.unlinkSync(oldAbs)
-    } catch {
-      /* 已被 rename 走 */
+    } catch (error) {
+      /**
+       * 别静默：以前这里是空 catch，注释写"已被 rename 走"。
+       * 但占用/权限失败也走这条路 —— 结果用户目录里留下一个同名的旧文件，
+       * 而 commitEntry 遇到同一种失败是会 push STALE_FILE 的（两条收尾路径不对称）。
+       * 已是正确的成对处理：记一条警告，让调用方去清理。
+       */
+      if (error?.code !== 'ENOENT') {
+        warnings.push(warn('STALE_FILE', `改名后旧文件没删掉（${error?.code ?? '未知原因'}）：${relPath(context, oldAbs)}。新文件已就位，旧文件需要手动清理，否则下次对账会把它当成一篇陌生文档。`))
+      }
     }
     const fresh = dao.getEntryBySid(db, row.sid)
-    return { sid: fresh.sid, displayId: displayId(fresh), rev: result.rev, file: nextRel, lines: [fresh.start_line, fresh.end_line], warnings: [], created: false }
+    return { sid: fresh.sid, displayId: displayId(fresh), rev: result.rev, file: nextRel, lines: [fresh.start_line, fresh.end_line], warnings, created: false }
   } finally {
     lock.release()
   }

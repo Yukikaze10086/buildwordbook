@@ -1,4 +1,4 @@
-﻿// 世界书助手 —— 浏览器半包（右侧栏页签）。
+// 世界书助手 —— 浏览器半包（右侧栏页签）。
 // 结构：三块流程（载入 / 校验 / 产出）+ 设置六张卡（提示词 / 基础 / 高级 / 能力开关 / 面板 / 普通）。
 // 为什么这么排、与 2.0 的差异、会话与路径的两套口径，见 docs/代码解析.md#client
 window.__ModuleLoader__.load({
@@ -2413,6 +2413,32 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       stateRef.current = result
 
       /**
+       * 「面板数据没加载到」的诊断（2026-12-01 修）。
+       *
+       * 以前这行是写成 `(console.warn(...), null)` **塞进渲染参数表**里的：
+       *   ① 每 re-render 打一条，控制台被刷屏；
+       *   ② 四个字段全是 undefined —— 它读 `result?.code`，而失败现场在 readLastFailure()（localStorage）。
+       * 为排查写的日志，恰好什么线索都没有。
+       *
+       * 现在：挪进 effect（渲染不再有副作用），并读真正有值的来源。
+       * 位置必须在四个视图分支 return 之前 —— 它们共用同一套 hook，r4-panel 对 hook 数有硬校验。
+       */
+      const dataMissing = !result?.ok && result?.phase === undefined
+      React.useEffect(() => {
+        if (!dataMissing) return
+        const last = readLastFailure()
+        console.warn('[worldbook] 面板数据未加载', {
+          phase: result?.phase ?? null,
+          code: result?.code ?? last?.code ?? null,
+          httpStatus: result?.httpStatus ?? last?.httpStatus ?? null,
+          message: result?.message ?? last?.error ?? null,
+          workspace: result?.workspace ?? null,
+          lastFailureAt: last?.at ?? null,
+          hint: '先点右上角「刷新」；仍为空就看 面板设置 → 诊断信息 → 自检。',
+        })
+      }, [dataMissing, result?.code, result?.phase, result?.message])
+
+      /**
        * 清单大页的开关提前算（2026-11-30）。
        *
        * 为什么提前：下面那段"量载入区底边"的 effect 是 hook，必须在所有视图分支 return 之前，
@@ -4064,14 +4090,8 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               ? h(
                   'div',
                   { className: 'wb-warn', key: 'stale' },
-                  // 诊断信息进控制台：面板上只给一句人话，细节（码/HTTP/原错误）留给排查
-                  (console.warn('[worldbook] 面板数据未加载', {
-                    code: result?.code,
-                    httpStatus: result?.httpStatus,
-                    message: result?.message,
-                    error: stateRef.current?.error,
-                  }),
-                  null),
+                  // 诊断已经挪到 effect 里（见上面的 dataMissing）：渲染参数里不再有副作用
+                  null,
                   `面板数据还没加载到，这里的改动**不会生效**。先点右上角「刷新」。${staleReasonText(result, stateRef.current)}`,
                 )
               : null,

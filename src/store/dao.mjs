@@ -187,6 +187,23 @@ export function countEntries(db, { groupId = null, includeDeleted = false } = {}
   return db.prepare(`SELECT COUNT(*) AS n FROM entries${where}`).get(...params).n
 }
 
+/**
+ * 本组计数（2026-12-01）：面板「刷新」与 `wb_status` 曾经各写一份裸 SQL 数条目，
+ * 于是同一个键名 `entries` 在两个出口给出两个数（注释里还留着那次吵架的记录：
+ * 「面板说 3 篇、工具说 7 篇，用户没法判断哪个是真的」）。
+ * 现在只有一个口径，两处都从这里取。
+ */
+export function groupCounts(db, groupId) {
+  const one = (sql, ...params) => Number(db.prepare(sql).get(...params)?.n ?? 0)
+  return {
+    entries: one('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL', groupId),
+    topEntries: one('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL AND parent_sid IS NULL', groupId),
+    deleted: one('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NOT NULL', groupId),
+    revisions: one('SELECT COUNT(*) AS n FROM revisions WHERE group_id=?', groupId),
+    relations: one('SELECT COUNT(*) AS n FROM relations WHERE group_id=?', groupId),
+  }
+}
+
 export function hasChildren(db, sid) {
   return db.prepare('SELECT EXISTS(SELECT 1 FROM entries WHERE parent_sid=? AND deleted_at IS NULL) AS yes').get(sid).yes === 1
 }

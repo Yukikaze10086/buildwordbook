@@ -1,9 +1,10 @@
-﻿// index.mjs —— 由以下模块合并而成（2026-11-27 结构收敛）：
+// index.mjs —— 由以下模块合并而成（2026-11-27 结构收敛）：
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-server-index
 
 
 import { RESULTS_BOOK_HTML, RESULTS_BOOK_JSON, RESULTS_EVOLUTION_MD, RESULTS_GRAPH_HTML, RESULTS_MINDMAP_HTML, RESULTS_MINDMAP_JSON, ensureWorkspaceLayout, layoutPaths, relativeToWorkspace } from '../workspace-layout.mjs'
 import { openStoreCached } from '../store/open.mjs'
+import * as dao from '../store/dao.mjs'
 import { createContext, relPath } from '../core/context.mjs'
 import { bindSession, listBindings, withSubject } from '../core/subject.mjs'
 // 建组/归档不再直接调 core（2026-11-27：面板与工具同一套，走 invokeTool + wb_groups）
@@ -558,15 +559,8 @@ async function runAction(context, action, body, config) {
        * （与 `core/status.mjs` 的 `dao.countEntries` 同口径），旧的"只数顶层"
        * 另存 `topEntries` —— 字段只增不减，面板原有读取点不会炸。
        */
-      const counts = db
-        ? {
-            entries: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL').get(group.gid).n,
-            topEntries: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NULL AND parent_sid IS NULL').get(group.gid).n,
-            deleted: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE group_id=? AND deleted_at IS NOT NULL').get(group.gid).n,
-            revisions: db.prepare('SELECT COUNT(*) AS n FROM revisions WHERE group_id=?').get(group.gid).n,
-            relations: db.prepare('SELECT COUNT(*) AS n FROM relations WHERE group_id=?').get(group.gid).n,
-          }
-        : { entries: 0, topEntries: 0, deleted: 0, revisions: 0, relations: 0 }
+      // 唯一口径在 dao.groupCounts（与 wb_status 同源；以前两处各写一份裸 SQL，数字会打架）
+      const counts = db ? dao.groupCounts(db, group.gid) : { entries: 0, topEntries: 0, deleted: 0, revisions: 0, relations: 0 }
       return {
         version: bundleVersionOf(config),
         workspace: paths.cwd,

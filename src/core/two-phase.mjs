@@ -1,4 +1,4 @@
-﻿// 两段式闸门：**先拆解 → 后聚合**，机械强制，不靠提示词。
+// 两段式闸门：**先拆解 → 后聚合**，机械强制，不靠提示词。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-two-phase
 //
 // 规则只有一条，且只用已有的错误码 NEEDS_DRAFT：
@@ -312,16 +312,23 @@ export function recordDraft(context, { name, file, chars, spans }) {
 }
 
 
-/** 给 status / validate / 面板看的一句话状态。 */
+/**
+ * 给 status / validate / 面板看的量化状态。
+ *
+ * 2026-12-01 修：这里原来有个 `entriesRecorded: Object.keys(ledger.entries).length`，
+ * 但全仓**只有** `recordDraft` 写过 `ledger.drafts[...]`，`ledger.entries` 从来没被写过 ——
+ * 那个字段永远返回 0。一个恒为 0 的指标比没有指标更糟：读的人会以为"一条都没记"，从而去查不存在的问题。
+ * 所以删掉，而不是留着占位。将来真要做"条目↔草稿"对账，先给 ledger.entries 配一个写入点。
+ *
+ * @returns {{drafts: number, spans: number, draftsWithoutSpans: string[], ready: boolean}}
+ */
 export function twoPhaseStatus(context) {
   const { drafts } = draftIndex(context)
-  const ledger = readLedger(context)
   const spanCount = drafts.reduce((sum, d) => sum + d.spans.length, 0)
   const unparsed = drafts.filter((d) => d.spans.length === 0).map((d) => d.name)
   return {
     drafts: drafts.length,
     spans: spanCount,
-    entriesRecorded: Object.keys(ledger.entries).length,
     draftsWithoutSpans: unparsed.slice(0, 10),
     ready: drafts.length > 0,
   }

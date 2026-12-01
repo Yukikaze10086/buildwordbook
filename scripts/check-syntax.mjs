@@ -10,9 +10,14 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
+/**
+ * 以前这里把 `test` 也 skip 掉了，于是套件的语法错误要等 runner 逐个 import 时才炸 ——
+ * 而 runner 是先删 test-results.json 再加载，炸了就只剩"没有结果文件"。
+ * 2026-12-01 起把 test/ 也纳入：语法错在第一步就红。
+ */
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (['node_modules', '.git', '_tmp', '_backup', 'dist', 'test'].includes(entry.name)) continue
+    if (['node_modules', '.git', '_tmp', '_backup', 'dist', 'fixtures'].includes(entry.name)) continue
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) walk(full, out)
     else if (/\.(mjs|js)$/.test(entry.name)) out.push(full)
@@ -20,7 +25,13 @@ function walk(dir, out = []) {
   return out
 }
 
-const files = [...walk(path.join(ROOT, 'src')), path.join(ROOT, 'index.js'), path.join(ROOT, 'client.js'), ...walk(path.join(ROOT, 'scripts'))]
+const files = [
+  ...walk(path.join(ROOT, 'src')),
+  path.join(ROOT, 'index.js'),
+  path.join(ROOT, 'client.js'),
+  ...walk(path.join(ROOT, 'scripts')),
+  ...walk(path.join(ROOT, 'test')),
+]
 
 const failures = []
 for (const file of files) {
