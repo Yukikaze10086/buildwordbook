@@ -271,7 +271,7 @@ function clearLastFailure() {
       run: '面板唤不醒 agent（2.0 也只是给一段可复制的指令）：2.1 改为在会话里直接用 wb_* 工具。',
       store_import: '旧库导入走 scripts/migrate-2.1.0.mjs（旁路库 + 影子校验 + 切换），面板不执行。',
       clear_temp_docs: '草稿/ 里是被拒收与截断抢救的原文 —— 删它等于删证据。',
-      export_entry: '2.1 只导出整组（单条导出会绕开校准与台账）：单条 txt 直接在工作区/设定条目/ 里。',
+      export_entry: '2.1 只导出整组（单条导出会绕开校准与台账）：单条 txt 直接在创作台/设定条目/ 里。',
       export_ai_library: 'AI文库是 2.0 施工里的死码，2.1 不保留。',
     }
     /**
@@ -968,7 +968,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
      * ⚠️ 这里以前只取「末两段」，却被文案叫成「项目相对路径」——
      * 于是 `D:\a\…\工作区\条目文档` 和 `D:\b\…\工作区\条目文档` 显示成同一个字符串，
      * 用户既分不出来、也不能拿它去定位。现在：
-     *   · 在工作区内 → 给出**真正的相对路径**（`大肥鱼工作室/工作区/设定条目`）
+     *   · 在工作区内 → 给出**真正的相对路径**（`大肥鱼工作室/创作台/设定条目`）
      *   · 不在工作区内（或还不知道工作区）→ 用 `…/` 开头，明说"这不是完整相对路径"
      */
     function relPath(p, root) {
@@ -1784,7 +1784,12 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
        * 组是**容器**（用户 2026-11-28）：一个块里同时装组名、文件、链接。
        * 链接不再是一串独立的行（各带一个组下拉），而是挂在各自组的 `links` 里。
        */
-      const [importGroups, setImportGroups] = React.useState([{ id: 0, name: '', files: [], links: [{ url: '', name: '' }] }])
+      /**
+       * 智能导入的组块（2026-12-02 改）：
+       *   `mode: 'pick'`（默认）= 下拉选**已有组**（默认组排第一，空值 = 落到默认组）；
+       *   `mode: 'create'`   = 下拉被替换成"新组命名 + 一键创建"（名字留空 = 服务端自动命名 第 N 组）。
+       */
+      const [importGroups, setImportGroups] = React.useState([{ id: 0, mode: 'pick', name: '', files: [], links: [{ url: '', name: '' }] }])
       const [importBusy, setImportBusy] = React.useState(null)
       /** 浮层内的提示（`notice` 画在面板正文里，被浮层盖住时看不见） */
       const [importHint, setImportHint] = React.useState(null)
@@ -2733,7 +2738,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
        * agent 改完 txt 之后，成品 `世界书.html/json` 还是旧的，光重读等于看旧书。
        * 所以先跑既有的派生链（`merge_docs → export_docs`，零 token、确定性），再重读成品与清单。
        *
-       * 注意：这条链**会写文件**（成品/世界书.html 等），因此按钮 title 里写明，
+       * 注意：这条链**会写文件**（成品库/世界书.html 等），因此按钮 title 里写明，
        * 不能藏在一个看起来只读的"刷新"后面还不说明。
        */
       const refreshWorldbook = async () => {
@@ -2794,7 +2799,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             className: 'wb-btn',
             style: { flex: 1 },
             disabled: busy !== null || docsBusy,
-            title: '按本地条目文档重新生成成品，再重读（会写 成品/世界书.html 等文件）',
+            title: '按本地条目文档重新生成成品，再重读（会写 成品库/世界书.html 等文件）',
             onClick: () => void refreshWorldbook(),
           },
           /**
@@ -3017,7 +3022,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
        *
        * **全程只读** —— 没有输入框、没有保存按钮。用户想改就跟 agent 说；
        * 那一侧走的是带 `reason` 的写动作，改动才会进台账。
-       * 读的是 `大肥鱼工作室/工作区/设定条目/` 下的 txt（权威源）；没有索引库也照读不误。
+       * 读的是 `大肥鱼工作室/创作台/设定条目/` 下的 txt（权威源）；没有索引库也照读不误。
        */
       /* ── 只看单文件：读**磁盘上**的 txt 原文（用户指定）──
        *
@@ -3664,9 +3669,9 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           ['仓库（你的资料）', repoDir],
           ['工作区（agent 的工作区）', products?.workbench ?? null],
           ['设定条目（txt 权威源）', docsDir],
-          ['索引与台账（工作区/设定条目.db）', products?.storePath ?? null],
+          ['索引与台账（创作台/设定条目.db）', products?.storePath ?? null],
           ['草稿', tempDocsDir],
-          ['导出文件（成品/导出文件）', products?.exportDir ?? null],
+          ['导出文件（成品库/导出文件）', products?.exportDir ?? null],
           ['工作日志（快照 / 台账 / 归档）', products?.stateDir ?? null],
           ['成品（最终交付）', outDir],
           ['工作室根', studioDir],
@@ -3753,7 +3758,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
          *
          * 两套开关各存一处，别混：
          *   面板设置（基础/高级/面板设置）→ 插件目录下的 panel-settings.json（`src/panel/settings.mjs`，2026-11-26 起不再存工作区）
-         *   能力开关                        → 工作区/工作日志/features.json（`src/core/features.mjs`，agent 也受它约束）
+         *   能力开关                        → 创作台/工作日志/features.json（`src/core/features.mjs`，agent 也受它约束）
          */
         /**
          * 基础设置（用户 2026-11-25 第 2 条）= 这本文书**怎么长**的四件事。
@@ -3920,7 +3925,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           h(
             'p',
             { className: 'wb-hint', style: { margin: '6px 0 0' } },
-            '写进**当前工作区**的 工作区/工作日志/features.json（agent 也受同一份约束），不跟浏览器或 panel-settings.json 走，换工作区互不影响。改动即时写盘；点右上角「刷新」可重读当前值。',
+            '写进**当前工作区**的 创作台/工作日志/features.json（agent 也受同一份约束），不跟浏览器或 panel-settings.json 走，换工作区互不影响。改动即时写盘；点右上角「刷新」可重读当前值。',
           ),
         )
 
@@ -4015,7 +4020,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             hint: '这几项只影响面板自己怎么提醒、怎么记日志、怎么升级，不影响 agent 干活；同样存在面板配置文件里。',
           },
           boolRow({ field: 'warnings', label: '高峰期警告', desc: '在高峰期复制执行指令时，弹窗提示可能的开销与建议等待时间（可随手关掉，不阻断操作）。', reverse: true }),
-          boolRow({ field: 'logs', label: '工作日志', desc: '生成工作日志文件，便于追踪报错与工具操作（工作区/工作日志/）。', reverse: true }),
+          boolRow({ field: 'logs', label: '工作日志', desc: '生成工作日志文件，便于追踪报错与工具操作（创作台/工作日志/）。', reverse: true }),
           h(
             'div',
             { className: 'wb-field', style: { marginTop: '10px' } },
@@ -4235,7 +4240,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
        * · 「生成清单」右边的**下拉按钮**展开/折叠整个清单：
        *     - 没有待确认的清单 → 置灰（没东西可展开）
        *     - 展开时主按钮＝「提交确认」，折叠时＝「生成清单」
-       * · 清单**落盘在工作区里**（工作区/工作日志/清单.json），面板对齐到那个工作区就自动读它
+       * · 清单**落盘在工作区里**（创作台/工作日志/清单.json），面板对齐到那个工作区就自动读它
        *   （`pipeline` 动作每 3 秒回一次 status），所以切工作区/重开面板都不需要重新扫一遍才知道能不能展开。
        */
       const groupList = Array.isArray(result.groups) ? result.groups : []
@@ -4510,11 +4515,41 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       }
 
       /** 「＋ 创建组」：只加**一个组块**（组名 + 文件 + 链接都在块里），不再分别建组。 */
+      /** 新建一个组块：默认就是"创建"态（名字留空 = 自动命名）。 */
       const addImportGroup = () => {
         setImportGroups((groups) => {
           const nextId = groups.reduce((n, g) => Math.max(n, g.id), 0) + 1
-          return [{ id: nextId, name: `新建语料组${nextId}`, files: [], links: [{ url: '', name: '' }] }, ...groups]
+          return [{ id: nextId, mode: 'create', name: '', files: [], links: [{ url: '', name: '' }] }, ...groups]
         })
+      }
+
+      /**
+       * 一键创建新组（2026-12-02）。
+       *
+       * 名字留空就交给服务端自动命名（`第 N 组`，N 由 core/groups.mjs#nextGroupName 递推）——
+       * 面板不自己拼默认名，否则"面板建的组"和"wb_groups 建的组"会是两套命名规则。
+       */
+      const createImportGroup = async (group) => {
+        if (importBusy) return
+        setImportBusy('group')
+        try {
+          const typed = String(group.name ?? '').trim()
+          const data = await send('groups', { create: typed || true })
+          const p = data?.data ?? data?.result ?? data ?? {}
+          if (data?.ok === false || p?.ok === false) {
+            setImportHint(`建组失败：${p.message ?? p.error ?? p.hint ?? '未知原因'}`)
+            return
+          }
+          const created = p.created ?? null
+          const name = String(created?.name ?? typed ?? '').trim()
+          setImportGroups((list) => list.map((it) => (it.id === group.id ? { ...it, mode: 'pick', name } : it)))
+          setImportHint(name ? `已创建组「${name}」，这个组块现在指向它。` : '已创建新组。')
+          void refresh()
+        } catch (error) {
+          setImportHint(`建组失败：${error?.message ?? String(error)}`)
+        } finally {
+          setImportBusy(null)
+        }
       }
 
       const submitImport = async () => {
@@ -4543,7 +4578,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         }
         setImportOpen(false)
         setImportHint(null)
-        setImportGroups([{ id: 0, name: '', files: [], links: [{ url: '', name: '' }] }])
+        setImportGroups([{ id: 0, mode: 'pick', name: '', files: [], links: [{ url: '', name: '' }] }])
         const added = p.counts?.added ?? p.counts?.links ?? 0
         const dup = p.counts?.duplicates ?? 0
         const skipReasons = (p.skipped ?? []).map((item) => item?.reason).filter(Boolean)
@@ -4574,7 +4609,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         }
         const yes =
           typeof window !== 'undefined' && typeof window.confirm === 'function'
-            ? window.confirm(`删除组 ${target}？组里的条目会软删（进 草稿/.已删/，可恢复），目录保留。`)
+            ? window.confirm(`删除组 ${target}？组里的条目会软删（进 回收站/，可恢复），目录保留。`)
             : true
         if (!yes) return
         const data = await send('groups', { archive: target })
@@ -4638,7 +4673,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
           `已确认：本次 ${p.confirmed ?? ids.length} 项${removed > 0 ? `、撤销 ${removed} 项` : ''}` +
             `，来源清单共 ${p.total ?? p.confirmed ?? ids.length} 项（其中本次新增 ${added}）。` +
             (coerced > 0 ? ` ⚠️ ${coerced} 条来源角色未定，已按 user-material 记账，请核对。` : '') +
-            '来源清单已写进 工作区/工作日志/ —— 从此「用户原文」的判层有依据了。',
+            '来源清单已写进 创作台/工作日志/ —— 从此「用户原文」的判层有依据了。',
         )
         void refresh()
       }
@@ -4940,7 +4975,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 {
                   className: 'wb-btn',
                   disabled: busy !== null || (runGroup ?? currentGid) === '00',
-                  title: '删除这个组：条目软删进 草稿/.已删/（可恢复），目录保留',
+                  title: '删除这个组：条目软删进 回收站/（可恢复），目录保留',
                   onClick: () => void archiveGroup(runGroup ?? currentGid),
                 },
                 '删除组',
@@ -5201,14 +5236,73 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                     h(
                       'div',
                       { className: 'wb-grpHead' },
-                      h('input', {
-                        className: 'wb-input',
-                        style: { flex: 1, minWidth: 0 },
-                        placeholder: '组名（不填 = 落到当前组）',
-                        value: group.name,
-                        onChange: (ev) =>
-                          setImportGroups((list) => list.map((it) => (it.id === group.id ? { ...it, name: ev.target.value } : it))),
-                      }),
+                      /*
+                       * 2026-12-02：组块头 = 「选已有组」或「建新组」，不再是一个自由输入框。
+                       * 默认态是下拉（默认组排第一，空值 = 落到会话当前组）；点「＋ 新组」才换成命名。
+                       */
+                      group.mode === 'create'
+                        ? [
+                            h('input', {
+                              className: 'wb-input',
+                              key: 'newname',
+                              style: { flex: 1, minWidth: 0 },
+                              placeholder: '新组名（留空 = 自动命名：第 1 组、第 2 组…）',
+                              value: group.name,
+                              disabled: importBusy !== null,
+                              onChange: (ev) =>
+                                setImportGroups((list) => list.map((it) => (it.id === group.id ? { ...it, name: ev.target.value } : it))),
+                              onKeyDown: (ev) => {
+                                if (ev.key === 'Enter') void createImportGroup(group)
+                                if (ev.key === 'Escape') setImportGroups((list) => list.map((it) => (it.id === group.id ? { ...it, mode: 'pick', name: '' } : it)))
+                              },
+                            }),
+                            h(
+                              'button',
+                              { className: 'wb-btn primary', key: 'create', disabled: importBusy !== null, onClick: () => void createImportGroup(group) },
+                              '一键创建',
+                            ),
+                            h(
+                              'button',
+                              {
+                                className: 'wb-btn',
+                                key: 'cancel',
+                                disabled: importBusy !== null,
+                                onClick: () => setImportGroups((list) => list.map((it) => (it.id === group.id ? { ...it, mode: 'pick', name: '' } : it))),
+                              },
+                              '取消',
+                            ),
+                          ]
+                        : [
+                            h(WbDropdown, {
+                              key: 'pick',
+                              value: group.name,
+                              wide: true,
+                              title: '选一个已有组；默认组 = 会话当前组',
+                              placeholder: '默认组（未分组）',
+                              options: [
+                                { value: '', label: '默认组（未分组）' },
+                                ...groupList
+                                  .filter((row) => !row.archived)
+                                  .map((row) => ({ value: row.name, label: `${row.name}（${row.gid}）` })),
+                                // 兜底：选中的名字不在清单里（例如刚被归档/改名），也要能显示出来
+                                ...(group.name && !groupList.some((row) => row.name === group.name)
+                                  ? [{ value: group.name, label: group.name }]
+                                  : []),
+                              ],
+                              onPick: (next) =>
+                                setImportGroups((list) => list.map((it) => (it.id === group.id ? { ...it, name: next } : it))),
+                            }),
+                            h(
+                              'button',
+                              {
+                                className: 'wb-btn',
+                                key: 'new',
+                                disabled: importBusy !== null,
+                                onClick: () => setImportGroups((list) => list.map((it) => (it.id === group.id ? { ...it, mode: 'create', name: '' } : it))),
+                              },
+                              '＋ 新组',
+                            ),
+                          ],
                       h(
                         'span',
                         { className: 'wb-meta', style: { whiteSpace: 'nowrap' } },
@@ -5515,9 +5609,9 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
               },
               docsQuickOpen ? '收起窗口' : '快速打开',
             ),
-            h('div', { className: 'wb-outDesc', key: 'd' }, 'agent 写完条目，txt 就已经在 工作区/设定条目/ 里了；这里是取用窗口。'),
+            h('div', { className: 'wb-outDesc', key: 'd' }, 'agent 写完条目，txt 就已经在 创作台/设定条目/ 里了；这里是取用窗口。'),
             h('button', { className: 'wb-btn', key: 'dir', disabled: busy !== null || !docsDir, onClick: () => void openDir(docsDir, '打开设定条目目录') }, '打开目录'),
-            h('div', { className: 'wb-hint', key: 'ai' }, 'AI文库：2.1 不生成（2.0 的导航包属死码）。要交给外部 AI，直接把 设定条目/ 或 成品/世界书.json 给它。'),
+            h('div', { className: 'wb-hint', key: 'ai' }, 'AI文库：2.1 不生成（2.0 的导航包属死码）。要交给外部 AI，直接把 设定条目/ 或 成品库/世界书.json 给它。'),
             quickDocs,
           ),
           /**

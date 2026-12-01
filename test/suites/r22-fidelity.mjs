@@ -118,7 +118,7 @@ export const suite = {
       t.ok(Boolean(secWrite?.sid), 'anchor:未收录 应能局部写')
       const { exportWorldbook } = await load('src/core/export.mjs')
       const exp = exportWorldbook(strict, { format: 'html', outDir: '大肥鱼工作室/成品' })
-      const html = fs.readFileSync(path.join(ws.cwd, exp.path ?? exp.data?.path ?? '大肥鱼工作室/成品/世界书.html'), 'utf8')
+      const html = fs.readFileSync(path.join(ws.cwd, exp.path ?? exp.data?.path ?? '大肥鱼工作室/成品库/世界书.html'), 'utf8')
       t.includes(html, '未收录', '成品里必须看得到删减申报（否则等于没申报）')
 
       // ④ 读来源正文（行号以工具为准）

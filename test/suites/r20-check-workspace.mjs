@@ -62,7 +62,22 @@ export const suite = {
       t.ok(typeof check.payload.workspace === 'string' && check.payload.workspace.length > 0, 'payload 带 workspace（客户端据此记住落点）')
       t.ok(typeof check.payload.workspaceSource === 'string', 'payload 带 workspaceSource（回执里要说清按哪一级解析）')
       t.ok(fs.existsSync(path.join(ws.cwd, '大肥鱼仓库')), '检查后 大肥鱼仓库/ 真的在盘上')
-      t.ok(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '工作区', '设定条目')), '检查后 工作区/设定条目/ 真的在盘上')
+      t.ok(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '创作台', '设定条目')), '检查后 创作台/设定条目/ 真的在盘上')
+
+      /* ── 2026-12-02 目录改造：工作室三件套 + 拆解 + 回收站 ─────────────── */
+      const studio = path.join(ws.cwd, '大肥鱼工作室')
+      t.ok(fs.existsSync(path.join(studio, '成品库')), '检查后 成品库/ 在工作室下（旧名「成品」保留为别名）')
+      t.ok(fs.existsSync(path.join(studio, '回收站')), '检查后 回收站/ 在工作室**顶层**（以前藏在 草稿/.已删/）')
+      t.ok(fs.existsSync(path.join(studio, '创作台', '草稿', '拆解')), '检查后 草稿/拆解/ 显式建好（不再惰性）')
+
+      // 旧布局兼容：盘上只有「工作区/」时，layoutPaths 仍然指向它 —— 老工作区不用先迁移
+      const layout = await import(url(path.join(ROOT, 'src', 'workspace-layout.mjs')))
+      const legacyWs = path.join(ws.cwd, '.legacy-layout')
+      fs.mkdirSync(path.join(legacyWs, '大肥鱼工作室', '工作区'), { recursive: true })
+      const legacyPaths = layout.layoutPaths({ cwd: legacyWs })
+      t.eq(path.basename(legacyPaths.workbench), '工作区', '旧布局：有「工作区/」就继续用它（别名生效，不必先迁移）')
+      t.eq(path.basename(legacyPaths.results), '成品库', '旧布局：没有「成品/」时才用新名「成品库」')
+      fs.rmSync(legacyWs, { recursive: true, force: true })
 
       // ── 幂等：再点一次不能改变 phase、也不能报错 ──────────────────────
       const again = await post('status', { init: true })

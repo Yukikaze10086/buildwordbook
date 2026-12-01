@@ -288,11 +288,11 @@ const RENDER_POPULATED = {
     outputs: { book: true, preview: false, mindmap: true },
     repo: 'D:/ws/大肥鱼仓库',
     studio: 'D:/ws/大肥鱼工作室',
-    docsDir: 'D:/ws/大肥鱼工作室/工作区/设定条目',
-    tempDocsDir: 'D:/ws/大肥鱼工作室/工作区/草稿',
+    docsDir: 'D:/ws/大肥鱼工作室/创作台/设定条目',
+    tempDocsDir: 'D:/ws/大肥鱼工作室/创作台/草稿',
     resultsDir: 'D:/ws/大肥鱼工作室/成品',
-    resultsBookHtml: 'D:/ws/大肥鱼工作室/成品/世界书.html',
-    resultsMindmap: 'D:/ws/大肥鱼工作室/成品/世界书思维导图.html',
+    resultsBookHtml: 'D:/ws/大肥鱼工作室/成品库/世界书.html',
+    resultsMindmap: 'D:/ws/大肥鱼工作室/成品库/世界书思维导图.html',
     previewPath: null,
     features: { read: true, search: true, write: true, delete: true, append: true, export: true, mindmap: true, graph: false, evolution: false, validate: false },
     featureOrder: ['read', 'search', 'write', 'delete', 'append', 'export', 'mindmap', 'graph', 'evolution', 'validate'],
@@ -345,7 +345,7 @@ const RENDER_POPULATED = {
         { key: 'export', label: '导出成品', state: 'pending' },
       ],
       reported: [{ at: '2026-11-25T02:58:00.000Z', label: 'agent 正在阅读文件' }],
-      progressPath: '大肥鱼工作室/工作区/工作日志/进度.json',
+      progressPath: '大肥鱼工作室/创作台/工作日志/进度.json',
     },
     instruction: '# 世界书任务书 · 全量运行\n\n## 来源清单\n- [user-material] 大肥鱼仓库/投递/稿子.txt',
     taskPath: '大肥鱼工作室/任务书.md',
@@ -456,7 +456,7 @@ export const suite = {
         t.eq(status.body.data.group.gid, '00', '默认组 00')
         t.ok(status.body.data.features.read === true, 'features 默认 read 开')
         t.ok(status.body.data.paths.docs.endsWith('设定条目'), '回执里给出 docs 路径')
-        t.ok(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '工作区')), 'status 顺手把工作区目录建好')
+        t.ok(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '创作台')), 'status 顺手把工作区目录建好')
 
         // 写入走的是与工具同一个 core：带 reason / baseRev 规则、台账落库
         const created = await post({
@@ -486,8 +486,8 @@ export const suite = {
 
         const exported = await post({ action: 'export', kind: 'book', format: 'html' })
         t.eq(exported.body.ok, true, '面板导出成功')
-        t.eq(exported.body.data.path, '大肥鱼工作室/成品/世界书.html', '导出落到 成品/')
-        t.ok(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '成品', '世界书.html')), '成品真的在盘上')
+        t.eq(exported.body.data.path, '大肥鱼工作室/成品库/世界书.html', '导出落到 成品/')
+        t.ok(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '成品库', '世界书.html')), '成品真的在盘上')
 
         const mindmap = await post({ action: 'export', kind: 'mindmap', format: 'html' })
         t.eq(mindmap.body.ok, true, '导图导出成功')
@@ -526,7 +526,7 @@ export const suite = {
         t.eq(migrateDry.body.ok, true, '迁移动作有回执（不抛）')
         t.ok(Array.isArray(migrateDry.body.data.lines), '迁移回执带日志行')
         t.ok(migrateDry.body.data.lines.length > 0, '演练至少有一行日志')
-        t.eq(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '工作区', '设定条目', '设定条目.db')), false, '演练不写库文件')
+        t.eq(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '创作台', '设定条目', '设定条目.db')), false, '演练不写库文件')
 
         // 软删必须赶在切组之前：条目建在组 00，`groups bind 01` 之后拿组 00 的 sid 去删就是越组
         // （core 回 NOT_FOUND，看着像「面板删不了」）。删除前那次 update 已把 rev 推到 2。
@@ -600,8 +600,8 @@ export const suite = {
          * 旁边的另一个工作区（哪怕语料更多）不允许自动抢。缺骨架就让「检查工作区」在这里建。
          * 这两条是反向守门：以前那种"看起来像不像 / 去下一层找更像的"已被明确否掉。 */
         const shellRoot = path.join(ws.cwd, 'shell-root')
-        fs.mkdirSync(path.join(shellRoot, '大肥鱼工作室', '工作区'), { recursive: true })
-        fs.writeFileSync(path.join(shellRoot, '大肥鱼工作室', '工作区', '设定条目.db'), '')
+        fs.mkdirSync(path.join(shellRoot, '大肥鱼工作室', '创作台'), { recursive: true })
+        fs.writeFileSync(path.join(shellRoot, '大肥鱼工作室', '创作台', '设定条目.db'), '')
         const shellSessions = { async get() { return { header: { cwd: shellRoot } } } }
         const byShell = await handlePanelRequest({ method: 'POST', body: { action: 'status', sessionId: 'sess-A' }, config, sessions: shellSessions })
         t.eq(byShell.body.data.workspace, shellRoot, '空壳目录也照用（会话在哪儿，产物就在哪儿）')

@@ -13,10 +13,26 @@ export const README_FILE_NAME = '说明.md'
 
 /* ------------------------------ 工作室（产物侧） ------------------------------ */
 export const STUDIO_DIR_NAME = '大肥鱼工作室'
-export const WORKBENCH_DIR_NAME = '工作区'
+/**
+ * 工作室下的三件套（2026-12-02 改名 + 补回收站）：
+ *
+ *   创作台/   ← 以前叫「工作区」（和"会话工作区"这个更大的概念重名，最容易误读）
+ *   成品库/   ← 以前叫「成品」
+ *   回收站/   ← 新增；以前软删塞在 `创作台/草稿/.已删/`，藏在 4 层目录里没人找得到
+ *
+ * **旧名一律保留为别名**（`pickDir` 先看新名再回退旧名）：老工作区不迁移也能继续用，
+ * 迁移脚本只是把目录改成新名字，不是"必须做的一步"。
+ */
+export const WORKBENCH_DIR_NAME = '创作台'
+export const RESULTS_DIR_NAME = '成品库'
+export const TRASH_ROOT_DIR_NAME = '回收站'
+/** 2.2 及以前的目录名（只用于"盘上是哪个"的判定，不再作为新目录名写出）。 */
+export const LEGACY_WORKBENCH_DIR_NAME = '工作区'
+export const LEGACY_RESULTS_DIR_NAME = '成品'
 export const DOCS_DIR_NAME = '设定条目'
 export const TEMP_DOCS_DIR_NAME = '草稿'
-export const RESULTS_DIR_NAME = '成品'
+/** 拆解草稿的子目录（以前惰性建，现在布局里显式给出来）。 */
+export const SPLIT_DIR_NAME = '拆解'
 export const LOG_DIR_NAME = '工作日志'
 export const TASK_FILE_NAME = '任务书.md'
 export const USAGE_FILE_NAME = '使用说明.md'
@@ -36,8 +52,12 @@ export const TRUNCATE_DIR_NAME = '截断抢救'
 /**
  * 软删回收站。**必须在 `设定条目/` 之外**（施工 A-21）：
  * 放进 `设定条目/` 会被下次对账当成新条目复活。
+ *
+ * 2026-12-02 起它是工作室下的顶层目录 `回收站/`（以前是 `草稿/.已删/`）；
+ * `LEGACY_TRASH_DIR_NAME` 只用于把旧工作区认出来。
  */
-export const TRASH_DIR_NAME = '.已删'
+export const TRASH_DIR_NAME = TRASH_ROOT_DIR_NAME
+export const LEGACY_TRASH_DIR_NAME = '.已删'
 
 /* ------------------------------ 成品名 ------------------------------ */
 export const RESULTS_BOOK_HTML = '世界书.html'
@@ -72,6 +92,20 @@ export function resolveStudioDir(cwd, studioDir) {
 }
 
 /**
+ * 在一个父目录下选目录：**先看新名，再回退旧名**，都没有就返回新名（等着被创建）。
+ * 只做 `existsSync`，不建目录 —— 所以 `layoutPaths()` 仍是"只算不建"。
+ */
+function pickDir(base, name, legacyName = null) {
+  const next = path.join(base, name)
+  if (fs.existsSync(next)) return next
+  if (legacyName) {
+    const legacy = path.join(base, legacyName)
+    if (fs.existsSync(legacy)) return legacy
+  }
+  return next
+}
+
+/**
  * 算出工作区的全部路径。**只算，不建**——建目录一律走 ensureGroupDirs（惰性）。
  */
 export function layoutPaths({ cwd, repoDir, studioDir, linksFile } = {}) {
@@ -79,11 +113,11 @@ export function layoutPaths({ cwd, repoDir, studioDir, linksFile } = {}) {
   const root = path.resolve(cwd)
   const repo = resolveRepoDir(root, repoDir)
   const studio = resolveStudioDir(root, studioDir)
-  const workbench = path.join(studio, WORKBENCH_DIR_NAME)
+  const workbench = pickDir(studio, WORKBENCH_DIR_NAME, LEGACY_WORKBENCH_DIR_NAME)
   const logs = path.join(workbench, LOG_DIR_NAME)
   const docs = path.join(workbench, DOCS_DIR_NAME)
   const tempDocs = path.join(workbench, TEMP_DOCS_DIR_NAME)
-  const results = path.join(studio, RESULTS_DIR_NAME)
+  const results = pickDir(studio, RESULTS_DIR_NAME, LEGACY_RESULTS_DIR_NAME)
   const exportFiles = path.join(results, EXPORT_FILES_DIR_NAME)
 
   return {
@@ -100,9 +134,19 @@ export function layoutPaths({ cwd, repoDir, studioDir, linksFile } = {}) {
     workbench,
     docs,
     tempDocs,
+    split: path.join(tempDocs, SPLIT_DIR_NAME),
     reject: path.join(tempDocs, REJECT_DIR_NAME),
     truncate: path.join(tempDocs, TRUNCATE_DIR_NAME),
-    trash: path.join(tempDocs, TRASH_DIR_NAME),
+    /**
+     * 回收站：新布局在工作室下（`回收站/`）；旧布局在 `草稿/.已删/`。
+     * 两边都存在时以新布局为准（迁移脚本会把旧的搬过来）。
+     */
+    trash: (() => {
+      const next = path.join(studio, TRASH_ROOT_DIR_NAME)
+      if (fs.existsSync(next)) return next
+      const legacy = path.join(tempDocs, LEGACY_TRASH_DIR_NAME)
+      return fs.existsSync(legacy) ? legacy : next
+    })(),
 
     // 工作日志
     logs,
@@ -162,6 +206,16 @@ function mkdirp(dir) {
 }
 
 /**
+ * 某个组的回收站目录：`<回收站>/<组目录>/`（默认组就是回收站根）。
+ *
+ * 以前 remove.mjs 自己拼 `草稿/.已删/<组>`，于是"回收站放哪"在布局模块之外又有一份真相。
+ */
+export function trashDirOf(paths, group) {
+  const sub = String(group?.dir ?? '').trim()
+  return sub ? path.join(paths.trash, sub) : paths.trash
+}
+
+/**
  * 惰性建组目录：**只有真的要往里写**的时候才调用（验收 30/31）。
  * 默认组（dir='')不建任何目录，因为它的目录就是根。
  */
@@ -202,6 +256,7 @@ export function ensureWorkspaceLayout({ cwd, repoDir, studioDir, linksFile, writ
     paths.workbench,
     paths.docs,
     paths.tempDocs,
+    paths.split,
     paths.reject,
     paths.truncate,
     paths.logs,
@@ -209,6 +264,8 @@ export function ensureWorkspaceLayout({ cwd, repoDir, studioDir, linksFile, writ
     paths.ledgerExports,
     paths.results,
     paths.exportFiles,
+    // 回收站是工作室下的顶层目录（以前藏在 草稿/.已删/）
+    paths.trash,
   ]
   for (const dir of dirs) if (mkdirp(dir)) created.push(dir)
 

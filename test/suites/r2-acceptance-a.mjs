@@ -153,7 +153,7 @@ export const suite = {
       try {
         const first = await create(ws, { category: 'species', name: '天使' })
         const removed = deleteEntry(ws.context, { sid: first.sid, baseRev: 1, reason: '先删掉' })
-        t.ok(removed.movedTo, '验收6 软删把文件移进 草稿/.已删')
+        t.ok(removed.movedTo, '验收6 软删把文件移进 回收站')
         t.eq(dao.countEntries(ws.context.db, { groupId: '00' }), 0, '验收6 软删后不可见')
         const again = await create(ws, { category: 'species', name: '天使' })
         t.eq(again.sid, first.sid, '验收6 重建同名沿用原 sid')

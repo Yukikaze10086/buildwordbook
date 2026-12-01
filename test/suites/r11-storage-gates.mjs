@@ -20,7 +20,7 @@ export const suite = {
     const ws = await makeWorkspace({ name: 'storage-gates' })
     let dbB = null
     try {
-      const logs = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志')
+      const logs = path.join(ws.cwd, '大肥鱼工作室', '创作台', '工作日志')
       fs.mkdirSync(logs, { recursive: true })
       fs.writeFileSync(
         path.join(logs, 'features.json'),
@@ -85,7 +85,7 @@ export const suite = {
       t.includes(names, '并发甲', '另一会话能读到刚写入的条目')
 
       /* ── ③ 写失败不留残迹 ── */
-      const docsDir = path.join(ws.cwd, '大肥鱼工作室', '工作区', '设定条目')
+      const docsDir = path.join(ws.cwd, '大肥鱼工作室', '创作台', '设定条目')
       const filesBefore = fs.readdirSync(docsDir).length
       const rowsBefore = a.db.prepare('SELECT COUNT(*) AS n FROM entries').get().n
       const freshBefore = a.db.prepare('SELECT COUNT(*) AS n FROM revisions').get().n

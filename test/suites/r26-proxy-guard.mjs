@@ -161,7 +161,7 @@ export const suite = {
       features: { read: true, search: true, write: true, export: true, validate: true },
     })
     // 清单里只确认「别的.txt」→ 条目引用的「稿子.txt」判成 unknown → V9 → 导出必被拒
-    const manifestFile = path.join(ws2.cwd, '大肥鱼工作室', '工作区', '工作日志', '来源清单.json')
+    const manifestFile = path.join(ws2.cwd, '大肥鱼工作室', '创作台', '工作日志', '来源清单.json')
     fs.mkdirSync(path.dirname(manifestFile), { recursive: true })
     fs.writeFileSync(
       manifestFile,

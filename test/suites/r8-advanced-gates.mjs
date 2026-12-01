@@ -24,7 +24,7 @@ export const suite = {
   async run(t) {
     const ws = await makeWorkspace({ name: 'advanced-gates' })
     try {
-      const logs = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志')
+      const logs = path.join(ws.cwd, '大肥鱼工作室', '创作台', '工作日志')
       fs.mkdirSync(logs, { recursive: true })
       fs.writeFileSync(
         path.join(logs, 'features.json'),
@@ -135,7 +135,7 @@ export const suite = {
       t.ok(typeof createGroup === 'function', 'createGroup 可用')
 
       // txt ↔ 索引对账：手工改 txt 后 reconcile 能发现并回填
-      const docsDir = path.join(ws.cwd, '大肥鱼工作室', '工作区', '设定条目')
+      const docsDir = path.join(ws.cwd, '大肥鱼工作室', '创作台', '设定条目')
       const targetFile = fs.readdirSync(docsDir).find((name) => name.includes('乙'))
       t.ok(Boolean(targetFile), '能找到乙的 txt 文件')
       const abs = path.join(docsDir, targetFile)

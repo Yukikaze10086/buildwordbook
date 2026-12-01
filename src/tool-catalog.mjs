@@ -30,7 +30,7 @@ export const TOOL_CATALOG = Object.freeze([
 
   /* ── 2. 创作（写 txt 内容） ── */
   { tool: 'wb_draft_write', category: 'write', actions: null, feature: 'write', summary: '写草稿：拆解阶段的细碎临时文件（进 草稿/拆解/）',
-    desc: '写一份拆解草稿（工作流 B）：落在 工作区/草稿/拆解/<组>/，不污染设定条目。mode=create/append/replace；单份 ≤512KB。' },
+    desc: '写一份拆解草稿（工作流 B）：落在 创作台/草稿/拆解/<组>/，不污染设定条目。mode=create/append/replace；单份 ≤512KB。' },
   { tool: 'wb_draft_read', category: 'write', actions: null, feature: 'read', summary: '读草稿：不带 name 列清单，带 name 读正文',
     desc: '读拆解草稿：不带 name 列出所有草稿（名字/大小/时间）；带 name 读正文（超长给 nextRange）。' },
   { tool: 'wb_write', category: 'write', actions: ['create', 'update', 'section', 'append', 'variant'], feature: 'write', summary: '写终稿：新建 / 改正文 / 重写字段 / 追加 / 并行想法',
@@ -40,9 +40,9 @@ export const TOOL_CATALOG = Object.freeze([
   { tool: 'wb_move', category: 'maintain', actions: ['move', 'move-batch', 'merge'], feature: 'write', summary: '改名换分类 / 批量搬家 / 合并重复',
     desc: '维护库结构：action=move 改名或换分类（sid 不变）、move-batch 批量搬家（一个 batch_id）、merge 两条重复合并成一条（源条目软删）。这些都是库操作，不改正文内容。' },
   { tool: 'wb_delete', category: 'maintain', actions: null, feature: 'delete', summary: '软删除：进回收站，可恢复',
-    desc: '软删一条设定（文件进 工作区/草稿/.已删/，可 wb_restore 恢复）。有子条目时要 force:true 连带删；reason 必填。' },
+    desc: '软删一条设定（文件进 回收站/，可 wb_restore 恢复）。有子条目时要 force:true 连带删；reason 必填。' },
   { tool: 'wb_restore', category: 'maintain', actions: null, feature: 'write', summary: '数据复原：从回收站恢复条目',
-    desc: '恢复软删的条目：从 草稿/.已删/<组>/ 搬回 设定条目/ 原位，清 deleted_at、rev+1、台账记 restore。reason 必填；目标已存在就报错（不覆盖）。' },
+    desc: '恢复软删的条目：从 回收站/<组>/ 搬回 设定条目/ 原位，清 deleted_at、rev+1、台账记 restore。reason 必填；目标已存在就报错（不覆盖）。' },
   { tool: 'wb_groups', category: 'maintain', actions: ['list', 'create', 'rename', 'archive'], feature: 'write', summary: '卷（组）管理：列表 / 建卷 / 改名 / 归档',
     desc: '卷（组）管理：list 列组与条目数；create 建组（连带建目录骨架）；rename 改名；archive 归档（条目软删可恢复，00 不可归档）。不改变当前写哪组（绑定只由面板写）。' },
   { tool: 'wb_graph_link', category: 'maintain', actions: ['link', 'unlink', 'rebuild-mentions'], feature: 'graph', summary: '连关系：建边 / 删边 / 重算提及',
@@ -50,7 +50,7 @@ export const TOOL_CATALOG = Object.freeze([
 
   /* ── 4. 输出与体检（生成） ── */
   { tool: 'wb_export_book', category: 'generate', actions: null, feature: 'export', summary: '出世界书：html / json / markdown',
-    desc: '导出世界书成品（html/json/markdown）到 成品/<组>/，只回路径与字节数。校验不过不动已有成品；outDir 必填且必须落在 成品/ 内。' },
+    desc: '导出世界书成品（html/json/markdown）到 成品库/<组>/，只回路径与字节数。校验不过不动已有成品；outDir 必填且必须落在 成品库/ 内。' },
   { tool: 'wb_export_mindmap', category: 'generate', actions: null, feature: 'mindmap', summary: '出导图：html / mermaid / freemind / md / json',
     desc: '导出思维导图（html/mermaid/freemind/md/json），只回路径、节点数与边数。' },
   { tool: 'wb_export_graph', category: 'generate', actions: ['export', 'query', 'stats'], feature: 'graph', summary: '出图谱：导出 HTML / 查邻居 / 统计',

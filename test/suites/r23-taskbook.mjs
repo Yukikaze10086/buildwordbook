@@ -21,7 +21,7 @@ export const suite = {
   async run(t) {
     const ws = await makeWorkspace({ name: 'taskbook' })
     try {
-      const logs = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志')
+      const logs = path.join(ws.cwd, '大肥鱼工作室', '创作台', '工作日志')
       fs.mkdirSync(logs, { recursive: true })
       fs.writeFileSync(
         path.join(logs, 'features.json'),

@@ -52,7 +52,7 @@ export const suite = {
         /* 验收 32：导出到 成品/<dir>/，且只含该组 */
         const exported = await plugin.call('wb_export_book', { format: 'html', outDir: '大肥鱼工作室/成品' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(exported.ok, true, '验收32 组内导出成功')
-        t.eq(exported.data.path, `大肥鱼工作室/成品/${g1.dir}/世界书.html`, '验收32 落到 成品/<组目录>/')
+        t.eq(exported.data.path, `大肥鱼工作室/成品库/${g1.dir}/世界书.html`, '验收32 落到 成品/<组目录>/')
         const html = fs.readFileSync(path.join(ws.paths.results, g1.dir, '世界书.html'), 'utf8')
         t.includes(html, '天使', '验收32 组内成品含该组条目')
       } finally {
@@ -158,11 +158,11 @@ export const suite = {
 
         /* 37：关开关 → 不产出文件 */
         fs.writeFileSync(ws.paths.features, JSON.stringify({ evolution: false, read: true, write: true, export: true }, null, 2), 'utf8')
-        const off = await plugin.call('wb_lineage', { sid: created.data.sid, out: '大肥鱼工作室/成品/演变时间线.md' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const off = await plugin.call('wb_lineage', { sid: created.data.sid, out: '大肥鱼工作室/成品库/演变时间线.md' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(off.code, 'FEATURE_DISABLED', '验收37 关掉 evolution → FEATURE_DISABLED')
         t.eq(fs.existsSync(path.join(ws.paths.results, '演变时间线.md')), false, '验收37 没有产出文件')
         fs.writeFileSync(ws.paths.features, JSON.stringify({ evolution: true, read: true, write: true, export: true }, null, 2), 'utf8')
-        const written = await plugin.call('wb_lineage', { sid: created.data.sid, out: '大肥鱼工作室/成品/演变时间线.md' }, { cwd: ws.cwd, sessionId: ws.sessionId })
+        const written = await plugin.call('wb_lineage', { sid: created.data.sid, out: '大肥鱼工作室/成品库/演变时间线.md' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(written.ok, true, '验收37 打开后能导出')
         t.ok(fs.existsSync(path.join(ws.paths.results, '演变时间线.md')), '验收37 文件已落地')
         const exported = await plugin.call('wb_export_book', { format: 'html', outDir: '大肥鱼工作室/成品' }, { cwd: ws.cwd, sessionId: ws.sessionId })

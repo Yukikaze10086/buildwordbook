@@ -231,7 +231,7 @@ export const suite = {
 
         const okExport = await plugin.call('wb_export_book', { format: 'html', outDir: '大肥鱼工作室/成品' }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(okExport.ok, true, '导出成功')
-        t.eq(okExport.data.path, '大肥鱼工作室/成品/世界书.html', '回执只给路径')
+        t.eq(okExport.data.path, '大肥鱼工作室/成品库/世界书.html', '回执只给路径')
         t.eq(okExport.data.entries, 1, '回条数')
         t.ok(!('html' in okExport.data), '回执里没有正文')
 

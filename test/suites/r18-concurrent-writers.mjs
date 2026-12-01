@@ -40,7 +40,7 @@ export const suite = {
 
     const ws = await makeWorkspace({ name: 'concurrent-writers' })
     try {
-      const file = path.join(ws.cwd, '大肥鱼工作室', '工作区', '设定条目.db')
+      const file = path.join(ws.cwd, '大肥鱼工作室', '创作台', '设定条目.db')
       const owner = openStore({ file, create: true })
       t.ok(owner, '主连接建库成功')
 

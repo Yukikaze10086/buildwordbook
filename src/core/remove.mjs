@@ -1,4 +1,4 @@
-// 软删（wb_delete）：进 `工作区/草稿/.已删/{组}/`，可恢复。
+// 软删（wb_delete）：进 `回收站/{组}/`（旧工作区是 `草稿/.已删/{组}/`，由布局模块认），可恢复。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-remove
 
 import fs from 'node:fs'
@@ -12,6 +12,7 @@ import { normalizeCategory } from '../categories.mjs'
 import { wbError, CODES, warn } from './envelope.mjs'
 import { nowIso } from './fault.mjs'
 import { relPath } from './context.mjs'
+import { trashDirOf } from '../workspace-layout.mjs'
 
 export function deleteEntry(context, { sid = null, name = null, category = null, subPath = null, baseRev = null, hard = false, force = false, reason, actor = {} } = {}) {
   if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '删除必须带 reason。', { hint: '例如「这条与东境重复，合并后删掉」。' })
@@ -39,7 +40,7 @@ export function deleteEntry(context, { sid = null, name = null, category = null,
   }
 
   const abs = assertInside(context.paths.docs, row.file)
-  const trashDir = path.join(context.dirs.tempDocs, '.已删', context.group.dir || '')
+  const trashDir = trashDirOf(context.paths, context.group)
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   let movedTo = null
   if (fs.existsSync(abs)) {
@@ -148,10 +149,19 @@ export function restoreEntry(context, { sid = null, name = null, category = null
     })
   }
 
-  const trashDir = path.join(context.dirs.tempDocs, '.已删', context.group.dir || '')
+  const trashDir = trashDirOf(context.paths, context.group)
   const baseName = path.basename(row.file)
   const pool = []
-  if (trashFile) pool.push(assertInside(context.dirs.tempDocs, trashFile))
+  if (trashFile) {
+    // trashFile 相对哪个根，老调用方（相对 草稿/）和新调用方（相对 回收站/）都认
+    for (const root of [context.paths.trash, context.dirs.tempDocs]) {
+      try {
+        pool.push(assertInside(root, trashFile))
+      } catch {
+        /* 这个根下越界就换下一个 */
+      }
+    }
+  }
   if (fs.existsSync(trashDir)) {
     for (const entry of fs.readdirSync(trashDir)) {
       if (entry === baseName || entry.endsWith(`-${baseName}`)) pool.push(path.join(trashDir, entry))
@@ -160,7 +170,7 @@ export function restoreEntry(context, { sid = null, name = null, category = null
   const found = pool.filter((file) => fs.existsSync(file)).sort().pop() ?? null
   if (!found) {
     throw wbError(CODES.NOT_FOUND, `回收站里找不到「${row.name}」的文件。`, {
-      hint: `去 ${path.join(context.dirs.tempDocs, '.已删', context.group.dir || '')} 看一眼：可能被手工清理过，那就只能按台账重建。`,
+      hint: `去 ${trashDir} 看一眼：可能被手工清理过，那就只能按台账重建。`,
     })
   }
   fs.mkdirSync(path.dirname(abs), { recursive: true })

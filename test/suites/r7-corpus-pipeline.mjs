@@ -55,7 +55,7 @@ export const suite = {
       fs.mkdirSync(inbox, { recursive: true })
       for (const file of corpus) fs.copyFileSync(path.join(CORPUS_DIR, file.name), path.join(inbox, file.name))
 
-      const logs = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志')
+      const logs = path.join(ws.cwd, '大肥鱼工作室', '创作台', '工作日志')
       fs.mkdirSync(logs, { recursive: true })
       fs.writeFileSync(
         path.join(logs, 'features.json'),
@@ -82,7 +82,7 @@ export const suite = {
       const CONTROL = new Set(['说明.md', '链接.txt', '外部链接.txt', 'inventory.json'])
       const expected = corpus.filter((file) => !CONTROL.has(file.name)).length
       t.eq(entries.length >= expected, true, `扫描到 ${entries.length} 份来源（可入库语料 ${expected} 份，控制文件 ${corpus.length - expected} 份按设计跳过）`)
-      t.eq(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志', '清单.json')), true, '清单.json 已落盘')
+      t.eq(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '创作台', '工作日志', '清单.json')), true, '清单.json 已落盘')
 
       // ③ 确认（全选）
       const selected = entries.filter((entry) => entry.selectable !== false).map((entry) => entry.id)
@@ -90,7 +90,7 @@ export const suite = {
       pipeline.confirmSelection(ctx, { selected, roles: {} })
       const afterConfirm = pipeline.pipelineStatus(ctx)
       t.eq(afterConfirm.hasManifest, true, '确认后产出 来源清单.json')
-      const manifestPath = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志', '来源清单.json')
+      const manifestPath = path.join(ws.cwd, '大肥鱼工作室', '创作台', '工作日志', '来源清单.json')
       t.eq(fs.existsSync(manifestPath), true, '来源清单.json 已落盘')
       const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
       t.eq(manifest.sources.length, selected.length, `清单里的来源数 = 勾选数（${manifest.sources.length}）`)
@@ -153,7 +153,7 @@ export const suite = {
       t.eq(conflict?.code, 'REV_CONFLICT', '不带 baseRev 的二次写被 REV_CONFLICT 挡住')
 
       // ⑨ 分享拆解产物的角色判层（本插件自己的产物必须认出来）
-      const inventory = JSON.parse(fs.readFileSync(path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志', '清单.json'), 'utf8'))
+      const inventory = JSON.parse(fs.readFileSync(path.join(ws.cwd, '大肥鱼工作室', '创作台', '工作日志', '清单.json'), 'utf8'))
       const shareFile = inventory.entries.find((entry) => /分享链接/.test(entry.label ?? '') || /f3fji|share/.test(entry.label ?? ''))
       if (shareFile) {
         t.eq(['user-material', 'assistant-restate'].includes(shareFile.role), true, `分享拆解产物被判为确定层（${shareFile.role}）`)

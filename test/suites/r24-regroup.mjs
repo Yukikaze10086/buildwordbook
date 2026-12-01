@@ -29,7 +29,7 @@ export const suite = {
       fs.mkdirSync(inbox, { recursive: true })
       fs.writeFileSync(path.join(inbox, '甲.txt'), '甲的开场白。\n', 'utf8')
       fs.writeFileSync(path.join(inbox, '乙.txt'), '乙的开场白。\n', 'utf8')
-      const logs = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志')
+      const logs = path.join(ws.cwd, '大肥鱼工作室', '创作台', '工作日志')
       fs.mkdirSync(logs, { recursive: true })
       fs.writeFileSync(
         path.join(logs, 'features.json'),
@@ -217,6 +217,36 @@ export const suite = {
         const jiaTimesAfter = JSON.parse(fs.readFileSync(path.join(logs, '引用历史.json'), 'utf8')).entries.find((e) => e.key === jiaKey)?.times
         t.eq(jiaTimesAfter, jiaTimesBefore, '重复确认不该把历史来源的 times 推高')
       }
+
+      /**
+       * ⑭ 自动组名（2026-12-02）：不填名字 = `第 N 组`，跳过已占用的。
+       * 智能导入的「一键创建」就靠它 —— 面板不再自己拼默认名。
+       */
+      const { createGroup, nextGroupName } = await load('src/core/groups.mjs')
+      const auto1 = createGroup({ db: ctx.db, name: '' })
+      t.eq(auto1.name, '第 1 组', '不填组名 → 自动命名「第 1 组」')
+      const auto2 = createGroup({ db: ctx.db, name: '   ' })
+      t.eq(auto2.name, '第 2 组', '只有空白也走自动命名，且自增到「第 2 组」')
+      t.eq(createGroup({ db: ctx.db, name: '第一卷' }).name, '第一卷', '给了名字就用名字（自动命名不抢）')
+      t.eq(nextGroupName(ctx.db), '第 3 组', '自动名会跳过已占用的编号')
+
+      /* 面板通道：create:true = 留空自动命名（智能导出的「一键创建」走这条） */
+      const panelCfg = { ...ws.config, repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', dataDir: ws.dataDir }
+      const madeAuto = await handlePanelRequest({
+        method: 'POST',
+        body: { action: 'groups', cwd: ws.cwd, sessionId: ws.sessionId, create: true },
+        config: panelCfg,
+      })
+      const madeGroup = madeAuto.body?.data?.created ?? madeAuto.body?.result?.created ?? null
+      t.eq(madeAuto.body?.ok, true, '面板 groups{create:true} 可用：' + JSON.stringify(madeAuto.body ?? {}).slice(0, 260))
+      t.eq(madeGroup?.name, '第 3 组', '面板留空建组 → 自动命名「第 3 组」（接着自增）')
+
+      /* 客户端契约：组选择是自绘下拉 + 一键创建（不新建原生 select） */
+      t.includes(clientSrc, '一键创建', '导入组块要有「一键创建」按钮')
+      t.includes(clientSrc, "mode: 'create'", '导入组块要有 pick/create 两态')
+      t.includes(clientSrc, '默认组（未分组）', '组选择里「默认组」排第一')
+      t.includes(clientSrc, '选一个已有组', '组选择要说明"可以选已有组"')
+      t.eq(/h\('select',/.test(clientSrc), false, '不新建原生 select（与面板其他下拉一致）')
     } finally {
       ws.cleanup()
     }

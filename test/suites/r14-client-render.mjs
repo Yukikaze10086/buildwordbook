@@ -360,17 +360,17 @@ export const suite = {
         }
       }
       if (action === 'settings') return { ok: true, data: { settings: {} } }
-      if (action === 'docs-tree') return { ok: true, data: { categories: [], docsDir: '大肥鱼工作室/工作区/设定条目' } }
+      if (action === 'docs-tree') return { ok: true, data: { categories: [], docsDir: '大肥鱼工作室/创作台/设定条目' } }
       // GET 快照（loadBook）：客户端读的是**顶层** worldbook / products
       return {
         ok: true,
         worldbook: { title: '世界书', sections: [{ name: '世界观', entries: [{ key: 'a', title: '甲条目', summary: '简介', detail: '详情，含关键词甲。' }] }] },
         products: {
           cwd: 'D:/tmp/ws',
-          book: { exists: true, path: '大肥鱼工作室/成品/世界书.html' },
+          book: { exists: true, path: '大肥鱼工作室/成品库/世界书.html' },
           mindmap: {
             exists: true,
-            path: '大肥鱼工作室/成品/世界书思维导图.html',
+            path: '大肥鱼工作室/成品库/世界书思维导图.html',
             tree: { title: '世界书思维导图', counts: { categories: 1, entries: 1 }, categories: [{ id: 'world', name: '世界观', sections: [{ name: '总览', entries: [{ key: 'a', title: '甲条目' }] }] }] },
           },
         },

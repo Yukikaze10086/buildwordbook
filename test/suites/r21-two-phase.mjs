@@ -62,7 +62,7 @@ export const suite = {
       t.eq(blocked?.data?.missing?.[0]?.from, 1, '缺口应带起止行')
       // 拒写要"什么都不写"：盘上不该出现条目文件
       const fs = await import('node:fs')
-      const entriesDir = path.join(ws.cwd, '大肥鱼工作室', '工作区', '设定条目')
+      const entriesDir = path.join(ws.cwd, '大肥鱼工作室', '创作台', '设定条目')
       const after = fs.existsSync(entriesDir) ? fs.readdirSync(entriesDir).filter((f) => f.endsWith('.txt')) : []
       t.eq(after.length, 0, '拒写后不应留下条目文件')
 

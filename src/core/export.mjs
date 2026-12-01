@@ -11,7 +11,7 @@ import { renderMindmapHtml, renderMindmapMarkdown, renderMindmapJson } from '../
 import { validateEntriesDocument } from '../entries.mjs'
 import { renderGraphHtml } from './graph.mjs'
 import * as dao from '../store/dao.mjs'
-import { RESULTS_BOOK_HTML, RESULTS_BOOK_JSON, RESULTS_MINDMAP_HTML, RESULTS_MINDMAP_MD, RESULTS_MINDMAP_JSON, RESULTS_GRAPH_HTML, RESULTS_EVOLUTION_MD, STORE_FILE_NAME } from '../workspace-layout.mjs'
+import { RESULTS_BOOK_HTML, RESULTS_BOOK_JSON, RESULTS_MINDMAP_HTML, RESULTS_MINDMAP_MD, RESULTS_MINDMAP_JSON, RESULTS_GRAPH_HTML, RESULTS_EVOLUTION_MD, STORE_FILE_NAME, RESULTS_DIR_NAME, LEGACY_RESULTS_DIR_NAME } from '../workspace-layout.mjs'
 import { wbError, CODES, warn } from './envelope.mjs'
 import { relPath } from './context.mjs'
 import { prepareForRead } from './reconcile.mjs'
@@ -27,13 +27,21 @@ const FORMATS = new Set(['html', 'json', 'markdown'])
 export function assertOutDir(context, outDir) {
   if (!outDir || !String(outDir).trim()) {
     throw wbError(CODES.INVALID_CONTENT, '导出必须显式给 outDir（不会默认创建 out/）。', {
-      hint: `给一个目录，例如「${relPath(context, context.dirs.results)}」；解析后必须落在 成品/ 之内。`,
+      hint: `给一个目录，例如「${relPath(context, context.dirs.results)}」；解析后必须落在 ${RESULTS_DIR_NAME}/ 之内。`,
     })
   }
   const results = path.resolve(context.paths.results)
   let abs = path.isAbsolute(outDir) ? path.resolve(outDir) : path.resolve(context.cwd, outDir)
+  /**
+   * 旧写法兼容（2026-12-02 目录改名）：`成品` → `成品库`。
+   * 任务书、脚本、agent 的习惯里都还写着 `大肥鱼工作室/成品`，不能因为改名就整片失效。
+   */
   if (abs !== results && !abs.startsWith(results + path.sep)) {
-    throw wbError(CODES.INVALID_NAME, `outDir 必须落在 成品/ 之内：${outDir}`, {
+    const legacy = path.resolve(context.paths.studio, LEGACY_RESULTS_DIR_NAME)
+    if (abs === legacy || abs.startsWith(legacy + path.sep)) abs = results + abs.slice(legacy.length)
+  }
+  if (abs !== results && !abs.startsWith(results + path.sep)) {
+    throw wbError(CODES.INVALID_NAME, `outDir 必须落在 ${RESULTS_DIR_NAME}/ 之内：${outDir}`, {
       hint: `成品目录是 ${relPath(context, context.paths.results)}；不要在它外面生成文件。`,
       data: { results: relPath(context, context.paths.results), given: outDir },
     })

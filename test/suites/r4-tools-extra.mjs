@@ -82,7 +82,7 @@ export const suite = {
         t.eq(created.ok, true, '建组成功')
         const gid = created.data.created?.gid
         t.ok(gid && gid !== '00', `新组 gid 正常（${gid}）`)
-        t.ok(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '工作区', '设定条目')), '组目录骨架已建（设定条目）')
+        t.ok(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '创作台', '设定条目')), '组目录骨架已建（设定条目）')
 
         const listed = await plugin.call('wb_groups', { action: 'list' }, at)
         t.ok(listed.data.groups.some((g) => g.gid === gid && g.name === '第二卷'), '新组能被列出')
@@ -212,7 +212,7 @@ export const suite = {
       const ws = await makeWorkspace({ name: 'tools-brief' })
       try {
         // wb_graph_link 走能力开关 graph（默认关）：不打开就建不了边，也就测不到"关系行"
-        const logs = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志')
+        const logs = path.join(ws.cwd, '大肥鱼工作室', '创作台', '工作日志')
         fs.mkdirSync(logs, { recursive: true })
         fs.writeFileSync(path.join(logs, 'features.json'), JSON.stringify({ read: true, write: true, graph: true }), 'utf8')
         const plugin = await bootPlugin({ dataDir: ws.dataDir })
@@ -333,11 +333,11 @@ export const suite = {
          * `wb_validate` 走能力开关 validate（默认关）：先把开关打开，
          * 否则测的是 FEATURE_DISABLED，而不是"候选正文预检"。
          */
-        const logsDir = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志')
+        const logsDir = path.join(ws.cwd, '大肥鱼工作室', '创作台', '工作日志')
         fs.mkdirSync(logsDir, { recursive: true })
         fs.writeFileSync(path.join(logsDir, 'features.json'), JSON.stringify({ validate: true }), 'utf8')
 
-        const docsDir = path.join(ws.cwd, '大肥鱼工作室', '工作区', '设定条目')
+        const docsDir = path.join(ws.cwd, '大肥鱼工作室', '创作台', '设定条目')
         const countFiles = () => (fs.existsSync(docsDir) ? fs.readdirSync(docsDir, { recursive: true }).filter((n) => String(n).endsWith('.txt')).length : 0)
         const beforeCount = countFiles()
 

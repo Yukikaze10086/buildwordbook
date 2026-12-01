@@ -184,7 +184,7 @@ export const suite = {
       t.ok(typeof webBody.result?.phase === 'string', 'Web Request 形态的回执带 phase（按钮会切换）')
 
       // 只读 GET 不该建目录：删掉成品目录后再 GET，目录不应该被建回来
-      const productsDir = path.join(ws.cwd, '大肥鱼工作室', '成品')
+      const productsDir = path.join(ws.cwd, '大肥鱼工作室', '成品库')
       fs.rmSync(productsDir, { recursive: true, force: true })
       await route.fetch({ method: 'GET', body: { sessionId: ws.sessionId }, headers: {} })
       t.eq(fs.existsSync(productsDir), false, '只读 GET 不建目录（2026-11-27 修）')

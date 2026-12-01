@@ -134,7 +134,7 @@ export const suite = {
         const client = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
         t.includes(client, "'删除组'", 'W-18 面板上有「删除组」按钮')
         t.includes(client, 'const archiveGroup = async (gid) =>', 'W-18 有 archiveGroup 的接线')
-        t.includes(client, '草稿/.已删/', 'W-18 二次确认里说清"软删可恢复"')
+        t.includes(client, '回收站/', 'W-18 二次确认里说清"软删可恢复"')
         t.includes(client, "target === '00'", 'W-18 默认组 00 在客户端也被拦住')
       } finally {
         closeAllStores()

@@ -15,7 +15,7 @@ export const suite = {
   async run(t) {
     const ws = await makeWorkspace({ name: 'graph-timeline-edges' })
     try {
-      const logs = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志')
+      const logs = path.join(ws.cwd, '大肥鱼工作室', '创作台', '工作日志')
       fs.mkdirSync(logs, { recursive: true })
       fs.writeFileSync(
         path.join(logs, 'features.json'),
@@ -97,8 +97,8 @@ export const suite = {
       t.eq(outOfRange?.code, 'NOT_FOUND', '不存在的版本号回 NOT_FOUND（不静默返回第一版）')
 
       /* ── 演变 Markdown 导出 ── */
-      const exported = exportEvolutionMarkdown(ctx, { out: '大肥鱼工作室/成品/演变时间线.md', all: true })
-      const exportPath = path.join(ws.cwd, exported.path ?? '大肥鱼工作室/成品/演变时间线.md')
+      const exported = exportEvolutionMarkdown(ctx, { out: '大肥鱼工作室/成品库/演变时间线.md', all: true })
+      const exportPath = path.join(ws.cwd, exported.path ?? '大肥鱼工作室/成品库/演变时间线.md')
       t.eq(fs.existsSync(exportPath), true, '演变时间线 Markdown 已导出')
       const text = fs.readFileSync(exportPath, 'utf8')
       t.includes(text, '演变时间线', '导出内容带标题')

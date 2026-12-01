@@ -16,7 +16,7 @@ export const suite = {
   async run(t) {
     const ws = await makeWorkspace({ name: 'action-matrix' })
     try {
-      const logs = path.join(ws.cwd, '大肥鱼工作室', '工作区', '工作日志')
+      const logs = path.join(ws.cwd, '大肥鱼工作室', '创作台', '工作日志')
       fs.mkdirSync(logs, { recursive: true })
       fs.writeFileSync(
         path.join(logs, 'features.json'),
@@ -204,7 +204,7 @@ export const suite = {
        * 动作本身仍然可用 —— 这里两种形态都点灯，覆盖不减。
        */
       await expectCode('wb_lineage{all} 整读台账被门禁拦', 'wb_lineage', { action: 'all' }, 'NEEDS_KEY')
-      await ok('wb_lineage{导出}', 'wb_lineage', { out: '大肥鱼工作室/成品/演变时间线.md', all: true })
+      await ok('wb_lineage{导出}', 'wb_lineage', { out: '大肥鱼工作室/成品库/演变时间线.md', all: true })
 
       /* ── wb_validate 三种用法 ── */
       await ok('wb_validate{chapter}', 'wb_validate', { scope: 'chapter' })
