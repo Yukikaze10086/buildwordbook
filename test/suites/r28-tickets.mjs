@@ -30,9 +30,25 @@ export const suite = {
 
     /* ── ① 票的语义（直接对票簿操作，不掺条目写入）──────────── */
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-tickets-'))
-    const stub = { config: { dataDir: tmp }, paths: { docs: path.join(tmp, 'docs'), cwd: tmp }, cwd: tmp }
+    // 控制面必须在工作区之外：数据目录与工作区是两个平行目录（2026-12-03 用户决断）
+    const dataDir = path.join(tmp, 'data')
+    const wsDir = path.join(tmp, 'ws')
+    const stub = { config: { dataDir }, paths: { docs: path.join(wsDir, 'docs'), cwd: wsDir }, cwd: wsDir }
     try {
       t.eq(path.basename(ticketsFileOf(stub)), '写票.json', '票簿落在插件数据目录（不是工作区）')
+
+      /* 控制面位置守卫（2026-12-03）：数据目录落在工作区内 / 缺失 → 一律拒，不回退到工作区 */
+      const leaky = { config: { dataDir: path.join(wsDir, '工作日志') }, paths: { docs: path.join(wsDir, 'docs'), cwd: wsDir }, cwd: wsDir }
+      let unsafe = null
+      try {
+        claimTicket({ context: leaky, fileRel: '种族与生命｜甲.txt', sessionId: 'sess-X' })
+      } catch (error) {
+        unsafe = error
+      }
+      t.eq(unsafe?.code, 'CONTROL_DIR_UNSAFE', '数据目录落在工作区内 → 领票被拒（票不能被 agent 改）')
+      t.eq(ticketsFileOf(leaky), null, '不安全的目录不返回票簿路径（不回退到工作区）')
+      t.eq(ticketStatus({ context: leaky }).unsafe, true, '状态快照标记 unsafe（诊断可见），但不抛')
+      t.eq(ticketsFileOf({ config: {}, paths: { logs: path.join(wsDir, 'logs') } }), null, '缺 dataDir 时不回退到 工作日志/')
 
       const a = claimTicket({ context: stub, fileRel: '种族与生命｜甲.txt', sessionId: 'sess-A', targetName: '甲' })
       t.eq(a.granted, true, 'A 领票成功')
@@ -59,9 +75,9 @@ export const suite = {
       t.eq(b3.recent?.diff, '-旧句 | +新句', 'B 能看到 A **改了什么**（diff 摘要），不只是正文片段')
       t.eq(b3.recent?.checkedIn, true, '历史记录带"已核销"标记')
 
-      const store = JSON.parse(fs.readFileSync(path.join(tmp, '写票.json'), 'utf8'))
+      const store = JSON.parse(fs.readFileSync(path.join(dataDir, '写票.json'), 'utf8'))
       const entry = Object.values(store.files)[0]
-      t.eq(entry.cwd, tmp, '票簿记录里带 cwd（跨工作区共享时靠它认亲）')
+      t.eq(entry.cwd, wsDir, '票簿记录里带 cwd（跨工作区共享时靠它认亲）')
       t.eq(typeof entry.file, 'string', '票簿记录里带文件名（人看诊断要能读懂）')
 
       const status = ticketStatus({ context: stub, sessionId: 'sess-B' })
@@ -97,7 +113,7 @@ export const suite = {
         claimTicket({ context: stub, fileRel: '种族与生命｜戊.txt', sessionId: 'sess-A', targetName: '戊' })
         releaseTicket({ context: stub, fileRel: '种族与生命｜戊.txt', sessionId: 'sess-A', committed: true, targetName: '戊', contentHash: `h${i}`, reason: `第${i}次`, excerpt: 'x', diff: `+第${i}行`, now: now + i })
       }
-      const store2 = JSON.parse(fs.readFileSync(path.join(tmp, '写票.json'), 'utf8'))
+      const store2 = JSON.parse(fs.readFileSync(path.join(dataDir, '写票.json'), 'utf8'))
       const wu = Object.entries(store2.files).find(([, v]) => String(v.file ?? '').includes('戊'))?.[1]
       t.eq(wu.history.length, HISTORY_KEEP, `每个文件只留最近 ${HISTORY_KEEP} 次写入（现在是 ${HISTORY_KEEP}）`)
       t.eq(HISTORY_KEEP, 10, '历史条数按用户要求放宽到 10')

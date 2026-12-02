@@ -18,6 +18,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { safeControlFile } from './control-plane.mjs'
 
 export const UNLOCK_FILE = 'unlock.json'
 /** 连续多少次传参查询失败后发钥匙。 */
@@ -68,10 +69,13 @@ export function isLookupCall(tool, action = null) {
 /** 钥匙使用痕迹的上限（防止 unlock.json 无限长）。 */
 const USAGE_CAP = 20
 
-/** 钥匙落在插件数据目录（与 bindings.json 同层）；没有数据目录就退到工作区日志目录。 */
+/**
+ * 钥匙落在**插件数据目录**（与 bindings.json / 写票.json 同层），且**不回退到工作区**：
+ * 2026-12-03 用户决断 —— 工作区是 workspace-write，agent 能直接改写 unlock.json 给自己
+ * 发一把钥匙，那门禁就形同虚设。拿不到安全目录时返回 null = 视为没有钥匙（fail closed）。
+ */
 function storeFile(context) {
-  const dir = context?.config?.dataDir ?? context?.paths?.logs ?? null
-  return dir ? path.join(dir, UNLOCK_FILE) : null
+  return safeControlFile(context, UNLOCK_FILE)
 }
 
 /** 一个会话一份记录。没有会话 id（面板/脚本）时按组算。 */

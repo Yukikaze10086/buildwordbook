@@ -24,6 +24,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { acquireLock } from './lock.mjs'
+import { CODES, wbError } from './envelope.mjs'
+import { safeControlFile } from './control-plane.mjs'
 
 export const TICKETS_FILE = '写票.json'
 /** 票的有效期：持有者崩了也不能把文件永久锁死。一次写入远小于这个时间。 */
@@ -33,10 +35,25 @@ export const CONFLICT_WINDOW_MS = 30 * 60 * 1000
 /** 每个文件保留最近几次写入（够做长期对比，又不至于把 json 撑大）。 */
 export const HISTORY_KEEP = 10
 
-/** 票簿路径：插件数据目录（没有就让调用方给个退路）。 */
+/**
+ * 票簿路径：**插件数据目录**（工作区之外）。
+ * 2026-12-03 用户决断：删掉 `?? paths.logs` 的回退 —— 票一旦能落到工作区，
+ * agent 就能直接改 JSON 伪造"我持有票"，插件层再校验 wb_* 参数也没用。
+ * 拿不到安全目录 → 返回 null，领票时直接拒（见 claimTicket）。
+ */
 export function ticketsFileOf(context) {
-  const dir = context?.config?.dataDir ?? context?.paths?.logs ?? null
-  return dir ? path.join(dir, TICKETS_FILE) : null
+  return safeControlFile(context, TICKETS_FILE)
+}
+
+/** 票簿必须可写；不可写就拒（fail closed），绝不降级到工作区。 */
+function requireTicketsFile(context) {
+  const file = ticketsFileOf(context)
+  if (!file) {
+    throw wbError(CODES.CONTROL_DIR_UNSAFE, '领票失败：插件数据目录不安全（缺失或落在工作区内）。', {
+      hint: '票簿必须在工作区之外（<dataDir>/写票.json）。请检查 profile 里插件的 dataDir。',
+    })
+  }
+  return file
 }
 
 /** 票的键：文档**绝对**路径 —— 自带 cwd 与组目录，跨工作区不会撞。 */
@@ -69,7 +86,7 @@ function writeStore(context, store) {
 
 /** 在票锁里做一次读-改-写（跨进程安全）。 */
 function withTicketLock(context, fn) {
-  const lockFile = ticketsFileOf(context) ? `${ticketsFileOf(context)}.lock` : path.join(context?.paths?.logs ?? '.', '.ticket.lock')
+  const lockFile = `${requireTicketsFile(context)}.lock`
   const lock = acquireLock({ lockFile })
   try {
     const store = readStore(context)
@@ -179,6 +196,8 @@ export function releaseTicket({
   diff = '',
   now = Date.now(),
 } = {}) {
+  // 核销在 finally 里调用：**不能抛**（否则会盖住原始错误），拿不到安全目录就静默跳过
+  if (!ticketsFileOf(context)) return { released: false, promoted: null, waiting: 0, unsafe: true }
   return withTicketLock(context, (store) => {
     const key = ticketKeyOf(context, fileRel)
     const entry = entryOf(store, key)
@@ -236,6 +255,8 @@ export function changedSummary(oldText, nextText, maxChars = 600) {
 
 /** 只读快照：给 wb_status / 回执 / 诊断用（含 cwd、票据、是否核销、排队队列）。 */
 export function ticketStatus({ context, sessionId = null, now = Date.now() } = {}) {
+  // 状态是只读诊断：目录不安全时给空快照 + unsafe 标记，不抛（wb_status 不能因此挂掉）
+  if (!ticketsFileOf(context)) return { holders: [], waiting: [], mine: [], unsafe: true }
   const store = readStore(context)
   const mine = []
   const waiting = []
@@ -261,7 +282,7 @@ export function ticketStatus({ context, sessionId = null, now = Date.now() } = {
       }
     }
   }
-  return { holders, waiting, mine }
+  return { holders, waiting, mine, unsafe: false }
 }
 
 /** 热冲突判决：同一设定名、窗口内、别人写的（含那次改了什么）。 */

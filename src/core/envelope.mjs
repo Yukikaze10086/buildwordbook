@@ -17,6 +17,11 @@ export const CODES = Object.freeze({
   LOCKED: 'LOCKED',
   /** 这个文件的工作票被另一个会话持有（排队中；票按**文件**发，不按工作区整把锁）。 */
   TICKET_HELD: 'TICKET_HELD',
+  /**
+   * 控制面文件（票簿/钥匙/绑定/面板设置）没有安全位置：缺 dataDir，或 dataDir 落在工作区内。
+   * 2026-12-03：不回退到工作区 —— 工作区是 workspace-write，agent 能改票伪造写入权。
+   */
+  CONTROL_DIR_UNSAFE: 'CONTROL_DIR_UNSAFE',
   INDEX_STALE: 'INDEX_STALE',
   FEATURE_DISABLED: 'FEATURE_DISABLED',
   WORKSPACE_UNRESOLVED: 'WORKSPACE_UNRESOLVED',
