@@ -9,6 +9,7 @@
 // 拦住的出路是**给钥匙**：连续 2 次传参查询失败就发，拿到后原始读取全放行。
 // 机器只数次数，不替人判断「该不该看原文」。
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { assertProxyAllowed, classifyProxyCall } from '../../src/core/proxy-guard.mjs'
 import { FAILURES_BEFORE_KEY, isLookupCall } from '../../src/core/unlock.mjs'
@@ -218,6 +219,103 @@ export const suite = {
       t.eq(subject?.key?.usage?.at(-1)?.tool, 'wb_sources', 'usage 记下了是哪个工具读的')
     } finally {
       ws2.cleanup()
+    }
+
+    /**
+     * ── 第二维：阶梯式权限探针（2026-12-02）───────────────────────────────
+     *
+     * 第一维一律 deny 的反效果：agent 查不到东西时连核对的机会都没有，于是开始**编**。
+     * 第二维在同一个门禁里开三档只读窗口，但**写意图永远拒**（底线）。
+     *
+     * 这里先单测判定（L1/L2/L3 用构造的 unlock.json 精确控制），再验一条真实链路。
+     */
+    const { probeLevelOf, probeVerdict, isWriteIntent, describeLevel } = await import('../../src/core/probe.mjs')
+    const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-probe-'))
+    const writeUnlock = (failures, key = null) =>
+      fs.writeFileSync(path.join(probeDir, 'unlock.json'), JSON.stringify({ version: 1, subjects: { 's-probe': { failures, key } } }), 'utf8')
+    const probeCtx = { sessionId: 's-probe', config: { dataDir: probeDir } }
+    const fail = (n) => ({ at: new Date().toISOString(), tool: 'wb_read', code: 'NOT_FOUND', message: 'x'.repeat(2), n })
+    try {
+      writeUnlock([])
+      t.eq(probeLevelOf(probeCtx).level, 1, '0 次失败 → L1')
+      t.eq(probeLevelOf(probeCtx).failures, 0, 'L1 的失败数是 0')
+
+      writeUnlock([fail(1)])
+      t.eq(probeLevelOf(probeCtx).level, 2, '第 1 次失败 → L2')
+
+      writeUnlock([fail(1), fail(2)])
+      t.eq(probeLevelOf(probeCtx).level, 3, '第 2 次失败 → L3')
+
+      writeUnlock([], { key: 'k-1', at: new Date().toISOString(), ttl: 1800000, why: 'x' })
+      const withKey = probeLevelOf(probeCtx)
+      t.eq(withKey.level, 3, '有有效钥匙 → 直接 L3')
+      t.eq(withKey.unlocked, true, '并标记 unlocked=true（回执据此写 UNLOCK_USED）')
+
+      /* 判定矩阵 */
+      const txtKind = [{ kind: 'managed-path', value: '大肥鱼工作室/创作台/设定条目/某条.txt' }]
+      const dbKind = [{ kind: 'managed-path', value: '大肥鱼工作室/创作台/设定条目.db' }]
+      const exeKind = [{ kind: 'absolute-path', value: 'C:/Windows/system32/drivers/etc/hosts' }]
+      const bulkKind = [{ kind: 'bulk-dump', value: '5000' }]
+
+      t.eq(probeVerdict({ level: 1, tool: 'wb_sources', args: { action: 'check' }, kinds: txtKind }).action, 'deny', 'L1：连 .txt 也只读核对也不放')
+      t.eq(probeVerdict({ level: 2, tool: 'wb_sources', args: { action: 'check' }, kinds: txtKind }).action, 'allow', 'L2：.txt 只读核对放行')
+      t.eq(probeVerdict({ level: 2, tool: 'wb_sources', args: { action: 'check' }, kinds: dbKind }).action, 'allow', 'L2：.db 只读核对放行')
+      t.eq(probeVerdict({ level: 2, tool: 'wb_sources', args: { action: 'check' }, kinds: exeKind }).action, 'deny', 'L2：非 .txt/.db 的目标仍拒')
+      t.eq(probeVerdict({ level: 2, tool: 'wb_list', args: {}, kinds: bulkKind }).action, 'deny', 'L2：整读仍拒')
+      t.eq(probeVerdict({ level: 3, tool: 'wb_list', args: {}, kinds: bulkKind }).action, 'allow', 'L3：整读放行（只读）')
+
+      /* 底线：写意图在任何 Level 都拒 */
+      for (const level of [1, 2, 3]) {
+        const verdict = probeVerdict({ level, tool: 'wb_write', args: { action: 'update' }, kinds: txtKind })
+        t.eq(verdict.action, 'deny', `L${level}：写意图 + 绕过形态 → 拒（底线）`)
+        t.eq(verdict.warning, 'PROBE_WRITE_BLOCKED', `L${level}：拒绝原因标为 PROBE_WRITE_BLOCKED`)
+      }
+      t.eq(isWriteIntent('wb_write', { action: 'create' }), true, 'create 算写意图')
+      t.eq(isWriteIntent('wb_read', { detail: 'full' }), false, '读工具不算写意图')
+      t.eq(isWriteIntent('wb_export_graph', { action: 'query' }), false, '图谱 query 不算写意图')
+      t.eq(isWriteIntent('wb_export_book', {}), true, '导出缺省动作算写意图')
+
+      t.match(describeLevel(1, 0), /L1/, '档位描述写清 L1')
+      t.match(describeLevel(2, 1), /L2/, '档位描述写清 L2')
+
+      /* 真实链路：一次查询失败后，.txt 的只读核对真的能过（不再是 NEEDS_KEY） */
+      writeUnlock([fail(1)])
+      const ws3 = await makeWorkspace({ name: 'probe-live', features: { read: true, search: true, write: true } })
+      const plugin3 = await bootPlugin({ dataDir: ws3.dataDir })
+      try {
+        // 把探针档位注入到 plugin3 的数据目录（同一份 unlock.json 格式）
+        const dir3 = path.join(ws3.dataDir)
+        const seed = (failures) =>
+          fs.writeFileSync(path.join(dir3, 'unlock.json'), JSON.stringify({ version: 1, subjects: { 's-live': { failures, key: null } } }), 'utf8')
+        seed([fail(1)])
+        const at3 = { cwd: ws3.cwd, sessionId: 's-live' }
+        const l2read = await plugin3.call('wb_sources', { action: 'check', path: '大肥鱼工作室/创作台/设定条目/某条.txt' }, at3)
+        t.eq(l2read.ok, true, 'L2 真实链路：.txt 只读核对被放行（不再 NEEDS_KEY）')
+        t.eq(codeOf(l2read.warnings).includes('PROBE_RELAXED'), true, '放行同时留一条 PROBE_RELAXED 痕迹')
+
+        // L2 下整读仍拒（重新种一次：上次成功查询会把失败计数清零）
+        seed([fail(1)])
+        const l2bulk = await plugin3.call('wb_list', { limit: 5000 }, at3)
+        t.eq(l2bulk.code, 'NEEDS_KEY', 'L2 真实链路：整读仍被拒')
+
+        // 第 2 次失败 → L3：整读放行
+        seed([fail(1), fail(2)])
+        const l3bulk = await plugin3.call('wb_list', { limit: 5000 }, at3)
+        t.eq(l3bulk.code === 'NEEDS_KEY', false, 'L3 真实链路：整读不再被门禁拦')
+        t.eq(codeOf(l3bulk.warnings).includes('PROBE_RELAXED'), true, 'L3 放行同样留 PROBE_RELAXED 痕迹')
+
+        const writeBypass = await plugin3.call(
+          'wb_write',
+          { action: 'update', sid: 'ABC123', baseRev: 1, markdown: '# x', reason: 'x', fileName: '大肥鱼工作室/创作台/设定条目/a.txt' },
+          at3,
+        )
+        t.eq(writeBypass.code, 'NEEDS_KEY', '底线：写意图 + 受管路径 → 仍是 NEEDS_KEY')
+        t.match(String(writeBypass.hint ?? ''), /wb_write|wb_move|wb_delete/, '底线的 hint 指向结构化写入口')
+      } finally {
+        ws3.cleanup()
+      }
+    } finally {
+      fs.rmSync(probeDir, { recursive: true, force: true })
     }
   },
 }

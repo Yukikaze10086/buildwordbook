@@ -17,6 +17,7 @@
 
 import { warn, wbError, CODES } from './envelope.mjs'
 import { isUnlocked, unlockStatus } from './unlock.mjs'
+import { describeLevel, probeLevelOf, probeVerdict } from './probe.mjs'
 
 /** 警告码（已登记在 core/envelope.mjs 的 WARNING_CODES）。 */
 export const PROXY_ROUTE = 'PROXY_ROUTE'
@@ -152,14 +153,40 @@ export function assertProxyAllowed(context, { tool = '', args = {} } = {}) {
     }
   }
 
+  /**
+   * 第二维：阶梯式权限探针（2026-12-02）。
+   * 连续查询失败会放宽"只读查错"的窗口，但**写意图永远拒**（底线）。
+   */
+  const probe = probeLevelOf(context)
+  const decision = probeVerdict({ level: probe.level, tool, args, kinds: verdict.kinds })
+  if (decision.action === 'allow') {
+    return {
+      verdict,
+      unlocked: null,
+      warnings: [
+        warn(
+          'PROBE_RELAXED',
+          `探针放宽到 L${probe.level}（连续查询失败 ${probe.failures} 次）：这次以**只读**方式放行（${describeKinds(verdict.kinds)}）。` +
+            '核对完请把结论写回条目；写操作仍然只走结构化入口。',
+        ),
+      ],
+    }
+  }
+
   const status = unlockStatus(context)
   const shortage = status.needed > 0 ? `还差 ${status.needed} 次` : '次数已够，但钥匙已过期'
-  const message = `这次调用是**绕过传参**直接读本地文件：${describeKinds(verdict.kinds)}。`
+  const ledger = describeLevel(probe.level, probe.failures)
+  const message =
+    decision.reason === 'write-bypass'
+      ? `写操作不许绕过代理层：${describeKinds(verdict.kinds)}。写要走 wb_write / wb_move / wb_delete 的结构化入口（台账、rev、锁都挂在那里）。`
+      : `这次调用是**绕过传参**直接读本地文件：${describeKinds(verdict.kinds)}。`
   throw wbError(CODES.NEEDS_KEY, message, {
     hint:
-      `${HOW_TO_QUERY}连续 2 次传参查询失败会自动发一把钥匙（${shortage}），` +
-      '拿到后用 args.key 解锁原始读取。绕过去读的代价是：没有锁、没有台账、rev 不参与三判，删减就不可见了。',
-    data: { gate: verdict.kinds, unlock: status, tool },
+      (decision.reason === 'write-bypass'
+        ? '把要改的内容写进 wb_write 的 markdown/target；改名/合并用 wb_move；删除用 wb_delete。'
+        : `${HOW_TO_QUERY}连续 2 次传参查询失败会自动发一把钥匙（${shortage}），拿到后用 args.key 解锁原始读取。${ledger}`) +
+      '绕过去读的代价是：没有锁、没有台账、rev 不参与三判，删减就不可见了。',
+    data: { gate: verdict.kinds, unlock: status, tool, probe: { level: probe.level, failures: probe.failures, reason: decision.reason } },
   })
 }
 
