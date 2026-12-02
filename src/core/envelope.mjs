@@ -15,6 +15,8 @@ export const CODES = Object.freeze({
   UNPARSABLE_TXT: 'UNPARSABLE_TXT',
   TOO_LARGE: 'TOO_LARGE',
   LOCKED: 'LOCKED',
+  /** 这个文件的工作票被另一个会话持有（排队中；票按**文件**发，不按工作区整把锁）。 */
+  TICKET_HELD: 'TICKET_HELD',
   INDEX_STALE: 'INDEX_STALE',
   FEATURE_DISABLED: 'FEATURE_DISABLED',
   WORKSPACE_UNRESOLVED: 'WORKSPACE_UNRESOLVED',
@@ -82,6 +84,10 @@ export const WARNING_CODES = Object.freeze({
   PROBE_RELAXED: 'PROBE_RELAXED',
   /** 写意图 + 绕过形态：任何 Level 都拒（底线）。 */
   PROBE_WRITE_BLOCKED: 'PROBE_WRITE_BLOCKED',
+  /** 同一设定名 30 分钟内被别人改过，且内容不同 → 先读再合并。 */
+  TICKET_CONFLICT: 'TICKET_CONFLICT',
+  /** 同一设定名 30 分钟内被别人写过，但内容相同 → 只提示"可能重复"。 */
+  TICKET_DUPLICATE: 'TICKET_DUPLICATE',
   // 两段式（先拆解后聚合）
   TWO_PHASE_OK: 'TWO_PHASE_OK',
   FIDELITY_GAP: 'FIDELITY_GAP',

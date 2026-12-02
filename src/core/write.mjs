@@ -22,6 +22,7 @@ import * as dao from '../store/dao.mjs'
 import { withWriteTx } from '../store/tx.mjs'
 import { wbError, CODES, warn } from './envelope.mjs'
 import { pushReasonWarning } from './reason.mjs'
+import { claimTicket, conflictOf, releaseTicket } from './tickets.mjs'
 import { faulted, nowIso } from './fault.mjs'
 import { relPath } from './context.mjs'
 import { assertTwoPhase } from './two-phase.mjs'
@@ -466,6 +467,41 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
     })
   }
 
+  /**
+   * ── ⓪ 工作票（第四维，2026-12-02）───────────────────────────
+   *
+   * 第三维的写租约是**整个工作区**一把锁：A 写甲文件，B 写乙文件也得干等，
+   * 而且 B 只知道"被锁着"。这里先按**具体文件**发一张票：
+   *   · 空闲 → 拿到票，继续走写序；
+   *   · 被别人占 → 进排队，并告诉它"第 N 位"与持有者是谁（它可以先去写别的文件）；
+   *   · 30 分钟内同一设定名被别人改过 → 附上那次的意图摘要（内容相同就只提示重复）。
+   */
+  const ticketSession = String(actor.sessionId ?? context.sessionId ?? 'default')
+  const ticket = claimTicket({ paths: context.paths, fileRel, sessionId: ticketSession, targetName: entryName })
+  if (!ticket.granted) {
+    throw wbError(CODES.TICKET_HELD, `「${entryName}」正在被另一个 agent 写入（${ticket.holder?.sessionId ?? '未知会话'}，自 ${ticket.holder?.at ?? '刚才'} 起）。`, {
+      hint:
+        `你已进入排队，第 ${ticket.queuePosition} 位。票是**按文件**发的：先去写别的文件，` +
+        '等对方写完（核销）会把下一张票预备给你，到时候重试这一次写即可。',
+      data: { ticket: { file: fileRel, queuePosition: ticket.queuePosition, holder: ticket.holder }, recentWrite: ticket.recent ?? null },
+    })
+  }
+  let ticketCommitted = false
+  let ticketHash = null
+  let ticketExcerpt = ''
+  if (ticket.recent) {
+    const minutes = Math.max(1, Math.round((Date.now() - (Date.parse(ticket.recent.at ?? '') || Date.now())) / 60000))
+    warnings.push(
+      warn(
+        ticket.recent.sameContent ? 'TICKET_DUPLICATE' : 'TICKET_CONFLICT',
+        ticket.recent.sameContent
+          ? `「${entryName}」${minutes} 分钟前刚被写过，内容与这次**相同** —— 可能重复，先 wb_read 确认再决定要不要落。`
+          : `「${entryName}」${minutes} 分钟前被 ${ticket.recent.sessionId} 改过（reason：${String(ticket.recent.reason ?? '').slice(0, 60)}）。` +
+              `它写的是：「${String(ticket.recent.excerpt ?? '').replace(/\s+/g, ' ').slice(0, 120)}…」。先 wb_read 读最新正文，合并后再写。`,
+      ),
+    )
+  }
+
   // ── ① 写租约 ───────────────────────────────────────────────
   const lock = acquireLock({ lockFile: path.join(context.paths.logs, '.write.lock') })
   try {
@@ -635,6 +671,10 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
     }
 
     const topRow = dao.getEntryBySid(db, result.sid)
+    // 票的历史只在"真的写成功"时记（失败的回馈不污染 30 分钟冲突窗口）
+    ticketCommitted = true
+    ticketHash = contentHash(nextText)
+    ticketExcerpt = String(nextText).slice(0, 300)
     return {
       sid: result.sid,
       displayId: displayId(topRow),
@@ -660,6 +700,17 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
     throw error
   } finally {
     lock.release()
+    // 核销工作票：放票 + 记一笔历史 + 把队首那张标成"预备"（下次它来写直接发）
+    releaseTicket({
+      paths: context.paths,
+      fileRel,
+      sessionId: ticketSession,
+      committed: ticketCommitted,
+      targetName: entryName,
+      contentHash: ticketHash,
+      reason,
+      excerpt: ticketExcerpt,
+    })
   }
 }
 
