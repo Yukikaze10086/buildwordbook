@@ -8,6 +8,7 @@ import { groupOptions } from './groups.mjs'
 import { readFeatures } from './features.mjs'
 import { warn } from './envelope.mjs'
 import { auditForContext } from './native-audit.mjs'
+import { ticketStatus } from './tickets.mjs'
 
 export function workspaceStatus(context) {
   const db = context.db
@@ -88,6 +89,11 @@ export function workspaceStatus(context) {
     panel: context.config?.panelRoute ?? null,
     /** 原生访问计数（agent 用 read/pwsh 绕过代理层的次数；插件拦不住，但让人看得见） */
     nativeAccess,
+    /**
+     * 工作票快照（2026-12-02）：我持有的票 / 我排的队 / 全局持有者（含 cwd）。
+     * 这样 B 不用猜"我到底还要不要等"——一条 wb_status 就能看到自己的位置。
+     */
+    tickets: ticketStatus({ context, sessionId: context.sessionId ?? null }),
     warnings,
     next,
   }

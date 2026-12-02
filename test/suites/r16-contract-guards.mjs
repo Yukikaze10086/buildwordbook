@@ -294,5 +294,25 @@ export const suite = {
     t.includes(clientSrc, 'return zh', '服务缺席时回退中文（兼容 rc.3）')
     t.includes(clientSrc, "tr('刷新', 'Refresh')", '顶层按钮文案已走 tr()')
     t.eq((clientSrc.match(/\btr\('/g) ?? []).length >= 10, true, '至少 10 处可见文案走 tr()')
+
+    /**
+     * ⑥ 打包器形状守卫（2026-12-02 踩到）：`build-dist` 按行首的 `export ` 切模块，
+     * 一旦某处注释和 export 粘在同一行（注释结束符紧跟 export），那个模块不会被包进
+     * 工厂里，dist 里就留下一个裸 export → import 时报 "Unexpected token 'export'"。
+     * 注意：这条注释本身也不能写出「星号斜杠 + export」的连写，否则会把注释提前结束。
+     */
+    const srcFiles = []
+    const walkSrc = (dir, depth) => {
+      if (depth > 4) return
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) walkSrc(full, depth + 1)
+        else if (entry.name.endsWith('.mjs')) srcFiles.push(full)
+      }
+    }
+    walkSrc(path.join(ROOT, 'src'), 0)
+    // 只抓"同一行"的粘连（注释结束符后面只允许空格/制表符，不允许换行）
+    const glued = srcFiles.filter((file) => /\*\/[ \t]*export\s/.test(fs.readFileSync(file, 'utf8')))
+    t.eq(glued.length, 0, `没有"注释和 export 粘在一行"（会破坏 dist 打包）：${glued.map((f) => path.relative(ROOT, f)).join(', ')}`)
   },
 }

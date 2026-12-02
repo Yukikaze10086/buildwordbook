@@ -22,7 +22,7 @@ import * as dao from '../store/dao.mjs'
 import { withWriteTx } from '../store/tx.mjs'
 import { wbError, CODES, warn } from './envelope.mjs'
 import { pushReasonWarning } from './reason.mjs'
-import { claimTicket, conflictOf, releaseTicket } from './tickets.mjs'
+import { changedSummary, claimTicket, releaseTicket } from './tickets.mjs'
 import { faulted, nowIso } from './fault.mjs'
 import { relPath } from './context.mjs'
 import { assertTwoPhase } from './two-phase.mjs'
@@ -477,7 +477,7 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
    *   · 30 分钟内同一设定名被别人改过 → 附上那次的意图摘要（内容相同就只提示重复）。
    */
   const ticketSession = String(actor.sessionId ?? context.sessionId ?? 'default')
-  const ticket = claimTicket({ paths: context.paths, fileRel, sessionId: ticketSession, targetName: entryName })
+  const ticket = claimTicket({ context, fileRel, sessionId: ticketSession, targetName: entryName })
   if (!ticket.granted) {
     throw wbError(CODES.TICKET_HELD, `「${entryName}」正在被另一个 agent 写入（${ticket.holder?.sessionId ?? '未知会话'}，自 ${ticket.holder?.at ?? '刚才'} 起）。`, {
       hint:
@@ -489,6 +489,7 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
   let ticketCommitted = false
   let ticketHash = null
   let ticketExcerpt = ''
+  let ticketDiff = ''
   if (ticket.recent) {
     const minutes = Math.max(1, Math.round((Date.now() - (Date.parse(ticket.recent.at ?? '') || Date.now())) / 60000))
     warnings.push(
@@ -497,7 +498,8 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
         ticket.recent.sameContent
           ? `「${entryName}」${minutes} 分钟前刚被写过，内容与这次**相同** —— 可能重复，先 wb_read 确认再决定要不要落。`
           : `「${entryName}」${minutes} 分钟前被 ${ticket.recent.sessionId} 改过（reason：${String(ticket.recent.reason ?? '').slice(0, 60)}）。` +
-              `它写的是：「${String(ticket.recent.excerpt ?? '').replace(/\s+/g, ' ').slice(0, 120)}…」。先 wb_read 读最新正文，合并后再写。`,
+              (ticket.recent.diff ? `它改的是：${ticket.recent.diff}。` : `它写的是：「${String(ticket.recent.excerpt ?? '').replace(/\s+/g, ' ').slice(0, 120)}…」。`) +
+              '先 wb_read 读最新正文，合并后再写。',
       ),
     )
   }
@@ -675,6 +677,7 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
     ticketCommitted = true
     ticketHash = contentHash(nextText)
     ticketExcerpt = String(nextText).slice(0, 300)
+    ticketDiff = changedSummary(oldText, nextText)
     return {
       sid: result.sid,
       displayId: displayId(topRow),
@@ -702,7 +705,7 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
     lock.release()
     // 核销工作票：放票 + 记一笔历史 + 把队首那张标成"预备"（下次它来写直接发）
     releaseTicket({
-      paths: context.paths,
+      context,
       fileRel,
       sessionId: ticketSession,
       committed: ticketCommitted,
@@ -710,6 +713,7 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
       contentHash: ticketHash,
       reason,
       excerpt: ticketExcerpt,
+      diff: ticketDiff,
     })
   }
 }
