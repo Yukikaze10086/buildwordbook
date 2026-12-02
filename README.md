@@ -26,9 +26,10 @@ else from it:
 
 ```
 大肥鱼仓库/                     ← source material (read-only)
-大肥鱼工作室/工作区/设定条目/     ← one .txt per setting entity (the only source of truth)
-大肥鱼工作室/工作区/设定条目.db   ← index (which file, which lines) + revision ledger
-大肥鱼工作室/成品/               ← 世界书.html / .json / mind map / graph / timeline
+大肥鱼工作室/创作台/设定条目/     ← one .txt per setting entity (the only source of truth)
+大肥鱼工作室/创作台/设定条目.db   ← index (which file, which lines) + revision ledger
+大肥鱼工作室/成品库/             ← 世界书.html / .json / mind map / graph / timeline
+大肥鱼工作室/回收站/<组>/         ← soft-deleted (restorable; legacy 草稿/.已删/)
 ```
 
 - **Body text is always read from the .txt**, never assembled from the database. Delete the database and no
@@ -127,7 +128,7 @@ AI 补充：
 ## Three guarantees
 
 1. **No silent overwrite**: updating an existing entry requires `baseRev`; a content-hash mismatch returns
-   `REV_CONFLICT` plus a three-way diff under `工作区/工作日志/冲突/`.
+   `REV_CONFLICT` plus a three-way diff under `创作台/工作日志/冲突/`.
 2. **No broken files**: every name segment is sanitised (rejects `/ \ : * ? " < > |`, the full-width bar,
    control characters, `..`, trailing dots, Windows reserved names) and every write is prefix-checked.
    Unparsable files are never overwritten.
@@ -143,7 +144,7 @@ group the first call auto-binds and warns, with several groups a human picks in 
 
 ## Feature switches
 
-`<workspace>/工作区/工作日志/features.json` (defaults):
+`<workspace>/创作台/工作日志/features.json` (defaults):
 
 ```json
 { "read": true, "search": true, "write": true, "delete": true, "append": true,
@@ -170,7 +171,7 @@ with its original `rev`. Exit codes: `0` ok / `1` validation failed (nothing swi
 | Item | Requirement |
 |---|---|
 | DSH | `>=0.2.0` |
-| Node | `>=22.13.0` (`node:sqlite` `DatabaseSync`) |
+| Node | `>=24.9.0` (`node:sqlite` `DatabaseSync`) |
 | Runtime dependencies | **none** |
 
 > **Pre-release hosts work too**: DSH evaluates `engines.dsh` with `includePrerelease`, so a build like

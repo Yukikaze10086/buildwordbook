@@ -79,6 +79,18 @@ export const suite = {
       t.eq(audit.shellManaged, 1, 'shell 命中 1 次')
       t.eq(audit.managed >= NATIVE_ACCESS_WARN_THRESHOLD, false, `2 < 阈值 ${NATIVE_ACCESS_WARN_THRESHOLD}`)
 
+      /* 原生**写**单独计数（缺口 1，2026-12-02）：改受管目录一次就算越权 */
+      const writeEvents = [
+        { type: 'tool/call', time: 10, data: { name: 'write', arguments: JSON.stringify({ file_path: '大肥鱼工作室/创作台/设定条目/甲.txt', content: 'x' }) } },
+        { type: 'tool/call', time: 11, data: { name: 'pwsh', arguments: JSON.stringify({ command: "Set-Content '大肥鱼工作室/创作台/设定条目/乙.txt' 'y'" }) } },
+        { type: 'tool/call', time: 12, data: { name: 'read', arguments: JSON.stringify({ file_path: '大肥鱼工作室/创作台/设定条目/丙.txt' }) } },
+      ]
+      const writeAudit = auditSessionText(writeEvents.map((e) => JSON.stringify(e)).join('\n'))
+      t.eq(writeAudit.managed, 3, '三次都命中受管目录')
+      t.eq(writeAudit.writeManaged, 2, 'write 工具 + shell 写动作各算一次原生写')
+      t.eq(writeAudit.readManaged, 1, 'read 仍只算只读')
+      t.eq(writeAudit.writeSamples.length, 2, '原生写有样例可看（诊断里能指到具体文件）')
+
       /* 真文件（多帧 zstd）：走 auditSessionFile */
       const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-r27-'))
       const logFile = path.join(temp, 'session.v4.jsonl.zstd')

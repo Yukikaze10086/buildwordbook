@@ -23,7 +23,13 @@ import { readTextAuto } from '../util/zstd-jsonl.mjs'
 export const NATIVE_ACCESS_WARN_THRESHOLD = 20
 
 /** 会被计入的原生工具（能读能写本地文件的那几个）。 */
-const NATIVE_TOOLS = new Set(['read', 'grep', 'glob', 'write', 'edit', 'pwsh', 'bash', 'shell', 'apply_patch'])
+const NATIVE_TOOLS = new Set(['read', 'grep', 'glob', 'write', 'edit', 'apply_patch', 'pwsh', 'bash', 'shell'])
+
+/** 明确是"写"的原生工具（缺口 1：原生写要单独计数，不能和只读混在一起）。 */
+const NATIVE_WRITE_TOOLS = new Set(['write', 'edit', 'apply_patch'])
+
+/** shell 里的写动作（重定向、文件写入、删除、移动、复制）。 */
+const SHELL_WRITE_RE = /(?:^|[\s;&|])(?:Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item|Rename-Item|Clear-Content|del|erase|rm|rmdir|mv|cp|touch)\b|>>?\s*\S|Tee-Object/i
 
 /**
  * 受管目录标记：新名与旧名都算（改名过渡期两边都可能出现）。
@@ -61,7 +67,7 @@ function parseArgs(raw) {
  * @returns {{calls:number, nativeCalls:number, managed:number, readManaged:number, shellManaged:number, samples:string[], lastAt:string|null}}
  */
 export function auditSessionText(text) {
-  const result = { calls: 0, nativeCalls: 0, managed: 0, readManaged: 0, shellManaged: 0, samples: [], lastAt: null }
+  const result = { calls: 0, nativeCalls: 0, managed: 0, readManaged: 0, shellManaged: 0, writeManaged: 0, samples: [], writeSamples: [], lastAt: null }
   for (const line of String(text ?? '').split(/\r?\n/)) {
     if (!line.trim()) continue
     let event
@@ -79,7 +85,13 @@ export function auditSessionText(text) {
     const target = targetTextOf(args)
     if (!target || !managedIn(target)) continue
     result.managed += 1
-    if (name === 'read' || name === 'grep' || name === 'glob') result.readManaged += 1
+    // 缺口 1：原生**写**单独计数（read/grep/glob 与 shell 里的写动作分开）
+    const writesViaTool = NATIVE_WRITE_TOOLS.has(name)
+    const writesViaShell = (name === 'pwsh' || name === 'bash' || name === 'shell') && SHELL_WRITE_RE.test(target)
+    if (writesViaTool || writesViaShell) {
+      result.writeManaged += 1
+      if (result.writeSamples.length < 3) result.writeSamples.push(`${name}: ${target.replace(/\s+/g, ' ').slice(0, 100)}`)
+    } else if (name === 'read' || name === 'grep' || name === 'glob') result.readManaged += 1
     else result.shellManaged += 1
     if (result.samples.length < 5) result.samples.push(`${name}: ${target.replace(/\s+/g, ' ').slice(0, 120)}`)
     const at = event?.time ? new Date(Number(event.time)).toISOString() : null
@@ -155,5 +167,7 @@ export function auditForContext(context) {
     cached,
     threshold: NATIVE_ACCESS_WARN_THRESHOLD,
     high: counts.managed >= NATIVE_ACCESS_WARN_THRESHOLD,
+    /** 缺口 1：原生**写**受管目录一次就算越权（阈值 1），与只读计数分开 */
+    writeHigh: Number(counts.writeManaged ?? 0) > 0,
   }
 }

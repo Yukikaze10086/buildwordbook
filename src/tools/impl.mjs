@@ -17,8 +17,8 @@ import { buildBrief } from '../core/brief.mjs'
 import { workspaceStatus } from '../core/status.mjs'
 import { draftWrite, draftRead } from '../core/drafts.mjs'
 import { wbError, CODES } from '../core/envelope.mjs'
-import { assertProxyAllowed, rememberProxyWarnings } from '../core/proxy-guard.mjs'
-import { noteLookupFailure, noteStructuredSuccess, noteUnlockUsed } from '../core/unlock.mjs'
+import { admit } from '../core/guard-hub.mjs'
+import { noteLookupFailure, noteStructuredSuccess } from '../core/unlock.mjs'
 import { assertFeature } from '../core/features.mjs'
 import { resolveOrThrow } from '../core/resolve.mjs'
 import { displayId } from '../core/identity.mjs'
@@ -348,13 +348,11 @@ export async function invokeTool(context, tool, args = {}, exec = null) {
    * 判据只盯一件事：**不传参、直接读本地文件**（绝对路径 / 受管目录 / grep 形状 / 整读）。
    * 命中且本会话还没有钥匙 → NEEDS_KEY（回执里写明怎么挣钥匙）；
    * 命中但有钥匙 → 放行，并留一条 UNLOCK_USED 痕迹。
+   *
+   * 2026-12-02：具体判据与"留痕/记钥匙用量"都收进 **准入中枢**（guard-hub），
+   * 这里只发一次 `admit()` —— 以后增加守卫族，不改这个调用点。
    */
-  const bypass = sessionId ? assertProxyAllowed(context, { tool: resolved.tool, args: resolved.args }) : null
-  if (bypass) {
-    rememberProxyWarnings(context, bypass.warnings)
-    // 钥匙被用来读原始文件 → 落盘留痕（只进回执的话，事后查不到）
-    if (bypass.unlocked) noteUnlockUsed(context, { tool: resolved.tool })
-  }
+  const bypass = admit(context, { tool: resolved.tool, args: resolved.args, sessionId })
 
   if (!sessionId) return handler(context, payload)
 

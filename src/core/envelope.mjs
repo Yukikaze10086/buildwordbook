@@ -76,6 +76,8 @@ export const WARNING_CODES = Object.freeze({
    * 插件层拦不住宿主工具，但至少要让它"看得见"（wb_status.data.nativeAccess + 诊断流水）。
    */
   NATIVE_ACCESS_HIGH: 'NATIVE_ACCESS_HIGH',
+  /** 2026-12-02（缺口 1）：原生工具**写**受管目录（write/edit/pwsh 写动作）—— 一次即告警。 */
+  NATIVE_WRITE_HIGH: 'NATIVE_WRITE_HIGH',
   /**
    * 2026-12-02：阶梯式权限探针放宽了（L2 只放 .txt/.db 只读核对，L3 放任意只读）。
    * 留痕用：这次绕过没被拒，但它是"只读查错"窗口，不是通行证。

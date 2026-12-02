@@ -11,6 +11,7 @@ import { displayId, assertInside } from './identity.mjs'
 import { normalizeCategory } from '../categories.mjs'
 import { wbError, CODES, warn } from './envelope.mjs'
 import { pushReasonWarning } from './reason.mjs'
+import { claimTicket, releaseTicket } from './tickets.mjs'
 import { nowIso } from './fault.mjs'
 import { relPath } from './context.mjs'
 import { trashDirOf } from '../workspace-layout.mjs'
@@ -41,6 +42,15 @@ export function deleteEntry(context, { sid = null, name = null, category = null,
   }
 
   const abs = assertInside(context.paths.docs, row.file)
+  /* 缺口 5（2026-12-02）：删除也动这个文件 —— 同样要领票，不能和正在写它的 agent 撞车 */
+  const ticketSession = String(actor?.sessionId ?? context.sessionId ?? 'default')
+  const delTicket = claimTicket({ context, fileRel: row.file, sessionId: ticketSession, targetName: row.name })
+  if (!delTicket.granted) {
+    throw wbError(CODES.TICKET_HELD, `「${row.name}」正在被另一个 agent 写入（${delTicket.holder?.sessionId ?? '未知会话'}）。`, {
+      hint: `你已进入排队，第 ${delTicket.queuePosition} 位。删除也要等这张票；先去处理别的文件。`,
+      data: { ticket: { file: row.file, queuePosition: delTicket.queuePosition, holder: delTicket.holder } },
+    })
+  }
   const trashDir = trashDirOf(context.paths, context.group)
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   let movedTo = null
@@ -85,6 +95,7 @@ export function deleteEntry(context, { sid = null, name = null, category = null,
   if (children.length > 0 && (hard || force)) {
     warnings.push(warn('CASCADE_DELETED', `连带软删了 ${children.length} 个子条目。`))
   }
+  releaseTicket({ context, fileRel: row.file, sessionId: ticketSession, committed: true, targetName: row.name, reason })
   return { sid: row.sid, displayId: displayId(row), rev: result.rev, movedTo, hard, warnings }
 }
 

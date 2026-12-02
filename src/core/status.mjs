@@ -49,6 +49,21 @@ export function workspaceStatus(context) {
    */
   const nativeAccess = auditForContext(context)
   const warnings = []
+  /**
+   * 缺口 1（2026-12-02）：**原生写**受管目录 —— 一次就是越权。
+   * 插件拦不住宿主工具，但必须让"有人绕过台账改了 txt"这件事立刻可见。
+   */
+  if (nativeAccess?.writeHigh) {
+    const counts = nativeAccess.counts ?? {}
+    warnings.push(
+      warn(
+        'NATIVE_WRITE_HIGH',
+        `本次会话有 ${counts.writeManaged} 次原生工具（write/edit/pwsh 写动作）直接改受管目录，` +
+          '这些写入没有台账、没有 rev、没有保真校验 —— 删改在台账里是不可见的。' +
+          (counts.writeSamples?.length ? `样例：${counts.writeSamples.slice(0, 2).join('；')}` : ''),
+      ),
+    )
+  }
   if (nativeAccess?.high) {
     const counts = nativeAccess.counts ?? {}
     warnings.push(

@@ -750,6 +750,15 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
   /** 收尾阶段的警告（旧文件删不掉等）：与 commitEntry 同一套，别让失败只剩一句注释。 */
   const warnings = []
   pushReasonWarning(warnings, reason)
+  /* 缺口 5（2026-12-02）：改名/换分类也是"写这个文件"，同样要领票（票按文件发） */
+  const moveTicket = claimTicket({ context, fileRel: row.file, sessionId: String(context.sessionId ?? 'default'), targetName: row.name })
+  if (!moveTicket.granted) {
+    throw wbError(CODES.TICKET_HELD, `「${row.name}」正在被另一个 agent 写入（${moveTicket.holder?.sessionId ?? '未知会话'}）。`, {
+      hint: `你已进入排队，第 ${moveTicket.queuePosition} 位。改名/换分类也要等这张票；先去处理别的文件。`,
+      data: { ticket: { file: row.file, queuePosition: moveTicket.queuePosition, holder: moveTicket.holder } },
+    })
+  }
+  let moveCommitted = false
   const lock = acquireLock({ lockFile: path.join(context.paths.logs, '.write.lock') })
   try {
     fs.mkdirSync(path.dirname(nextAbs), { recursive: true })
@@ -803,10 +812,20 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
         warnings.push(warn('STALE_FILE', `改名后旧文件没删掉（${error?.code ?? '未知原因'}）：${relPath(context, oldAbs)}。新文件已就位，旧文件需要手动清理，否则下次对账会把它当成一篇陌生文档。`))
       }
     }
+    moveCommitted = true
     const fresh = dao.getEntryBySid(db, row.sid)
     return { sid: fresh.sid, displayId: displayId(fresh), rev: result.rev, file: nextRel, lines: [fresh.start_line, fresh.end_line], warnings, created: false }
   } finally {
     lock.release()
+    // 缺口 5：核销改名这张票（未成功也要放，否则这张票会占满 TTL）
+    releaseTicket({
+      context,
+      fileRel: row.file,
+      sessionId: String(context.sessionId ?? 'default'),
+      committed: moveCommitted,
+      targetName: row.name,
+      reason,
+    })
   }
 }
 

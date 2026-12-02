@@ -77,6 +77,33 @@ export const suite = {
     const nodeMinor = Number((nodeRange.match(/>=\s*22\.(\d+)/) ?? [])[1] ?? NaN)
     t.ok(Number.isFinite(nodeMinor) ? nodeMinor >= 13 : /23\.|24\./.test(nodeRange), `engines.node 覆盖 node:sqlite 免 flag 的版本（现在 ${nodeRange}）`)
 
+    /* ── ②' README ⇄ 代码 一致性（缺口 2，2026-12-02）───────────────────
+     * 目录改名之后两份 README 都还写着「工作区/成品」，兼容性表也还写着旧 Node 下限 ——
+     * 文档漂移没有任何守卫，全靠人记得改。这里把它钉住：目录块只认新名，engines 对得上。 */
+    for (const readme of ['README.md', 'README.zh.md']) {
+      const text = fs.readFileSync(path.join(ROOT, readme), 'utf8')
+      const layoutBlock = (text.match(/```[\s\S]*?```/g) ?? []).find((block) => block.includes('设定条目')) ?? ''
+      t.ok(layoutBlock.includes('创作台'), `${readme} 的目录块用新名「创作台」`)
+      t.ok(layoutBlock.includes('成品库'), `${readme} 的目录块用新名「成品库」`)
+      t.eq(/工作区\/设定条目|\/成品\/\s/.test(layoutBlock), false, `${readme} 的目录块不再出现旧名`)
+
+      const nodeRow = (text.match(/^\|\s*Node\s*\|.*$/m) ?? [''])[0]
+      const floor = (String(pkg.engines?.node ?? '').match(/(\d+)\.(\d+)/) ?? []).slice(1).join('.')
+      t.ok(floor ? nodeRow.includes(floor) : true, `${readme} 的 Node 下限与 package.json 一致（${floor}）`)
+
+      const dshRow = (text.match(/^\|\s*DSH\s*\|.*$/m) ?? [''])[0]
+      t.ok(dshRow.includes(String(pkg.engines?.dsh ?? '')), `${readme} 的 DSH 下限与 package.json 一致`)
+    }
+
+    /* ── ②'' 打包面（缺口 6，2026-12-02）───────────────────────────────
+     * 「npm 装出来的包能跑」以前只靠人上去试。这里退一步做**可判定的部分**：
+     * package.json 的 files 必须覆盖运行期真的会读到的每一处（入口/源码/脚本/技能/语言包/资源）。
+     * 真跑 `npm pack` 需要 npm 与网络，属于发布流水线，不在单测里装作验过。 */
+    const filesField = JSON.stringify(pkg.files ?? [])
+    for (const need of ['index.js', 'client.js', 'dist', 'src', 'scripts', 'skills', 'locale', 'assets']) {
+      t.ok(filesField.includes(need), `package.json 的 files 覆盖 ${need}（否则装出来的包缺文件）`)
+    }
+
     /* ── ③ 注册出来的 schema 与旧名别名 ─────────────────────────────── */
     const { bootPlugin } = await import('../support/plugin.mjs')
     const plugin = await bootPlugin({ dataDir: path.join(ROOT, 'test', '.tmp-r16-data') })
