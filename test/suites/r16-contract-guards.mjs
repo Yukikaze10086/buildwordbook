@@ -112,6 +112,25 @@ export const suite = {
       t.ok(plugin.tools.has(entryRow.tool), `catalog 里的 ${entryRow.tool} 真的注册了`)
     }
 
+    /**
+     * 覆盖率（原 r12 的唯一独有断言，2026-12-02 合并进来，删掉一整个套件）：
+     * 「19 个工具都注册了」r16 已经验；这里只补「每个工具都真的在测试里被调过」——
+     * 否则某个工具可以大半年没人跑过、坏了也不知道。
+     */
+    const testCorpus = []
+    const walkTests = (dir, depth) => {
+      if (depth > 3) return
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) walkTests(full, depth + 1)
+        else if (entry.name.endsWith('.mjs')) testCorpus.push(fs.readFileSync(full, 'utf8'))
+      }
+    }
+    walkTests(path.join(ROOT, 'test'), 0)
+    const corpusText = testCorpus.join('\n')
+    const uncovered = catalog.TOOL_CATALOG.map((row) => row.tool).filter((name) => !corpusText.includes(name))
+    t.eq(uncovered.length, 0, `每个工具都在测试里被调用过${uncovered.length ? '：缺 ' + uncovered.join(', ') : ''}`)
+
     /* ── ⑤ 面板路由注册链：connection.fetch.register → fetch → Response ── */
     // 以前这条链一次都没被测试执行过（假 ctx 不支持 connection/sessions），
     // 所以"路由没注册 / 返回的不是 Response / requestBody 写错"全都能绿到用户机器上。

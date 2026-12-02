@@ -67,7 +67,6 @@ export const WARNING_CODES = Object.freeze({
   // 扫描范围
   PARTIAL_SCOPE: 'PARTIAL_SCOPE',
   // 代理层守卫（2026-12-01）：agent 绕过 wb_* 直接动本地文件时劝回结构化传参
-  PROXY_ROUTE: 'PROXY_ROUTE',
   /** 这次原始读取是拿钥匙放行的（留痕，但不拦）。 */
   UNLOCK_USED: 'UNLOCK_USED',
   /** 传参查询失败次数已累计，回执里提示还差几次就能拿钥匙。 */

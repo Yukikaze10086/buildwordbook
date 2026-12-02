@@ -20,7 +20,6 @@ import { isUnlocked, unlockStatus } from './unlock.mjs'
 import { describeLevel, probeLevelOf, probeVerdict } from './probe.mjs'
 
 /** 警告码（已登记在 core/envelope.mjs 的 WARNING_CODES）。 */
-export const PROXY_ROUTE = 'PROXY_ROUTE'
 export const UNLOCK_USED = 'UNLOCK_USED'
 
 /**
