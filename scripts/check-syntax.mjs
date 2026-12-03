@@ -25,14 +25,21 @@ function walk(dir, out = []) {
   return out
 }
 
-const files = [
-  ...walk(path.join(ROOT, 'src')),
-  path.join(ROOT, 'index.js'),
-  path.join(ROOT, 'client.js'),
-  ...walk(path.join(ROOT, 'scripts')),
-  ...walk(path.join(ROOT, 'test')),
-]
+/** 语法检查覆盖哪些文件（sync-doc-numbers 复用同一份 walk，别再抄一遍）。 */
+export function syntaxFiles() {
+  return [
+    ...walk(path.join(ROOT, 'src')),
+    path.join(ROOT, 'index.js'),
+    path.join(ROOT, 'client.js'),
+    ...walk(path.join(ROOT, 'scripts')),
+    ...walk(path.join(ROOT, 'test')),
+  ]
+}
 
+const files = syntaxFiles()
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isMain) {
 const failures = []
 for (const file of files) {
   const result = spawnSync(process.execPath, ['--check', file], { stdio: 'ignore' })
@@ -45,3 +52,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 console.log(`✓ ${files.length} 个文件语法检查通过`)
+}

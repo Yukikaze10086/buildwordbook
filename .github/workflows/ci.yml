@@ -27,6 +27,10 @@ jobs:
       - name: 全量测试
         run: node test/run.mjs
 
+      # 文档里的数字（模块数 / 语法文件数 / 工具数）必须与代码一致 —— 历史上漂过 121/122/123
+      - name: 文档数字一致
+        run: node scripts/sync-doc-numbers.mjs --check
+
       - name: 上传测试结果
         if: always()
         uses: actions/upload-artifact@v4

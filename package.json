@@ -69,9 +69,10 @@
     "build": "node scripts/build-dist.mjs",
     "pretest": "node scripts/check-syntax.mjs && node scripts/build-dist.mjs",
     "test": "node test/run.mjs",
-    "verify": "node scripts/check-syntax.mjs && node scripts/build-dist.mjs && node test/run.mjs",
+    "verify": "node scripts/check-syntax.mjs && node scripts/build-dist.mjs && node test/run.mjs && node scripts/sync-doc-numbers.mjs --check",
     "migrate": "node scripts/migrate-2.1.0.mjs",
-    "prepack": "node scripts/check-syntax.mjs && node scripts/build-dist.mjs && node test/run.mjs"
+    "prepack": "node scripts/check-syntax.mjs && node scripts/build-dist.mjs && node test/run.mjs",
+    "docnumbers": "node scripts/sync-doc-numbers.mjs"
   },
   "dsh": {
     "bundle": {
