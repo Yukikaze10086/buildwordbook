@@ -104,7 +104,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-12-03.63'
+    const CLIENT_BUILD = '2026-12-03.65'
 
     /**
      * W-16：只留**真实会出现的四个**阶段。
@@ -887,22 +887,35 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
   position:relative; z-index:3; width:100%; display:flex; flex-direction:column; justify-content:center;
   padding:22px 24px 30px; gap:4px;
 }
-.wb-splashKicker{
-  align-self:flex-start; margin-bottom:14px; padding:3px 10px; border-radius:999px;
-  color:#4a2233; font:var(--dsw-font-xxxs-11); letter-spacing:.14em;
-  background:linear-gradient(135deg, rgba(255,158,196,.42), rgba(255,196,140,.42));
-  box-shadow:0 4px 14px rgba(255,143,177,.22);
-}
+/**
+ * 开屏文字（2026-12-03 布局定稿）：
+ *
+ *   Your inspiration will sprout, intertwine, and fill me.
+ *   你的灵感也会
+ *              萌发、交织、填满我，
+ *   那我也会是你的画布么？
+ *                      Will I also be your canvas?
+ *
+ * 中文用**屏幕黑体**（清晰优先，正文不用衬线）：PingFang / 微软雅黑 UI Light / 思源黑体。
+ * 英文用**系统自带花体**（Gabriola 最像手写花体，其次 Segoe Script / Lucida Handwriting），
+ * 叠一层柔光 + 模糊入场，做出"做梦"的感觉；不联网、不引字体文件。
+ */
 .wb-splashZh{
-  margin:0; color:var(--wb-splash-ink); font-size:21px; line-height:1.95; font-weight:300; letter-spacing:.01em;
-  animation:wbSplashRise .55s .08s both;
+  margin:0; color:var(--wb-splash-ink);
+  font-family:"PingFang SC","Microsoft YaHei UI Light","Microsoft YaHei UI","Source Han Sans SC","Noto Sans SC","Hiragino Sans GB",sans-serif;
+  font-size:22px; line-height:1.95; font-weight:300; letter-spacing:.04em;
+  text-shadow:0 1px 0 rgba(0,0,0,.12);
+  animation:wbSplashRise .6s .14s both;
 }
-.wb-splashZh2{ margin-left:2.2em; animation-delay:.30s }
+.wb-splashZhIndent{ margin-left:2.6em; animation-delay:.30s }
+.wb-splashZh2{ animation-delay:.44s }
 .wb-splashEn{
-  margin:0; color:var(--wb-splash-dim); font-size:11px; line-height:1.72; letter-spacing:.02em;
-  animation:wbSplashRise .55s .18s both;
+  margin:0; color:var(--wb-splash-dim); opacity:.88;
+  font-family:"Gabriola","Segoe Script","Lucida Handwriting","Brush Script MT","Palatino Linotype",cursive;
+  font-style:italic; font-size:15px; line-height:1.65; letter-spacing:.015em;
+  text-shadow:0 0 14px rgba(185,166,255,.42), 0 0 26px rgba(255,158,196,.18);
+  animation:wbSplashDream .9s .05s both;
 }
-.wb-splashEn.wb-splashIndent{ margin-left:42px; animation-delay:.40s }
 .wb-splashFoot{
   display:flex; align-items:center; gap:8px; margin-top:24px;
   color:var(--wb-splash-dim); font:var(--dsw-font-xxxs-11);
@@ -999,6 +1012,12 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
 
 @keyframes wbSplashIn{ from{ opacity:0 } to{ opacity:1 } }
 @keyframes wbSplashRise{ from{ opacity:0; transform:translateY(8px) } to{ opacity:1; transform:none } }
+/* 英文花体的入场：先糊再清（做梦的感觉） */
+@keyframes wbSplashDream{
+  0%{ opacity:0; filter:blur(7px); transform:translateY(7px) }
+  60%{ opacity:.9; filter:blur(.5px) }
+  100%{ opacity:.88; filter:blur(0); transform:none }
+}
 @keyframes wbFloat{ 0%,100%{ transform:translate3d(0,0,0) } 50%{ transform:translate3d(0,-14px,0) } }
 @keyframes wbMascotBob{ 0%,100%{ transform:translateY(0) rotate(-2deg) } 50%{ transform:translateY(-3px) rotate(2deg) } }
 @keyframes wbCharmPop{ from{ opacity:0; transform:translateY(10px) scale(.96) } to{ opacity:1; transform:none } }
@@ -6034,11 +6053,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             h(
               'div',
               { className: 'wb-splashBody' },
-              h('span', { className: 'wb-splashKicker', key: 'kicker' }, '写给第一次打开的你'),
-              h('p', { className: 'wb-splashZh', key: 'zh1' }, '你的灵感也会萌发、交织、填满我，'),
               h('p', { className: 'wb-splashEn', key: 'en1' }, 'Your inspiration will sprout, intertwine, and fill me.'),
+              h('p', { className: 'wb-splashZh', key: 'zh1' }, '你的灵感也会'),
+              h('p', { className: 'wb-splashZh wb-splashZhIndent', key: 'zh1b' }, '萌发、交织、填满我，'),
               h('p', { className: 'wb-splashZh wb-splashZh2', key: 'zh2' }, '那我也会是你的画布么？'),
-              h('p', { className: 'wb-splashEn wb-splashIndent', key: 'en2' }, 'Will I also be your canvas?'),
+              h('p', { className: 'wb-splashEn', key: 'en2' }, 'Will I also be your canvas?'),
               h('div', { className: 'wb-splashFoot', key: 'foot' }, `世界书助手 · build ${CLIENT_BUILD}`),
               h('button', { className: 'wb-splashGo', key: 'go', onClick: () => finishSplash() }, '开始吧 →'),
             ),

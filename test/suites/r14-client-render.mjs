@@ -267,6 +267,21 @@ export const suite = {
     t.eq(splashText.includes('点这块幕'), false, '开屏不再提示「点任意处」')
     t.ok(splashText.includes('那我也会是你的画布么'), '开屏带设计稿的第二行')
     t.ok(splashText.includes('Your inspiration will sprout'), '开屏带英文回声')
+    /**
+     * 2026-12-03 布局定稿：英文打头 → 中文拆两行（第二行缩进）→ 第二段中文 → 英文缩进收尾。
+     * 顺序与拆行都钉住，免得下次改字体时把段落拼回一行。
+     */
+    const order = ['Your inspiration', '你的灵感也会', '萌发、交织、填满我', '那我也会是你的画布么', 'Will I also be your canvas']
+    const positions = order.map((piece) => splashText.indexOf(piece))
+    t.eq(positions.every((pos) => pos >= 0), true, '开屏五行都在')
+    t.eq(positions.every((pos, i) => i === 0 || pos > positions[i - 1]), true, '开屏顺序：英文 → 中文两行 → 中文 → 英文')
+    const zhLines = findAll(tree, (node) => String(node?.props?.className ?? '').split(' ').includes('wb-splashZh')).map(textOf)
+    t.eq(zhLines.length, 3, '中文是三行独立段落')
+    t.includes(zhLines, '你的灵感也会', '第一行只到「你的灵感也会」')
+    const zhIndent = findAll(tree, (node) => String(node?.props?.className ?? '').includes('wb-splashZhIndent'))
+    t.eq(zhIndent.length, 1, '中文第二行带缩进类')
+    const enIndent = findAll(tree, (node) => String(node?.props?.className ?? '').includes('wb-splashEnIndent'))
+    t.eq(enIndent.length, 0, '英文收尾行不缩进（2026-12-03 定稿）')
     const splashGo = findAll(tree, (node) => node.type === 'button' && textOf(node) === '开始吧 →')[0]
     t.ok(Boolean(splashGo), '开屏有「开始吧」按钮')
     if (splashGo?.props?.onClick) {
