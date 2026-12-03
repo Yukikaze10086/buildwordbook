@@ -29,7 +29,6 @@ function hitOf({ text, q, fileName, block, fieldName, fieldText, lineStart, snip
     focusLine: lineStart + (fieldText.slice(0, at).split('\n').length - 1),
     snippet,
     ...(idx >= 0 ? {} : { matchedIn: 'name' }),
-    ...(typeof text === 'number' ? {} : {}),
   }
 }
 
@@ -73,8 +72,6 @@ function searchContent(context, { q, category, limit, snippetChars }) {
         if (!fieldText) continue
         if (!fieldText.toLowerCase().includes(needle.toLowerCase())) continue
         total += 1
-        const row = index === 0 ? { sid: null, name: block.title } : { sid: null, name: block.title }
-        void row
         const lineStart = block.fields?.find((f) => f.name === fieldName)?.startLine ?? block.startLine
         if (hits.length < limit) {
           hits.push({

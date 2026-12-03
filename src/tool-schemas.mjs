@@ -33,6 +33,11 @@ export const WRITE = {
   properties: {
     action: { type: 'string', enum: ['create', 'update', 'section', 'append', 'variant'], description: 'create/update/section 写正文；append 分片追加（≤2000 字）；variant 记并行想法。改名/换分类/批量搬/合并请用 wb_move（库操作归维护）。' },
     markdown: { type: 'string', description: '条目文档正文（第一行必须是「# 条目名」）' },
+    alias: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '该条目的别名（同一实体的其他叫法，组内唯一，最多 8 个）：只加不删，写入落台账（action=alias）。用别名调 wb_read 不需要再带 category。',
+    },
     reason: { type: 'string', description: '为什么改（必填，会进台账）' },
     sources: {
       type: 'array',

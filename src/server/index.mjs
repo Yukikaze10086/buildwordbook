@@ -3,10 +3,10 @@
 
 
 import { RESULTS_BOOK_HTML, RESULTS_BOOK_JSON, RESULTS_EVOLUTION_MD, RESULTS_GRAPH_HTML, RESULTS_MINDMAP_HTML, RESULTS_MINDMAP_JSON, ensureWorkspaceLayout, layoutPaths, relativeToWorkspace } from '../workspace-layout.mjs'
-import { openStoreCached } from '../store/open.mjs'
+import { openStoreCached } from '../store/index.mjs'
 import * as dao from '../store/dao.mjs'
 import { createContext, relPath } from '../core/context.mjs'
-import { bindSession, listBindings, withSubject } from '../core/subject.mjs'
+import { bindSession, listBindings, withSubject } from '../core/context.mjs'
 // 建组/归档不再直接调 core（2026-11-27：面板与工具同一套，走 invokeTool + wb_groups）
 import { groupOptions } from '../core/groups.mjs'
 import { readEntry } from '../core/read.mjs'
@@ -24,7 +24,7 @@ import { buildTask, confirmSelection, importSources, pipelineStatus, progressOf,
 import { loadPanelSettings, promptLibrary, savePanelSettings } from '../panel-settings.mjs'
 import { CATEGORIES, PANEL_TOOL, TOOL_CATALOG, catalogByCategory } from '../tool-catalog.mjs'
 import { invokeTool } from '../tools/impl.mjs'
-import { categoryById } from '../categories.mjs'
+import { categoryById } from '../shortdoc.mjs'
 import { renderMindmapJson } from '../mindmap.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -300,38 +300,6 @@ async function resolveWorkspace({ body, config, sessions } = {}) {
   })
 }
 
-/**
- * 这个目录**像不像**一个世界书工作区（2026-11-26 新增的判据）。
- *
- * 为什么必须有：面板曾经把 `大肥鱼工作室/工作区/设定条目.db` 建在**插件开发根目录**里
- * （因为会话 cwd 就是那儿），于是"根目录"看起来也像个工作区，一旦只看目录存在，
- * 就会一直对着这个空壳干活 —— 四个注入片段不出现、设置写不进真工作区，全是这个原因。
- *
- * 认的迹象（满足任一就算）：
- *   · 有 `大肥鱼仓库/`（用户的原始资料仓）；
- *   · 有 `大肥鱼工作室/工作区/设定条目/` 且里面至少一个 `.txt`（权威源）；
- *   · 有 `大肥鱼工作室/成品/` 且里面有文件（跑过导出）。
- * 只有空库/空目录的"假工作区"不认 —— 它正是被误建出来的那种。
- */
-function looksLikeWorldbook(dir, config) {
-  const root = validDir(dir)
-  if (!root) return false
-  try {
-    const repo = path.join(root, config?.repoDir ?? '大肥鱼仓库')
-    if (fs.existsSync(repo) && fs.statSync(repo).isDirectory()) return true
-    const docs = path.join(root, config?.studioDir ?? '大肥鱼工作室', '工作区', '设定条目')
-    if (fs.existsSync(docs) && fs.statSync(docs).isDirectory()) {
-      const txt = fs.readdirSync(docs).filter((name) => name.toLowerCase().endsWith('.txt'))
-      if (txt.length > 0) return true
-    }
-    const outDir = path.join(root, config?.studioDir ?? '大肥鱼工作室', '成品')
-    if (fs.existsSync(outDir) && fs.statSync(outDir).isDirectory() && fs.readdirSync(outDir).length > 0) return true
-    return false
-  } catch {
-    return false
-  }
-}
-
 /** 会话对象（兼容 `get()` 返回 Promise 的宿主版本）。 */
 async function sessionOf(sessions, sessionId) {
   if (!sessions || typeof sessions.get !== 'function' || !sessionId) return null
@@ -513,7 +481,7 @@ function buildContext({ cwd, body, request, config, mode = 'rw' }) {
   let subject = null
   if (sessionId) {
     try {
-      subject = withSubject({ sessionId, dataDir: config.dataDir })
+      subject = withSubject({ sessionId, dataDir: config.dataDir, cwd })
       LAST_SUBJECT_ERROR = null
     } catch (error) {
       LAST_SUBJECT_ERROR = String(error?.message ?? error)

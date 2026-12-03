@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { CATEGORIES, migrateCategoryId, CATEGORY_IDS } from '../categories.mjs'
+import { CATEGORIES, migrateCategoryId, CATEGORY_IDS } from '../shortdoc.mjs'
 
 /** 引用原文内联展示的字数上限（完整原文在 IR 文件里） */
 const QUOTE_LIMIT = 600

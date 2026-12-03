@@ -32,8 +32,7 @@ export const suite = {
       const { commitEntry } = await import('../../src/core/write.mjs')
       const { deleteEntry } = await import('../../src/core/remove.mjs')
       const { linkRelation, graphStats } = await import('../../src/core/graph.mjs')
-      const { withWriteTx } = await import('../../src/store/tx.mjs')
-      const { openStore } = await import('../../src/store/open.mjs')
+      const { withWriteTx, openStore } = await import('../../src/store/index.mjs')
 
       const ctxOf = (sessionId) =>
         contextForExec(

@@ -15,7 +15,7 @@ const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).hr
 const { handlePanelRequest } = await load('src/server/index.mjs')
 const { phaseOf, REAL_PHASES } = await load('src/server/index.mjs')
 const { createContext } = await load('src/core/context.mjs')
-const { openStoreCached, closeAllStores } = await load('src/store/open.mjs')
+const { openStoreCached, closeAllStores } = await load('src/store/index.mjs')
 const dao = await load('src/store/dao.mjs')
 
 function configFor(ws) {

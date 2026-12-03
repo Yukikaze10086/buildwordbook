@@ -3,7 +3,7 @@
 
 import { wbError, CODES } from '../core/envelope.mjs'
 
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
 
 export const DDL = `
 PRAGMA journal_mode = WAL;
@@ -120,6 +120,18 @@ CREATE TABLE IF NOT EXISTS variants (
 );
 CREATE INDEX IF NOT EXISTS idx_var_key ON variants(entry_key);
 
+/* 别名（2026-12-03，I1）：同一实体的多种叫法归到同一 sid。
+   结构进 db、正文不进 txt —— 判断 A：txt 管内容，db 管结构。
+   PK(group_id, alias) 就是"组内唯一"；ON DELETE CASCADE 管硬删，软删保留（恢复后别名也回来）。 */
+CREATE TABLE IF NOT EXISTS aliases (
+  alias      TEXT NOT NULL,
+  group_id   TEXT NOT NULL,
+  sid        TEXT NOT NULL REFERENCES entries(sid) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (group_id, alias)
+);
+CREATE INDEX IF NOT EXISTS idx_alias_sid ON aliases(sid);
+
 CREATE TABLE IF NOT EXISTS source_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   entry_key TEXT NOT NULL, group_id TEXT,
@@ -220,10 +232,17 @@ export function ensureSchema(db, { now = () => new Date().toISOString() } = {}) 
     seedRows(db, now)
     return db
   }
+  if (version === 5) {
+    // v5 → v6：只加表（aliases），零数据迁移
+    db.exec(DDL)
+    db.prepare("UPDATE meta SET value=? WHERE key='schema_version'").run(String(SCHEMA_VERSION))
+    seedRows(db, now)
+    return db
+  }
   if (version !== SCHEMA_VERSION) {
     // 2.0 的 v3 / 未知版本 / 更新的版本：没有 DDL、没有种子、没有 WAL 切换
     throw wbError(
-      CODES.SCHEMA_TOO_OLD,
+      version > SCHEMA_VERSION ? CODES.SCHEMA_TOO_NEW : CODES.SCHEMA_TOO_OLD,
       `库版本是 ${version || '未知'}，本版只认 ${SCHEMA_VERSION}。`,
       {
         hint:

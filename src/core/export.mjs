@@ -78,17 +78,40 @@ export function exportGroupStore(context, dirAbs) {
   const gid = context.groupId ?? '00'
   const srcFile = context.paths?.store
   if (!srcFile || !fs.existsSync(srcFile)) return null
-  try {
-    context.db?.exec?.('PRAGMA wal_checkpoint(TRUNCATE)')
-  } catch {
-    /* 非 WAL / 拿不到锁都不影响：退化成"复制主文件" */
-  }
   const target = path.join(dirAbs, '_store', STORE_FILE_NAME)
   const tmp = `${target}.tmp-${process.pid}`
   try {
     // target 现在在 _store/ 子目录里 -> 建的是它自己的父目录（不是成品根）
     fs.mkdirSync(path.dirname(target), { recursive: true })
-    fs.copyFileSync(srcFile, tmp)
+    if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true })
+    /**
+     * I9（2026-12-03）：快照必须与主库**同一时刻**。
+     *
+     * 旧实现是 `wal_checkpoint(TRUNCATE)` + `copyFileSync`：checkpoint 一旦失败（库被别的连接占着、
+     * 或非 WAL），就会**静默退化成裸拷主文件** —— WAL 里刚提交的几笔不在副本里，而 `integrity_check`
+     * 照样是 `ok`，于是一份"看着正常、其实少最后几次写"的库被交出去。
+     *
+     * `VACUUM INTO` 由 SQLite 在**一个读事务里**写出一致快照（含 WAL），失败才退回复制。
+     */
+    let snapshot = false
+    if (context.db && typeof context.db.exec === 'function') {
+      try {
+        const sqlPath = tmp.replace(/\\/g, '/').replace(/'/g, "''")
+        context.db.exec(`VACUUM INTO '${sqlPath}'`)
+        snapshot = fs.existsSync(tmp)
+      } catch {
+        snapshot = false
+      }
+    }
+    if (!snapshot) {
+      // 退路：先 checkpoint（失败也认），再拷贝。至少不让"没做成快照"变成静默成功。
+      try {
+        context.db?.exec?.('PRAGMA wal_checkpoint(TRUNCATE)')
+      } catch {
+        /* 非 WAL / 拿不到锁：只能裸拷，回执里会有 warning（见下） */
+      }
+      fs.copyFileSync(srcFile, tmp)
+    }
     const db = new DatabaseSync(tmp)
     try {
       // 裁剪 + 自检 + 计数都收在 dao.purgeOtherGroups（2026-12-01）：这里原来有 8 条裸 SQL，
@@ -99,7 +122,14 @@ export function exportGroupStore(context, dirAbs) {
       const entries = dao.countLiveEntries(db)
       db.close()
       fs.renameSync(tmp, target)
-      return { path: relPath(context, target), file: STORE_FILE_NAME, bytes: fs.statSync(target).size, entries, group: gid }
+      return {
+        path: relPath(context, target),
+        file: STORE_FILE_NAME,
+        bytes: fs.statSync(target).size,
+        entries,
+        group: gid,
+        ...(snapshot ? {} : { warning: 'SNAPSHOT_COPY_FALLBACK：VACUUM INTO 不可用，副本可能缺少 -wal 里的最后几次提交' }),
+      }
     } catch (error) {
       try {
         db.close()
@@ -119,8 +149,9 @@ export function exportGroupStore(context, dirAbs) {
 }
 
 /** 构建一次世界书对象；校验不过就抛（此时一个字节都没写）。 */
-export function buildForExport(context, { title = null, exclude = [] } = {}) {
-  prepareForRead(context)
+export function buildForExport(context, { title = null, exclude = [], prepareLevel = 'write' } = {}) {
+  // 面板 GET 快照传 'read'：只报漂移、不动库（2026-12-03，C2）
+  prepareForRead(context, { level: prepareLevel })
   const scan = scanShortdocs({ docsDir: context.dirs.docs, resolver: roleResolverFor(context) })
   if (scan.errors.length > 0) {
     throw wbError(CODES.INVALID_CONTENT, `条目文档有 ${scan.errors.length} 处结构/引用错误，先修再导出。`, {

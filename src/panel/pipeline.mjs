@@ -3,13 +3,13 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { escapeCell, fmtBytes } from '../util/format.mjs'
+import { escapeCell, fmtBytes } from '../util/index.mjs'
 import { VALID_ROLES, coercedRoleEntries, sourceKeyOf, sourcesFromEntries } from './manifest-sources.mjs'
 import { REPO_INBOX_NAME, relativeToWorkspace } from '../workspace-layout.mjs'
 import { discoverCorpus } from '../workspace-corpus.mjs'
 import { groupOptions, createGroup, groupDirsOf } from '../core/groups.mjs'
 import * as dao from '../store/dao.mjs'
-import { bindSession } from '../core/subject.mjs'
+import { bindSession } from '../core/context.mjs'
 import { wbError, CODES } from '../core/envelope.mjs'
 import {
   HISTORY_FILE,
@@ -33,7 +33,7 @@ import {
   statusForPanel,
 } from '../panel-settings.mjs'
 import { estimateSources } from '../estimate.mjs'
-import { ingestShare } from '../adapters/deepseek-share.mjs'
+import { ingestShare } from '../adapters/index.mjs'
 import { SHARE_URL_RE, findSplitFiles, writeShareSession } from '../share-split.mjs'
 
 /** 状态文件名（都在 `工作日志/` 下）。 */
@@ -109,7 +109,7 @@ function writeText(file, text) {
   return file
 }
 
-// 对外保持 export function fmtBytes 的老形状（面板/测试都在用），内部实现收在 util/format.mjs
+// 对外保持 export function fmtBytes 的老形状（面板/测试都在用），内部实现收在 util/index.mjs
 export { fmtBytes }
 
 /** 比路径用小写 + 正斜杠：Windows 大小写不敏感，两侧口径必须一致。 */

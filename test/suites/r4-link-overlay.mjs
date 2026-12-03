@@ -18,7 +18,7 @@ const load = (rel) => import(new URL(rel, new URL('../../', import.meta.url)).hr
 
 const { createContext } = await load('src/core/context.mjs')
 const { importSources, scanSources } = await load('src/panel/pipeline.mjs')
-const { openStoreCached, closeAllStores } = await load('src/store/open.mjs')
+const { openStoreCached, closeAllStores } = await load('src/store/index.mjs')
 
 const CLIENT = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
 

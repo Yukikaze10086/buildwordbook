@@ -4,8 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { wbError, CODES } from './envelope.mjs'
-import { nowIso } from './fault.mjs'
+import { wbError, CODES, nowIso } from './envelope.mjs'
 
 export const DEFAULT_TTL_MS = 30_000
 const HEARTBEAT_MS = 10_000

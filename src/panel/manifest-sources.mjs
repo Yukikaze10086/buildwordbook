@@ -7,16 +7,16 @@
 // 这里只放纯函数：不读盘、不碰库、不认识 context —— 谁都能 import，包括仓库外的运维脚本。
 
 import path from 'node:path'
+import { SOURCE_ROLES } from '../source-roles.mjs'
 
-/** 合法的投料角色（与 src/source-roles.mjs 同一张表；这里是"能不能写进来源清单"的白名单）。 */
-export const VALID_ROLES = Object.freeze([
-  'user-material',
-  'assistant-restate',
-  'assistant-output',
-  'assistant-reasoning',
-  'conversation',
-  'exclude',
-])
+/**
+ * 合法的投料角色（"能不能写进来源清单"的白名单）。
+ *
+ * 2026-12-03：这里原来手抄了一份与 `src/source-roles.mjs` 完全相同的数组（注释自己也写着
+ * "同一张表"）。抄一份的代价是加角色要改两处、漏一处就出现"词表里有、白名单没放行"。
+ * 现在**唯一事实源**在 `source-roles.mjs`，这里派生。
+ */
+export const VALID_ROLES = Object.freeze(Object.values(SOURCE_ROLES))
 
 const VALID_ROLE_SET = new Set(VALID_ROLES)
 

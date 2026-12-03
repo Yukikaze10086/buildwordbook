@@ -10,20 +10,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { parseBody, parseFileName } from '../shortdoc.mjs'
-import { normalizeCategory } from '../categories.mjs'
+import { normalizeCategory } from '../shortdoc.mjs'
 import { outlineOf, replaceField, sliceLines } from './outline.mjs'
-import { fileNameOf, safeSegment, entryKeyOf, newSid, ensureCategoryCode, ensureFileCode, displayId, contentHash, safeDumpName, assertInside } from './identity.mjs'
+import { fileNameOf, safeSegment, entryKeyOf, newSid, ensureCategoryCode, ensureFileCode, displayId, contentHash, safeDumpName, assertInside, validateName } from './identity.mjs'
 import { acquireLock, withWriteLease } from './lock.mjs'
 import { deleteEntry } from './remove.mjs'
 import { ensureGroupDirsFor } from './groups.mjs'
 import { reconcile } from './reconcile.mjs'
-import { appendRevision } from '../store/ledger.mjs'
+import { appendRevision, withWriteTx } from '../store/index.mjs'
 import * as dao from '../store/dao.mjs'
-import { withWriteTx } from '../store/tx.mjs'
-import { wbError, CODES, warn } from './envelope.mjs'
+import { wbError, CODES, warn, faulted, nowIso } from './envelope.mjs'
 import { pushReasonWarning } from './reason.mjs'
 import { changedSummary, claimTicket, releaseTicket } from './tickets.mjs'
-import { faulted, nowIso } from './fault.mjs'
 import { relPath } from './context.mjs'
 import { assertTwoPhase } from './two-phase.mjs'
 import { checkFidelity, describeGaps, omissionNote } from './fidelity.mjs'
@@ -240,6 +238,50 @@ function reprojectFile(db, { groupId, fileRel, text, stat }) {
  * 剩下的部分（锁 → 原子写 → 库事务 → 台账）留在 commitEntry 里，因为它们的**顺序本身**就是契约。
  */
 
+/* ---------------------- 别名（I1，2026-12-03） ---------------------- */
+
+/** 别名入参归一：数组或顿号/逗号分隔的字符串；去重、去空白。 */
+function normalizeAliasInput(alias) {
+  if (alias === null || alias === undefined) return []
+  const list = Array.isArray(alias) ? alias : String(alias).split(/[、,，;；]/)
+  const out = []
+  for (const item of list) {
+    const text = String(item ?? '').trim()
+    if (text && !out.includes(text)) out.push(text)
+  }
+  return out
+}
+
+/**
+ * 别名能不能用。三条：格式合法（复用文件名规则）、不撞别人的**名字**、不撞别人的**别名**。
+ * 撞了自己原来的别名不算冲突（增量写是幂等的）。
+ */
+function assertAliasesUsable(db, { groupId, sid, entryName, aliases }) {
+  if (aliases.length === 0) return
+  if (aliases.length > 8) {
+    throw wbError(CODES.INVALID_CONTENT, `一条条目最多 8 个别名（收到 ${aliases.length} 个）。`, { hint: '挑最常用的一两个，其余写进正文。' })
+  }
+  for (const alias of aliases) {
+    if (alias === entryName) throw wbError(CODES.ALIAS_CONFLICT, `别名「${alias}」与条目名相同，没有意义。`)
+    const check = validateName(alias, { label: '别名' })
+    if (!check.ok) throw wbError(check.code, check.reason, { hint: check.example, data: { alias } })
+    const nameOwner = dao.findLiveTopByName(db, { groupId, name: alias })
+    if (nameOwner && nameOwner.sid !== sid) {
+      throw wbError(CODES.ALIAS_CONFLICT, `别名「${alias}」已经是条目「${nameOwner.name}」的名字。`, {
+        hint: '换个叫法，或先把两条合并。',
+        data: { owner: { sid: nameOwner.sid, name: nameOwner.name } },
+      })
+    }
+    const aliasOwner = dao.findAliasOwner(db, { groupId, alias, excludeSid: sid })
+    if (aliasOwner) {
+      throw wbError(CODES.ALIAS_CONFLICT, `别名「${alias}」已被另一条条目占用。`, {
+        hint: '用 wb_read 看那条是什么，再决定合并还是换个叫法。',
+        data: { ownerSid: aliasOwner.sid },
+      })
+    }
+  }
+}
+
 /** ① 目标解析：子条目不能单独写（它住在父条目的文件里）；create 撞名与 update 找不到都在这里拦。 */
 function resolveWriteTarget(db, { groupId, action, target }) {
   const row = locateTarget(db, { groupId, sid: target.sid, category: target.category, subPath: target.subPath, name: target.name })
@@ -419,7 +461,7 @@ function assertBodyStructure(context, { nextText, fileName, entryName }) {
  * 提交一次条目写入（create / update / section）。
  * @returns {{sid, displayId, rev, file, lines, warnings, created, indexStale?, draftId?}}
  */
-export function commitEntry(context, { action = 'create', target = {}, markdown, mode = 'replace', anchor = null, baseRev = null, reason, actor = {} } = {}) {
+export function commitEntry(context, { action = 'create', target = {}, markdown, mode = 'replace', anchor = null, baseRev = null, reason, actor = {}, alias = null } = {}) {
   if (!String(reason ?? '').trim()) {
     throw wbError(CODES.INVALID_CONTENT, '写操作必须带 reason（为什么改）。', { hint: '例如「补上换羽假的来历」。' })
   }
@@ -518,6 +560,12 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
 
     // ── ③ 校验（失败什么都不写）─────────────────────────────
     const parsed = assertBodyStructure(context, { nextText, fileName, entryName })
+
+    // 别名也要在**写盘前**校验：否则冲突时 txt 已落盘、库事务回滚，下次对账会把半截写收编
+    const aliasList = normalizeAliasInput(alias)
+    if (aliasList.length > 0) {
+      assertAliasesUsable(db, { groupId, sid: row?.sid ?? null, entryName, aliases: aliasList })
+    }
 
     // ── ④ 写 txt（真相此刻更新）─────────────────────────────
     ensureGroupDirsFor(context.paths, context.group) // 惰性建组目录（验收 31）
@@ -661,7 +709,25 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
       }
 
       dao.updateEntry(db, topRow.sid, { current_rev: Number(revision.rev), updated_at: nowIso() })
-      return { sid: topRow.sid, rev: Number(revision.rev) }
+
+      // 别名（I1）：**只加不删**（增量），删除走 wb_move 的 alias 动作；每次落库都记一笔台账
+      if (aliasList.length > 0) {
+        for (const item of aliasList) dao.insertAlias(db, { alias: item, groupId, sid: topRow.sid, createdAt: nowIso() })
+        appendRevision(db, {
+          action: 'alias',
+          sid: topRow.sid,
+          entry_key: topRow.entry_key,
+          group_id: groupId,
+          field: 'alias',
+          before: null,
+          after: aliasList.join('、'),
+          reason,
+          actor: actor.actor ?? 'agent',
+          session_id: actor.sessionId ?? null,
+          at: nowIso(),
+        })
+      }
+      return { sid: topRow.sid, rev: Number(revision.rev), aliases: dao.listAliases(db, { groupId, sid: topRow.sid }) }
     })
 
     if (staleAbs) {
@@ -685,6 +751,7 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
       file: relPath(context, fileAbs),
       lines: [topRow.start_line, topRow.end_line],
       warnings,
+      aliases: result.aliases ?? [],
       created: !row,
     }
   } catch (error) {
@@ -719,7 +786,7 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
 }
 
 /** 移动：改名或换分类。sid 不变；只改前缀列与文件名，不重写正文内容。 */
-export function moveEntry(context, { sid, baseRev, newName = null, category = null, subPath = null, reason, batchId = null } = {}) {
+export function moveEntry(context, { sid, baseRev, newName = null, category = null, subPath = null, reason, batchId = null, actor = null } = {}) {
   if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '移动条目必须带 reason。')
   const db = context.db
   const groupId = context.groupId
@@ -751,7 +818,7 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
   const warnings = []
   pushReasonWarning(warnings, reason)
   /* 缺口 5（2026-12-02）：改名/换分类也是"写这个文件"，同样要领票（票按文件发） */
-  const moveTicket = claimTicket({ context, fileRel: row.file, sessionId: String(context.sessionId ?? 'default'), targetName: row.name })
+  const moveTicket = claimTicket({ context, fileRel: row.file, sessionId: String(actor?.sessionId ?? context.sessionId ?? 'default'), targetName: row.name })
   if (!moveTicket.granted) {
     throw wbError(CODES.TICKET_HELD, `「${row.name}」正在被另一个 agent 写入（${moveTicket.holder?.sessionId ?? '未知会话'}）。`, {
       hint: `你已进入排队，第 ${moveTicket.queuePosition} 位。改名/换分类也要等这张票；先去处理别的文件。`,
@@ -792,7 +859,9 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
         before: `${row.category_id}/${row.name} @ ${row.file}`,
         after: `${nextCategory}/${nextName} @ ${nextRel}`,
         reason,
-        actor: 'agent',
+        actor: actor?.actor ?? 'agent',
+        session_id: actor?.sessionId ?? null,
+        origin: actor?.origin ?? 'refine',
         batch_id: batchId,
         at: nowIso(),
       })
@@ -821,7 +890,7 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
     releaseTicket({
       context,
       fileRel: row.file,
-      sessionId: String(context.sessionId ?? 'default'),
+      sessionId: String(actor?.sessionId ?? context.sessionId ?? 'default'),
       committed: moveCommitted,
       targetName: row.name,
       reason,
@@ -835,7 +904,7 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
  * 一次搬多条：共用一个 `batch_id`，台账因此能按批次回溯。
  * 单条失败**不中断**其余（进 `failed[]`）。
  */
-export function moveEntries(context, { targets = [], reason, category = null, subPath = null } = {}) {
+export function moveEntries(context, { targets = [], reason, category = null, subPath = null, actor = null } = {}) {
   if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '批量搬家必须带 reason。')
   if (!Array.isArray(targets) || targets.length === 0) {
     throw wbError(CODES.INVALID_CONTENT, '批量搬家需要 targets（至少一条）。', {
@@ -855,6 +924,7 @@ export function moveEntries(context, { targets = [], reason, category = null, su
         subPath: item?.subPath ?? subPath,
         reason,
         batchId,
+        actor,
       })
       moved.push({ sid: result.sid, rev: result.rev, file: result.file })
     } catch (error) {
@@ -862,6 +932,42 @@ export function moveEntries(context, { targets = [], reason, category = null, su
     }
   }
   return { batchId, total: targets.length, moved, failed }
+}
+
+/**
+ * 删别名（I1，2026-12-03）：别名"只加不删"指的是**写入**不删；真要收回一个叫法走这里。
+ * 与写一样进台账（action:"alias"，before=被删的别名），删完回最新别名清单。
+ */
+export function removeAliases(context, { sid = null, remove = [], reason, actor = null } = {}) {
+  if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '删别名必须带 reason。', { hint: '例如「这个叫法只在一章里用过，收回」。' })
+  const list = normalizeAliasInput(remove)
+  if (list.length === 0) throw wbError(CODES.INVALID_CONTENT, 'remove 里没有别名。', { hint: 'remove:["炽天使"]' })
+  const db = context.db
+  const groupId = context.groupId
+  const row = dao.getEntryBySidInGroup(db, sid, groupId)
+  if (!row) throw wbError(CODES.NOT_FOUND, `找不到 sid ${sid ?? '(未给)'}。`, { hint: '先 wb_search{mode:"index"} 查 sid。' })
+  const removed = []
+  withWriteTx(db, () => {
+    for (const alias of list) {
+      if (dao.deleteAlias(db, { groupId, sid: row.sid, alias })) removed.push(alias)
+    }
+    if (removed.length > 0) {
+      appendRevision(db, {
+        action: 'alias',
+        sid: row.sid,
+        entry_key: row.entry_key,
+        group_id: groupId,
+        field: 'alias',
+        before: removed.join('、'),
+        after: null,
+        reason,
+        actor: actor?.actor ?? 'agent',
+        session_id: actor?.sessionId ?? null,
+        at: nowIso(),
+      })
+    }
+  })
+  return { sid: row.sid, displayId: displayId(row), removed, aliases: dao.listAliases(db, { groupId, sid: row.sid }) }
 }
 
 /* --------------------------- W-06：合并条目 --------------------------- */
@@ -898,6 +1004,20 @@ function buildMergedMarkdown({ title, blocks, children }) {
     lines.push('AI 补充：')
     for (const line of aiLines) lines.push(line)
   }
+  /**
+   * 2026-12-03（C4）：合并要保住「未收录」与子条目的「AI 补充」。
+   *
+   * 以前这里只拼 简介/详情/用户原文 —— 子条目里的 AI 补充与未收录**静默消失**，
+   * 和"删改必须可见"的铁律直接冲突。现在按块收齐，去重后写回。
+   */
+  const omissionLines = []
+  for (const block of blocks) {
+    const text = String(block.head.omission ?? '').trim()
+    if (text) omissionLines.push(text)
+  }
+  if (omissionLines.length > 0) {
+    lines.push(`未收录：${[...new Set(omissionLines)].join('；')}`)
+  }
   for (const child of children) {
     lines.push(`## ${child.title}`, `简介：${child.summary ?? ''}`, '详情：')
     for (const line of String(child.detail ?? '').split('\n')) lines.push(line)
@@ -905,6 +1025,13 @@ function buildMergedMarkdown({ title, blocks, children }) {
     for (const line of String(child.sourceBlock ?? '').split('\n')) {
       if (line.trim()) lines.push(line.trim())
     }
+    const childAi = String(child.aiBlock ?? '').trim()
+    if (childAi) {
+      lines.push('AI 补充：')
+      for (const line of childAi.split('\n')) if (line.trim()) lines.push(line)
+    }
+    const childOmission = String(child.omission ?? '').trim()
+    if (childOmission) lines.push(`未收录：${childOmission}`)
   }
   return lines.join('\n') + '\n'
 }
@@ -915,7 +1042,7 @@ function buildMergedMarkdown({ title, blocks, children }) {
  * 语义：目标条目留存、正文与来源按字段并起来、子条目按标题去重；
  * 被合并的条目走软删（进 `.已删/`，可恢复）；台账留一条 `action:'merge'`。
  */
-export function mergeEntries(context, { target = {}, sources = [], reason, baseRev = null } = {}) {
+export function mergeEntries(context, { target = {}, sources = [], reason, baseRev = null, actor = null } = {}) {
   if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '合并必须带 reason。', { hint: '例如「两条重复，合并后删掉旧的那条」。' })
   const db = context.db
   if (!db) throw wbError(CODES.INTERNAL_ERROR, '合并需要库：请以读写模式打开工作区。')
@@ -932,12 +1059,12 @@ export function mergeEntries(context, { target = {}, sources = [], reason, baseR
    */
   // 显式租约作用域：整段合并只持一把锁，里面的 commitEntry / reconcile 会 join（不会自己和自己打架）
   return withWriteLease(path.join(context.paths.logs, '.write.lock'), () =>
-    mergeEntriesLocked(context, { target, sources, reason, baseRev }),
+    mergeEntriesLocked(context, { target, sources, reason, baseRev, actor }),
   )
 }
 
 /** mergeEntries 的持锁部分（外层保证这一整段是同一次租约）。 */
-function mergeEntriesLocked(context, { target = {}, sources = [], reason, baseRev = null } = {}) {
+function mergeEntriesLocked(context, { target = {}, sources = [], reason, baseRev = null, actor = null } = {}) {
   const db = context.db
   const groupId = context.groupId
   const targetRow = locateTarget(db, { groupId, sid: target.sid, category: target.category, subPath: target.subPath, name: target.name })
@@ -1002,6 +1129,7 @@ function mergeEntriesLocked(context, { target = {}, sources = [], reason, baseRe
     markdown,
     reason,
     baseRev,
+    actor: actor ?? { actor: 'agent', origin: 'merge' },
   })
 
   const mergedSids = []
@@ -1030,7 +1158,8 @@ function mergeEntriesLocked(context, { target = {}, sources = [], reason, baseRe
     before: sourceRows.map((row) => row.name).join('、'),
     after: targetRow.name,
     reason,
-    actor: 'merge',
+    actor: actor?.actor ?? 'merge',
+    session_id: actor?.sessionId ?? null,
     at: nowIso(),
   })
 

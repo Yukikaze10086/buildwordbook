@@ -1,7 +1,7 @@
 // 三段式定位（施工 §6.2）：sid → name+category(+subPath) → 唯一即命中 → 多命中给候选 → 没命中给 provenance。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-resolve
 
-import { normalizeCategory } from '../categories.mjs'
+import { normalizeCategory } from '../shortdoc.mjs'
 import * as dao from '../store/dao.mjs'
 import { wbError, CODES } from './envelope.mjs'
 import { displayId, parseDisplayId } from './identity.mjs'
@@ -63,20 +63,47 @@ export function resolveEntry(context, { sid = null, name = null, category = null
   if (!name) {
     return { kind: 'invalid', errors: ['需要 sid，或 name（配合 category）之一。'] }
   }
+  /**
+   * 别名（2026-12-03，I1）：别名是**组内唯一**的标识，不挂分类。
+   * 所以先按别名找一遍 —— 用别名定位不必再带 category。
+   */
+  const aliasRows = db ? dao.listEntriesByAlias(db, { groupId: context.groupId, alias: name }) : []
+  /** 不看 deleted 的别名记录：用来区分"别名指向已删条目"与"根本没这个别名"。 */
+  const aliasRecord = db ? dao.findAliasOwner(db, { groupId: context.groupId, alias: name }) : null
   if (!categoryId) {
+    if (aliasRows.length === 1) return { kind: 'hit', row: aliasRows[0], viaAlias: true }
+    if (aliasRows.length > 1) return { kind: 'ambiguous', candidates: aliasRows.map(toCandidate), viaAlias: true }
+    if (aliasRecord) {
+      const row = dao.getEntryBySid(db, aliasRecord.sid)
+      return {
+        kind: 'missing',
+        reason: row?.deleted_at ? 'deleted' : 'not-found',
+        provenance: provenanceOf(context),
+        suggest: [],
+        escalation: { level: 1, allowed: false },
+      }
+    }
     return { kind: 'invalid', errors: [`分类不合法：${category ?? '(未给)'}`, '合法分类 id 或中文名：world/世界观、geography/世界地理、species/种族与生命、organization/组织与势力、artifact/器物与技术、history/历史与事件、other/其他。'] }
   }
   const sectionPath = (subPath ?? []).filter(Boolean).join('｜')
 
   if (db) {
     const exact = dao.findTopEntry(db, { groupId: context.groupId, categoryId, sectionPath, name })
-    if (exact) return { kind: 'hit', row: exact }
+    if (exact) {
+      // 同一个词既是这条的名字、又是另一条的别名 → 两条候选，不静默取一个
+      if (aliasRows.length === 1 && aliasRows[0].sid !== exact.sid) {
+        return { kind: 'ambiguous', candidates: [exact, aliasRows[0]].map(toCandidate), viaAlias: true }
+      }
+      return { kind: 'hit', row: exact }
+    }
     // 同名字段宽松一点：跨子路径找同名（可能是同一件事写在了不同子路径）
     const loose = db
       .prepare('SELECT * FROM entries WHERE group_id=? AND category_id=? AND name=? AND parent_sid IS NULL AND deleted_at IS NULL')
       .all(context.groupId, categoryId, name)
     if (loose.length === 1) return { kind: 'hit', row: loose[0], loose: true }
     if (loose.length > 1) return { kind: 'ambiguous', candidates: loose.slice(0, MAX_CANDIDATES).map(toCandidate) }
+    if (aliasRows.length === 1) return { kind: 'hit', row: aliasRows[0], viaAlias: true }
+    if (aliasRows.length > 1) return { kind: 'ambiguous', candidates: aliasRows.map(toCandidate), viaAlias: true }
   }
 
   const suggest = nearMatches(context, name)

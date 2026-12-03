@@ -63,6 +63,33 @@ export function controlDirOf(context) {
   return abs
 }
 
+/**
+ * 纯函数版：给**拿不到 context** 的调用方用（会话绑定、面板设置）。
+ *
+ * 2026-12-03（C7）：`bindings.json` 与 `panel-settings.json` 原来只判"有没有 dataDir"，
+ * 不判位置 —— dataDir 落在工作区里时，agent 能改自己的组绑定/开关，组隔离形同虚设。
+ */
+export function assertDataDirSafe({ dataDir, roots = [], label = '控制面文件' } = {}) {
+  if (!dataDir) {
+    throw wbError(CODES.CONTROL_DIR_UNSAFE, `${label}必须有插件数据目录：缺少 dataDir。`, {
+      hint: '不允许回退到用户工作区：工作区是 workspace-write，agent 能改它。',
+    })
+  }
+  const abs = path.resolve(String(dataDir))
+  for (const root of roots) {
+    if (!root) continue
+    const base = path.resolve(String(root))
+    const prefix = base.endsWith(path.sep) ? base : base + path.sep
+    if (abs === base || abs.startsWith(prefix)) {
+      throw wbError(CODES.CONTROL_DIR_UNSAFE, `${label}的数据目录落在工作区内：${abs}`, {
+        hint: '把它移到工作区之外（profile 的插件数据目录）。',
+        data: { dataDir: abs, root: base },
+      })
+    }
+  }
+  return abs
+}
+
 /** 安全版：拿不到安全目录时返回 null（调用方决定"拒绝"还是"视为没有"）。 */
 export function safeControlFile(context, name) {
   try {

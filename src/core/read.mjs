@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseBody } from '../shortdoc.mjs'
-import { categoryById, normalizeCategory } from '../categories.mjs'
+import { categoryById, normalizeCategory } from '../shortdoc.mjs'
 import { outlineOf, sliceLines } from './outline.mjs'
 import { displayId, assertInside } from './identity.mjs'
 import { resolveOrThrow } from './resolve.mjs'
@@ -187,6 +187,8 @@ export function readEntry(context, { sid = null, name = null, category = null, s
     rev: row.current_rev,
     has_children: hasChildren,
     children_count: outline.children.length,
+    /** 别名（I1）：读的时候一并给出，"这条还叫什么"不用再查一次 */
+    aliases: context.db ? dao.listAliases(context.db, { groupId: context.groupId, sid: row.sid }) : [],
     category: { id: row.category_id, name: categoryById(row.category_id)?.name ?? row.category_id },
     provenance: {
       file: relPath(context, abs),

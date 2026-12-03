@@ -36,7 +36,7 @@ export const suite = {
   batch: 'R18',
   async run(t) {
     const { makeWorkspace } = await import('../support/workspace.mjs')
-    const { openStore } = await import('../../src/store/open.mjs')
+    const { openStore } = await import('../../src/store/index.mjs')
 
     const ws = await makeWorkspace({ name: 'concurrent-writers' })
     try {

@@ -14,7 +14,7 @@ const { deleteEntry } = await load('src/core/remove.mjs')
 const { displayId, parseDisplayId, validateName, fileNameOf } = await load('src/core/identity.mjs')
 const { reconcile, prepareForRead } = await load('src/core/reconcile.mjs')
 const { resetStore } = await load('src/store/reset.mjs')
-const { appendRevision } = await load('src/store/ledger.mjs')
+const { appendRevision } = await load('src/store/index.mjs')
 const dao = await load('src/store/dao.mjs')
 
 void pathToFileURL

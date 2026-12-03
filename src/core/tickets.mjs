@@ -34,6 +34,23 @@ export const HOLDER_TTL_MS = 5 * 60 * 1000
 export const CONFLICT_WINDOW_MS = 30 * 60 * 1000
 /** 每个文件保留最近几次写入（够做长期对比，又不至于把 json 撑大）。 */
 export const HISTORY_KEEP = 10
+/**
+ * 排队项的有效期（2026-12-03，C6）。
+ *
+ * 持有者有 TTL，排队者却没有：会话崩了/换了工作区，它的排队行会**永远**留在票簿里，
+ * 后来者的「你排第 N 位」就越排越离谱，json 也只增不减。这里给排队项同等的过期时间。
+ */
+export const WAITING_TTL_MS = 10 * 60 * 1000
+
+/** 剔掉过期排队项（当前会话自己的保留，免得刚排上就被清）。 */
+function pruneWaiting(entry, { now, sessionId = null } = {}) {
+  if (!Array.isArray(entry?.waiting)) return 0
+  const before = entry.waiting.length
+  entry.waiting = entry.waiting.filter(
+    (row) => String(row.sessionId) === String(sessionId ?? '') || now - (Date.parse(row.at ?? '') || 0) <= WAITING_TTL_MS,
+  )
+  return before - entry.waiting.length
+}
 
 /**
  * 票簿路径：**插件数据目录**（工作区之外）。
@@ -150,6 +167,9 @@ export function claimTicket({ context, fileRel, sessionId, targetName = null, no
     const entry = entryOf(store, key, { cwd: context?.cwd ?? context?.paths?.cwd, fileRel })
     if (!entry) return { granted: false, ticketId: null, queuePosition: 0, holder: null, recent: null }
 
+    // 2026-12-03（C6）：排队项也会过期，先清再算位置
+    pruneWaiting(entry, { now, sessionId })
+
     let expired = false
     if (entry.holder && !holderAlive(entry, now)) {
       entry.holder = null
@@ -225,6 +245,8 @@ export function releaseTicket({
       entry.holder = null
     }
     // 队首：标记 ready（下次它来写就直接发，不用再排）
+    // 2026-12-03（C6）：先把过期的排队行剔掉，别把"预备"发给一个早就走了的会话
+    pruneWaiting(entry, { now })
     const next = entry.waiting.find((row) => row.ready !== true) ?? null
     if (next) next.ready = true
     return { released: true, promoted: next?.sessionId ?? null, waiting: entry.waiting.length }
@@ -262,6 +284,8 @@ export function ticketStatus({ context, sessionId = null, now = Date.now() } = {
   const waiting = []
   const holders = []
   for (const [key, entry] of Object.entries(store.files ?? {})) {
+    // 2026-12-03（C6）：诊断里不展示已过期的排队项
+    pruneWaiting(entry, { now })
     const alive = holderAlive(entry, now)
     if (alive && entry.holder) {
       holders.push({
@@ -283,16 +307,4 @@ export function ticketStatus({ context, sessionId = null, now = Date.now() } = {
     }
   }
   return { holders, waiting, mine, unsafe: false }
-}
-
-/** 热冲突判决：同一设定名、窗口内、别人写的（含那次改了什么）。 */
-export function conflictOf({ context, fileRel, sessionId, targetName, contentHash = null, now = Date.now() } = {}) {
-  const key = ticketKeyOf(context, fileRel)
-  const entry = readStore(context).files?.[key] ?? null
-  const row = recentConflict(entry, { targetName, sessionId, now, contentHash })
-  if (!row) return null
-  return {
-    ...row,
-    withinMinutes: Math.max(1, Math.round((now - (Date.parse(row.at) || now)) / 60000)),
-  }
 }

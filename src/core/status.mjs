@@ -40,6 +40,8 @@ export function workspaceStatus(context) {
     hasManifest: fs.existsSync(manifestFile),
   }
   const { features } = readFeatures(context.paths.features)
+  /** I6（2026-12-03）：结构是否丢过 —— reconcile 在首次重建时把时间写进 meta。 */
+  const structureLostAt = db ? dao.getMeta(db, 'structure_lost_at') : null
 
   /**
    * 原生访问统计（2026-12-02，E1）：数 agent 用宿主原生 read/grep/pwsh 碰受管目录的次数。
@@ -94,6 +96,8 @@ export function workspaceStatus(context) {
     products,
     pipeline,
     features,
+    /** 正文可重建，结构不可：如实说结构状态（I6，2026-12-03） */
+    structure: { state: structureLostAt ? 'lost' : 'ok', lostAt: structureLostAt },
     /** 本次会话能做什么，取决于能力开关 —— 明确列出来，agent 不必试探性调用 */
     allowed: Object.entries(features).filter(([, on]) => on === true).map(([key]) => key),
     /**

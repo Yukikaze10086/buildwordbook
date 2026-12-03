@@ -3,7 +3,7 @@
 
 import { readEntry } from '../core/read.mjs'
 import { searchEntries, escalationFor, resetEscalation } from '../core/search.mjs'
-import { commitEntry, moveEntry, moveEntries, mergeEntries } from '../core/write.mjs'
+import { commitEntry, moveEntry, moveEntries, mergeEntries, removeAliases } from '../core/write.mjs'
 import { appendText } from '../core/append.mjs'
 import { deleteEntry, restoreEntry } from '../core/remove.mjs'
 import { exportWorldbook, exportMindmap, exportGraphHtml } from '../core/export.mjs'
@@ -197,10 +197,11 @@ const draft_read = (context, args) => draftRead(context, args)
 
 const move = (context, args) => {
   const action = String(args?.action ?? 'move')
+  if (action === 'alias') return removeAliases(context, args)
   if (action === 'merge') return mergeEntries(context, args)
   if (action === 'move-batch') return moveEntries(context, args)
   if (action === 'move') return moveEntry(context, args)
-  throw wbError(CODES.INVALID_CONTENT, '未知的 move 动作：' + action, { hint: '可用：move / move-batch / merge' })
+  throw wbError(CODES.INVALID_CONTENT, '未知的 move 动作：' + action, { hint: '可用：move / move-batch / merge / alias（删别名）' })
 }
 const remove = (context, args) => deleteEntry(context, args)
 const restore = (context, args) => restoreEntry(context, args)

@@ -3,11 +3,10 @@
 
 import fs from 'node:fs'
 import * as dao from '../store/dao.mjs'
-import { withWriteTx } from '../store/tx.mjs'
+import { withWriteTx } from '../store/index.mjs'
 import { resolveOrThrow } from './resolve.mjs'
 import { displayId, assertInside } from './identity.mjs'
-import { wbError, CODES } from './envelope.mjs'
-import { nowIso } from './fault.mjs'
+import { wbError, CODES, nowIso } from './envelope.mjs'
 import { reconcile } from './reconcile.mjs'
 
 export const CORE_RELATIONS = Object.freeze([

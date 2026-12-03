@@ -193,7 +193,7 @@ export const suite = {
         }, { cwd: ws.cwd, sessionId: ws.sessionId })
         t.eq(created.ok, true, '写入带 @ts 的条目')
 
-        const db = await import(new URL('../../src/store/open.mjs', import.meta.url).href)
+        const db = await import(new URL('../../src/store/index.mjs', import.meta.url).href)
         void db
         const variant = await plugin.call('wb_write', {
           action: 'variant',

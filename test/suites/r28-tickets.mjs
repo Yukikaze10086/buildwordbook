@@ -25,7 +25,7 @@ export const suite = {
   kind: 'new',
   batch: 'R28',
   async run(t) {
-    const { claimTicket, releaseTicket, ticketStatus, conflictOf, changedSummary, ticketsFileOf, HISTORY_KEEP, CONFLICT_WINDOW_MS } =
+    const { claimTicket, releaseTicket, ticketStatus, changedSummary, ticketsFileOf, HISTORY_KEEP, CONFLICT_WINDOW_MS } =
       await load('src/core/tickets.mjs')
 
     /* ── ① 票的语义（直接对票簿操作，不掺条目写入）──────────── */
@@ -102,10 +102,10 @@ export const suite = {
       t.eq(inWindow.recent.sameContent, false, '内容不同 → 标记为冲突（不是重复）')
       t.eq(inWindow.recent.diff, '+丁的新段', '冲突里带那次的行级改动')
 
-      const dup = conflictOf({ context: stub, fileRel: entryFile, sessionId: 'sess-C', targetName: '丁', contentHash: 'same', now })
+      const dup = claimTicket({ context: stub, fileRel: entryFile, sessionId: 'sess-C', targetName: '丁', contentHash: 'same', now }).recent
       t.eq(dup?.sameContent, true, '内容相同 → 标记为重复（只提示，不拦）')
 
-      const old = conflictOf({ context: stub, fileRel: entryFile, sessionId: 'sess-C', targetName: '丁', contentHash: 'x', now: now + 31 * 60 * 1000 })
+      const old = claimTicket({ context: stub, fileRel: entryFile, sessionId: 'sess-C', targetName: '丁', contentHash: 'x', now: now + 31 * 60 * 1000 }).recent
       t.eq(old, null, `超过 ${CONFLICT_WINDOW_MS / 60000} 分钟 → 一律不提示`)
 
       /* 历史只留最近 10 次 */

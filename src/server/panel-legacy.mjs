@@ -3,7 +3,7 @@ import path from 'node:path'
 import { FEATURE_ORDER } from '../core/features.mjs'
 import { RESULTS_BOOK_HTML, RESULTS_BOOK_JSON, RESULTS_EVOLUTION_MD, RESULTS_GRAPH_HTML, RESULTS_MINDMAP_HTML, RESULTS_MINDMAP_JSON } from '../workspace-layout.mjs'
 import { buildForExport, exportWorldbook } from '../core/export.mjs'
-import { categoryById } from '../categories.mjs'
+import { categoryById } from '../shortdoc.mjs'
 import { loadPanelSettings, promptLibrary } from '../panel-settings.mjs'
 import { ok } from '../core/envelope.mjs'
 import { readEntry } from '../core/read.mjs'
@@ -201,12 +201,12 @@ export function productsOf(context) {
  *
  * @returns {{ worldbook: object|null, source: 'file'|'derived'|null }}
  */
-export function worldbookOf(context) {
+export function worldbookOf(context, { prepareLevel = 'write' } = {}) {
   const files = productFilesOf(context)
   const fromFile = readJsonIfExists(files.bookJson)
   if (fromFile) return { worldbook: fromFile, source: 'file' }
   try {
-    const { built } = buildForExport(context, { title: context.config?.title ?? null })
+    const { built } = buildForExport(context, { title: context.config?.title ?? null, prepareLevel })
     return built?.worldbook ? { worldbook: built.worldbook, source: 'derived' } : { worldbook: null, source: null }
   } catch {
     return { worldbook: null, source: null }
@@ -566,7 +566,7 @@ export function shapeAction(action, data, context, body = {}, raw = '') {
  */
 export function legacyGetPayload(context, config) {
   const products = productsOf(context)
-  const { worldbook, source } = worldbookOf(context)
+  const { worldbook, source } = worldbookOf(context, { prepareLevel: 'read' })
   products.mindmap.tree = mindmapTreeOf(context, worldbook)
   const counts = products.counts
   /**

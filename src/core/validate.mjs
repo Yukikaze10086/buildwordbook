@@ -99,6 +99,32 @@ function crossGroupSameName(context) {
  *
  * 结果并进现有 `conflicts`/`workOrder`，不新增顶层字段（`wb_validate` 的返回结构不动）。
  */
+
+/**
+ * 别名体检（I1，2026-12-03）：只查两件机器能确定的事。
+ *   ① 悬空：别名指向的条目已不存在/已软删（组隔离下多组共用一份票簿时容易出这种脏行）；
+ *   ② 撞名：别名与组内另一条条目的**名字**相同 —— 定位时就成了两义。
+ * 不判"这个别名起得好不好"，那是人的事。
+ */
+function aliasHealth(context) {
+  const db = context.db
+  const conflicts = []
+  const workOrder = []
+  if (!db) return { conflicts, workOrder }
+  for (const row of dao.aliasIssues(db, { groupId: context.groupId })) {
+    if (!row.live_sid) {
+      conflicts.push({ code: 'ALIAS_DANGLING', alias: row.alias, sid: row.sid, message: `别名「${row.alias}」指向的条目已不存在（软删或旧库）` })
+      workOrder.push({ action: 'alias-cleanup', detail: `删掉悬空别名「${row.alias}」，或恢复它指向的条目` })
+      continue
+    }
+    if (row.name_owner) {
+      conflicts.push({ code: 'ALIAS_CONFLICT', alias: row.alias, name: row.entry_name, message: `别名「${row.alias}」与另一条条目的名字相同，按名定位会有歧义` })
+      workOrder.push({ action: 'alias-rename', detail: `给「${row.entry_name}」的别名「${row.alias}」换一个叫法，或合并两条` })
+    }
+  }
+  return { conflicts, workOrder }
+}
+
 function relationsHealth(context) {
   const db = context.db
   const conflicts = []
@@ -340,6 +366,11 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
   const graphHealth = relationsHealth(context)
   conflicts.push(...graphHealth.conflicts)
   workOrder.push(...graphHealth.workOrder)
+
+  // 别名体检（I1）：悬空 / 撞名
+  const aliasChecks = aliasHealth(context)
+  conflicts.push(...aliasChecks.conflicts)
+  workOrder.push(...aliasChecks.workOrder)
 
   // 保真：被引用区间里的信息点有没有出现在正文（"临床化改写"唯一可自动检测的信号）
   const fidelityTotal = { entries: 0, points: 0, missing: 0 }

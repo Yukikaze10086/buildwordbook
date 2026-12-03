@@ -156,7 +156,7 @@ export const suite = {
         t.eq(writeEntry.category, 'write', 'wb_write 归"创作"')
         t.eq(writeEntry.actions, ['create', 'update', 'section', 'append', 'variant'], '写的动作：create/update/section/append/variant')
         t.eq(moveEntry.category, 'maintain', 'wb_move 归"维护"')
-        t.eq(moveEntry.actions, ['move', 'move-batch', 'merge'], '维护的动作：move/move-batch/merge')
+        t.eq(moveEntry.actions, ['move', 'move-batch', 'merge', 'alias'], '维护的动作：move/move-batch/merge/alias（删别名）')
         t.eq(writeEntry.actions.filter((a) => moveEntry.actions.includes(a)), [], '两类 action 不重叠（写不碰结构）')
 
         // 旧名别名已在 2.2 摘除（2026-11-30）：注册表里只应有主名

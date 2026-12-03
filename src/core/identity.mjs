@@ -3,7 +3,7 @@
 
 import crypto from 'node:crypto'
 import path from 'node:path'
-import { CATEGORIES, categoryById } from '../categories.mjs'
+import { CATEGORIES, categoryById } from '../shortdoc.mjs'
 import { SEPARATOR } from '../shortdoc.mjs'
 import { wbError, CODES } from './envelope.mjs'
 import * as dao from '../store/dao.mjs'

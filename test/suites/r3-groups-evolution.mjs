@@ -8,8 +8,8 @@ const ROOT = new URL('../../', import.meta.url)
 const load = (rel) => import(new URL(rel, ROOT).href)
 
 const { createGroup, archiveGroupWithEntries } = await load('src/core/groups.mjs')
-const { bindSession } = await load('src/core/subject.mjs')
-const { openStoreCached, closeAllStores } = await load('src/store/open.mjs')
+const { bindSession } = await load('src/core/context.mjs')
+const { openStoreCached, closeAllStores } = await load('src/store/index.mjs')
 const { ensureWorkspaceLayout } = await load('src/workspace-layout.mjs')
 const dao = await load('src/store/dao.mjs')
 

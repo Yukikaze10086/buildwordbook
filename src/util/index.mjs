@@ -1,8 +1,35 @@
-// * 极简 ZIP 读取器（只读，不写）。
-// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-util-zip
+// 面板与语料层共用的小工具（2026-12-03 由 util/{format,zip,zstd-jsonl}.mjs 合并）。
+//
+// 为什么合成一个：三份都是 20–100 行、都被 1–3 个文件引用，拆着放只增加 import 跳数。
+// 设计说明见 docs/代码解析.md#src-util-format / #src-util-zip / #src-util-zstd-jsonl。
 
 import fs from 'node:fs'
 import zlib from 'node:zlib'
+/* ══════════ src/util/format.mjs ══════════ */
+// 面板里到处要用的两个小格式化函数（2026-11-30 合并）。
+//
+// 为什么单独成文件：`fmtBytes` 在 pipeline 与 panel-settings 各写了一份、`escapeCell`
+// 也各一份，且两份行为已经出现细微差异（一处带 `Number.isFinite` 守卫、一处没有）。
+// 这类"复制出去再各自长草"的 helper 是纯体积，不产生任何产品价值，收成一处。
+
+/** 字节数 → 人能读的大小；非数字统一给 `—`（表格里不留 `NaN B`）。 */
+export function fmtBytes(n) {
+  if (!Number.isFinite(Number(n))) return '—'
+  const value = Number(n)
+  if (value < 1024) return `${value} B`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${(value / 1024 / 1024).toFixed(2)} MB`
+}
+
+/** Markdown 表格单元格转义：竖线会把列切断。 */
+export function escapeCell(value) {
+  return String(value ?? '').replace(/\|/g, '\\|')
+}
+
+/* ══════════ src/util/zip.mjs ══════════ */
+// * 极简 ZIP 读取器（只读，不写）。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-util-zip
+
 
 const EOCD_SIG = 0x06054b50
 const CD_SIG = 0x02014b50
@@ -93,4 +120,51 @@ function readEntry(buf, localOffset, compressedSize, size, method, name) {
 /** 按名取一个条目（支持精确匹配与后缀匹配） */
 export function zipEntry(readZipResult, name) {
   return readZipResult.find((e) => e.name === name) ?? readZipResult.find((e) => e.name.endsWith(`/${name}`))
+}
+
+/* ══════════ src/util/zstd-jsonl.mjs ══════════ */
+// * 多帧 zstd + JSONL 读取器。
+// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-util-zstd-jsonl
+
+
+const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
+
+/**
+ * 逐帧解压一个（可能是多帧的）zstd 缓冲区。
+ * 帧魔数也可能出现在压缩载荷内部，这类候选帧解压会失败，按失败计数跳过。
+ */
+export function decodeZstdFrames(buf) {
+  const starts = []
+  let cursor = 0
+  for (;;) {
+    const at = buf.indexOf(ZSTD_MAGIC, cursor)
+    if (at < 0) break
+    starts.push(at)
+    cursor = at + 4
+  }
+  if (starts.length === 0) throw new Error('未找到 zstd 帧魔数：文件可能不是 zstd 格式')
+
+  const parts = []
+  let frames = 0
+  let skipped = 0
+  for (let i = 0; i < starts.length; i++) {
+    const end = i + 1 < starts.length ? starts[i + 1] : buf.length
+    try {
+      parts.push(zlib.zstdDecompressSync(buf.subarray(starts[i], end)))
+      frames += 1
+    } catch {
+      skipped += 1
+    }
+  }
+  if (frames === 0) throw new Error('zstd 帧全部解压失败')
+  return { text: Buffer.concat(parts).toString('utf8'), frames, skipped }
+}
+
+/** 读取 .zstd 或纯文本 JSONL，统一返回 { text, frames, skipped } */
+export function readTextAuto(path) {
+  const buf = fs.readFileSync(path)
+  if (buf.length >= 4 && buf.subarray(0, 4).equals(ZSTD_MAGIC)) {
+    return decodeZstdFrames(buf)
+  }
+  return { text: buf.toString('utf8'), frames: 0, skipped: 0 }
 }

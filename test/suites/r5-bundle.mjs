@@ -5,7 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { makeWorkspace, docText } from '../support/workspace.mjs'
+import { makeWorkspace } from '../support/workspace.mjs'
 import { buildDist } from '../../scripts/build-dist.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -67,17 +67,30 @@ export const suite = {
       }
 
       /**
-       * ③ 走一遍 handler 链：发布物里的工具**真的能被执行**。
-       * 这里不重复搭工作区（那是源码套件的活），只验证打包后
-       * "定义 → execute → 上下文 → 错误信封"整条链没断：
-       * 缺工作区时应当回**结构化**的 WORKSPACE_UNRESOLVED，而不是抛异常/返回 undefined。
+       * ③ 走一遍 handler 链：发布物里的工具**真的能写读一条**。
+       *
+       * 2026-12-03 修：以前写成 `write.execute(ctx, args, at)` —— 签名是 `execute(args, exec)`，
+       * 参数反了之后 ctx 被当参数、args 被当 exec，于是必然回 WORKSPACE_UNRESOLVED，
+       * 而断言恰好期望这个错误 → **对任何实现都成立**，"发布物能跑"从未被验证过。
        */
       const at = { agent: { session: { header: { id: ws.sessionId, cwd: ws.cwd } } } }
       const write = tools.get('wb_write')
       t.eq(typeof write.execute, 'function', '发布物的工具带 execute')
-      const attempted = await write.execute(ctx, { action: 'create', target: { category: 'species', name: '打包民' }, markdown: docText({ title: '打包民', detail: 'x' }), reason: '发布物自检' }, at)
-      t.eq(attempted?.ok, false, '执行链跑通（无工作区时不会误报成功）')
-      t.eq(attempted?.code, 'WORKSPACE_UNRESOLVED', `错误以结构化信封返回（${attempted?.code}）`)
+      const made = await write.execute(
+        {
+          action: 'create',
+          target: { category: 'species', name: '打包民' },
+          markdown: '# 打包民\n简介：发布物自检。\n详情：真的写进去了。\n',
+          reason: '发布物自检',
+        },
+        at,
+      )
+      t.eq(made?.ok, true, `发布物真的写得进去（${made?.ok === true ? 'ok' : made?.code}）`)
+      t.ok(Boolean(made?.data?.sid), '写回执带 sid')
+      const read = tools.get('wb_read')
+      const back = await read.execute({ detail: 'full', name: '打包民', category: 'species' }, at)
+      t.eq(back?.ok, true, '发布物读得回来')
+      t.includes(String(back?.data?.markdown ?? ''), '真的写进去了', '读回的是刚写的正文')
     } finally {
       ws.cleanup()
     }

@@ -11,7 +11,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { readTextAuto } from '../util/zstd-jsonl.mjs'
+import { readTextAuto } from '../util/index.mjs'
 
 /**
  * 超过这么多次「原生工具命中受管目录」就告警。

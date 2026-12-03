@@ -49,11 +49,60 @@ export const suite = {
     t.includes(src, "ev.key === 'Enter'", '回车跳到下一处')
 
     // ④ 四个子页面里的"打开文件/文件夹"已移除（其它页面不受影响）
+    /**
+     * 2026-12-03：旧实现用 `src.indexOf('const ', start+10)` 截断 —— 面板里的每个 pane 都有内联
+     * `const xxx = ...`，于是块被截在开头几十行，`includes('void openFile(')` **永远为假**，
+     * 三条"已移除"断言全是恒真。现在按括号配平取完整的 h(...) 调用。
+     */
     const paneBlock = (marker) => {
       const start = src.indexOf(`const ${marker} = h(`)
       if (start < 0) return ''
-      const nextPane = src.indexOf('const ', start + 10)
-      return src.slice(start, nextPane > 0 ? nextPane : src.length)
+      const open = src.indexOf('(', start)
+      let depth = 0
+      let inString = null
+      let inLine = false
+      let inBlock = false
+      for (let i = open; i < src.length; i += 1) {
+        const ch = src[i]
+        const prev = src[i - 1]
+        if (inLine) {
+          if (ch === '\n') inLine = false
+          continue
+        }
+        if (inBlock) {
+          if (ch === '/' && prev === '*') {
+            inBlock = false
+            i += 1
+          }
+          continue
+        }
+        if (inString) {
+          if (ch === '\\') {
+            i += 1
+            continue
+          }
+          if (ch === inString) inString = null
+          continue
+        }
+        if (ch === '/' && src[i + 1] === '/') {
+          inLine = true
+          continue
+        }
+        if (ch === '/' && src[i + 1] === '*') {
+          inBlock = true
+          continue
+        }
+        if (ch === "'" || ch === '"' || ch === '`') {
+          inString = ch
+          continue
+        }
+        if (ch === '(') depth += 1
+        else if (ch === ')') {
+          depth -= 1
+          if (depth === 0) return src.slice(start, i + 1)
+        }
+      }
+      return ''
     }
     for (const [marker, label] of [
       ['bookPane', '世界书'],

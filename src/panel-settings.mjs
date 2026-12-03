@@ -4,16 +4,14 @@
 
 import { fileURLToPath } from 'node:url'
 import { writeFeatures } from './core/features.mjs'
+import { assertDataDirSafe } from './core/control-plane.mjs'
 import { looksLikeLocator, parseBody, parseLocator } from './shortdoc.mjs'
 import { estimateTokens } from './estimate.mjs'
 import { createHash } from 'node:crypto'
-import { detectMode, readTextFile } from './adapters/text-export.mjs'
-import { readTextAuto } from './util/zstd-jsonl.mjs'
-import { readZip } from './util/zip.mjs'
-import { extractDocxText } from './adapters/docx.mjs'
+import { detectMode, extractDocxText, readTextFile } from './adapters/index.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fmtBytes, escapeCell } from './util/format.mjs'
+import { escapeCell, fmtBytes, readTextAuto, readZip } from './util/index.mjs'
 import { BEIJING_OFFSET_HOURS, DEFAULT_HOLIDAYS, DEFAULT_OFFPEAK_WINDOW, DEFAULT_PEAK_WINDOWS, PANEL_STATE_LABEL, STATE_LABEL, WEEKDAY_LABEL, assertConsistent, beijingIso, describeOffpeakAt, formatDuration, inWindows, isPeak, nextOffpeakStart, nextPeakChangeAt, offpeakCountdown, offpeakStatus, parseHolidays, parseWindowPart, parseWindows, statusForPanel, toBeijing } from './panel/offpeak.mjs'
 
 /* ═══════════ 合并自 settings.mjs ═══════════ */
@@ -162,7 +160,13 @@ function setSettingsStore(file) {
 }
 
 function settingsPath(paths) {
-  if (SETTINGS_STORE) return SETTINGS_STORE
+  if (SETTINGS_STORE) {
+    // C7（2026-12-03）：设置文件同样不能落在工作区 —— 里面有开关，还会联动写 features.json
+    if (paths?.cwd) {
+      assertDataDirSafe({ dataDir: path.dirname(SETTINGS_STORE), roots: [paths.cwd], label: '面板设置（panel-settings.json）' })
+    }
+    return SETTINGS_STORE
+  }
   return path.join(paths.logs, SETTINGS_FILE)
 }
 

@@ -14,7 +14,7 @@ import { bootPlugin } from '../support/plugin.mjs'
 const ROOT = new URL('../../', import.meta.url)
 const load = (rel) => import(new URL(rel, ROOT).href)
 
-const { openStoreCached, closeAllStores } = await load('src/store/open.mjs')
+const { openStoreCached, closeAllStores } = await load('src/store/index.mjs')
 const { createContext } = await load('src/core/context.mjs')
 const dao = await load('src/store/dao.mjs')
 const { writeShareSession, findSplitFiles } = await load('src/share-split.mjs')

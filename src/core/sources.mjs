@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { buildRoleResolver } from '../shortdoc.mjs'
-import { extractDocxText } from '../adapters/docx.mjs'
+import { extractDocxText } from '../adapters/index.mjs'
 import { wbError, CODES } from './envelope.mjs'
 
 export const MANIFEST_FILE = '来源清单.json'

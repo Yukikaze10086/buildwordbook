@@ -4,7 +4,8 @@
 // 覆盖：扫描 → 确认 → 三种任务书（轻量/全量/增量）→ 写条目 → 导出（书/导图/图谱）
 //      → 校验 → 多写门禁（不带 baseRev 必须冲突）→ 分享拆解产物的角色判层。
 //
-// 语料来源：`世界书工作区/大肥鱼仓库/投递`（存在才跑；不存在则 skip，保证可移植）。
+// 语料来源：`test/fixtures/corpus`（**仓库内夹具**）。2026-12-03 从仓库外的「世界书工作区」改过来 ——
+// 依赖本机目录的测试换机就变成 0 条并静默 skip，等于没测。
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -12,11 +13,11 @@ import { makeWorkspace } from '../support/workspace.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..', '..')
-const CORPUS_DIR = path.resolve(ROOT, '..', '..', '..', '世界书工作区', '大肥鱼仓库', '投递')
+const CORPUS_DIR = path.join(ROOT, 'test', 'fixtures', 'corpus')
 const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href)
 
 const pickCorpus = () => {
-  if (!fs.existsSync(CORPUS_DIR)) return []
+  if (!fs.existsSync(CORPUS_DIR)) throw new Error(`语料夹具目录不存在：${CORPUS_DIR}（夹具必须进仓库）`)
   const files = fs
     .readdirSync(CORPUS_DIR, { withFileTypes: true })
     .filter((entry) => entry.isFile() && /\.(txt|md)$/i.test(entry.name))
@@ -43,10 +44,7 @@ export const suite = {
   batch: 'R7',
   async run(t) {
     const corpus = pickCorpus()
-    if (corpus.length === 0) {
-      t.skip(`找不到真实语料目录：${CORPUS_DIR}`)
-      return
-    }
+    t.ok(corpus.length >= 2, `语料夹具有 ${corpus.length} 份文件`)
 
     const ws = await makeWorkspace({ name: 'corpus-pipeline' })
     try {
@@ -106,7 +104,8 @@ export const suite = {
       }
 
       // ⑤ 写条目（引用**用户侧**来源：分享拆解的 AI 侧文件不能进「用户原文」）
-      const userSide = corpus.map((file) => file.name).find((name) => !/附件/.test(name)) ?? corpus[0].name
+      // 2026-12-03：夹具里最小的文件是控制文件 `说明.md`（扫描按设计跳过），所以这里只挑 `.txt` 且非「附件」。
+      const userSide = corpus.map((file) => file.name).find((name) => /\.txt$/i.test(name) && !/附件/.test(name)) ?? corpus[0].name
       const written = commitEntry(ctx, {
         action: 'create',
         target: { category: 'world', name: '真实语文测试条目' },

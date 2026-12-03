@@ -11,7 +11,7 @@ import fs from 'node:fs'
 /**
  * @returns {{sid, rev, lines, resumeFrom?}}
  */
-export function appendText(context, { sid = null, name = null, category = null, subPath = null, markdown_text, markdown, anchor = null, baseRev = null, reason } = {}) {
+export function appendText(context, { sid = null, name = null, category = null, subPath = null, markdown_text, markdown, anchor = null, baseRev = null, reason, actor = null } = {}) {
   // `markdown_text` 是 2.0/wb_append 的旧名；`markdown` 是 2.1 主名（wb_write{action:"append"} 的 schema 只声明了它）。
   // 两个都收：schema 声明的那个必须能跑通，否则"照 schema 调用必失败"。
   const body = String(markdown_text ?? markdown ?? '')
@@ -70,7 +70,7 @@ export function appendText(context, { sid = null, name = null, category = null, 
     mode: 'replace',
     baseRev: baseRev ?? row.current_rev,
     reason,
-    actor: { actor: 'agent', origin: 'refine' },
+    actor: { actor: 'agent', origin: 'refine', ...(actor ?? {}) },
   })
   return { ...result, appendedAt: insertAt + 1, anchor: target.title }
 }

@@ -16,14 +16,14 @@ import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 
 import { layoutPaths, STORE_FILE_NAME, WORKBENCH_DIR_NAME } from '../src/workspace-layout.mjs'
-import { openStore, closeStore } from '../src/store/open.mjs'
+import { openStore, closeStore } from '../src/store/index.mjs'
 import { ensureSchema, SCHEMA_VERSION } from '../src/store/schema.mjs'
 import * as dao from '../src/store/dao.mjs'
 import { entryKeyOf, displayId } from '../src/core/identity.mjs'
 import { indexFile } from '../src/core/reconcile.mjs'
 import { outlineOf, sliceLines } from '../src/core/outline.mjs'
 import { parseFileName } from '../src/shortdoc.mjs'
-import { CATEGORIES } from '../src/categories.mjs'
+import { CATEGORIES } from '../src/shortdoc.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 void HERE

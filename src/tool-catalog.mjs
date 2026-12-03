@@ -37,8 +37,8 @@ export const TOOL_CATALOG = Object.freeze([
     desc: '写终稿（只写 txt 内容）：action=create/update/section 写正文（第一行必须「# 条目名」）、append 分片追加（≤2000 字）、variant 记并行想法。既有条目必须带 baseRev，reason 必填。改名/搬组/合并请用 wb_move。' },
 
   /* ── 3. 维护（库与文件的结构/生命周期） ── */
-  { tool: 'wb_move', category: 'maintain', actions: ['move', 'move-batch', 'merge'], feature: 'write', summary: '改名换分类 / 批量搬家 / 合并重复',
-    desc: '维护库结构：action=move 改名或换分类（sid 不变）、move-batch 批量搬家（一个 batch_id）、merge 两条重复合并成一条（源条目软删）。这些都是库操作，不改正文内容。' },
+  { tool: 'wb_move', category: 'maintain', actions: ['move', 'move-batch', 'merge', 'alias'], feature: 'write', summary: '改名换分类 / 批量搬家 / 合并重复 / 删别名',
+    desc: '维护库结构：action=move 改名或换分类（sid 不变）、move-batch 批量搬家（一个 batch_id）、merge 两条重复合并成一条（源条目软删）、alias 删除别名（remove:[]）。这些都是库操作，不改正文内容。' },
   { tool: 'wb_delete', category: 'maintain', actions: null, feature: 'delete', summary: '软删除：进回收站，可恢复',
     desc: '软删一条设定（文件进 回收站/，可 wb_restore 恢复）。有子条目时要 force:true 连带删；reason 必填。' },
   { tool: 'wb_restore', category: 'maintain', actions: null, feature: 'write', summary: '数据复原：从回收站恢复条目',

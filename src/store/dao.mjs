@@ -3,11 +3,6 @@
 
 import { wbError, CODES } from '../core/envelope.mjs'
 
-const nowOf = (db) => {
-  const row = db.prepare('SELECT value FROM meta WHERE key=?').get('last_touch')
-  return row?.value ?? null
-}
-
 /* ------------------------------ meta ------------------------------ */
 
 export function getMeta(db, key) {
@@ -398,6 +393,64 @@ export function setVariantStatus(db, id, status) {
   return db.prepare('SELECT * FROM variants WHERE id=?').get(id) ?? null
 }
 
+/* ------------------------------ aliases（2026-12-03，I1） ------------------------------ */
+
+/** 组内别名 → 存活的条目（软删的不返回：删了条目，别名就不该再命中）。 */
+export function listEntriesByAlias(db, { groupId, alias }) {
+  return db
+    .prepare(
+      `SELECT e.* FROM aliases a
+       JOIN entries e ON e.sid=a.sid AND e.deleted_at IS NULL
+       WHERE a.group_id=? AND a.alias=?`,
+    )
+    .all(groupId, alias)
+}
+
+/** 某条目的别名清单（读回执与校验共用）。 */
+export function listAliases(db, { groupId, sid = null }) {
+  const rows = sid
+    ? db.prepare('SELECT alias FROM aliases WHERE group_id=? AND sid=? ORDER BY alias').all(groupId, sid)
+    : db.prepare('SELECT alias FROM aliases WHERE group_id=? ORDER BY alias').all(groupId)
+  return rows.map((row) => row.alias)
+}
+
+export function insertAlias(db, { alias, groupId, sid, createdAt }) {
+  db.prepare('INSERT OR IGNORE INTO aliases(alias,group_id,sid,created_at) VALUES (?,?,?,?)').run(alias, groupId, sid, createdAt)
+  return alias
+}
+
+export function deleteAlias(db, { groupId, sid, alias }) {
+  return db.prepare('DELETE FROM aliases WHERE group_id=? AND sid=? AND alias=?').run(groupId, sid, alias).changes
+}
+
+/** 别名被谁占着（排除自己，供"只加不删"的增量写用）。 */
+export function findAliasOwner(db, { groupId, alias, excludeSid = null }) {
+  const row = excludeSid
+    ? db.prepare('SELECT * FROM aliases WHERE group_id=? AND alias=? AND sid<>?').get(groupId, alias, excludeSid)
+    : db.prepare('SELECT * FROM aliases WHERE group_id=? AND alias=?').get(groupId, alias)
+  return row ?? null
+}
+
+/** 组内**顶层存活条目**按名字（不分类别），用于"别名不能撞别人的名字"。 */
+export function findLiveTopByName(db, { groupId, name }) {
+  return db
+    .prepare('SELECT * FROM entries WHERE group_id=? AND name=? AND parent_sid IS NULL AND deleted_at IS NULL LIMIT 1')
+    .get(groupId, name) ?? null
+}
+
+/** 别名体检：悬空（条目没了）+ 与他人重名（供 wb_validate）。 */
+export function aliasIssues(db, { groupId }) {
+  return db
+    .prepare(
+      `SELECT a.alias AS alias, a.sid AS sid,
+              e.sid AS live_sid, e.name AS entry_name,
+              (SELECT x.sid FROM entries x WHERE x.group_id=a.group_id AND x.name=a.alias AND x.deleted_at IS NULL AND x.parent_sid IS NULL AND x.sid<>a.sid LIMIT 1) AS name_owner
+       FROM aliases a LEFT JOIN entries e ON e.sid=a.sid AND e.deleted_at IS NULL
+       WHERE a.group_id=?`,
+    )
+    .all(groupId)
+}
+
 /* ------------------------------ source_events ------------------------------ */
 
 export function insertSourceEvent(db, e) {
@@ -570,4 +623,3 @@ export function purgeOtherGroups(db, { groupId }) {
 export function countLiveEntries(db) {
   return Number(db.prepare('SELECT COUNT(*) AS n FROM entries WHERE deleted_at IS NULL').get()?.n ?? 0)
 }
-export { nowOf }

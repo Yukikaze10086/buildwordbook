@@ -23,20 +23,18 @@ const SUITE_DIR = path.join(HERE, 'suites')
 const RESULTS_FILE = path.join(ROOT, 'test-results.json')
 
 /**
- * 先删旧的 test-results.json（2026-11-27 加的护栏）。
+ * 删旧 test-results.json 的护栏（2026-11-27）挪到了 main() 里、`--list` 分支之后。
  *
  * 教训：runner 在 loadSuites 阶段崩溃（比如某个模块 import 时 ReferenceError）时，
  * 上一次成功的结果文件会留在原地 —— `cat test-results.json` 看到的是一份**假绿**。
- * 这次就是这么被骗了一轮：拆文件后 panel-legacy 缺一个 import，连跑三次都显示 31/31 全绿。
- * 删掉之后，崩溃就等于"没有结果文件"，任何消费方都必须自己判断。
+ * 2026-12-03 修：以前在模块顶层删，导致 `node test/run.mjs --list`（只看清单）也会把上一轮结果删掉。
  */
-fs.rmSync(RESULTS_FILE, { force: true })
 
 const VALID_LAYERS = new Set(['port', 'core', 'store', 'tools', 'panel', 'infra'])
 const VALID_KINDS = new Set(['ported', 'rewritten', 'new', 'retire'])
 
 function parseArgs(argv) {
-  const args = { batch: null, suite: null, list: false, quiet: false, bail: false }
+  const args = { batch: null, suite: null, list: false, quiet: false, bail: false, strict: false }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--batch') args.batch = argv[++i]
@@ -44,6 +42,7 @@ function parseArgs(argv) {
     else if (arg === '--list') args.list = true
     else if (arg === '--quiet') args.quiet = true
     else if (arg === '--bail') args.bail = true
+    else if (arg === '--strict') args.strict = true
     else if (arg.startsWith('-')) throw new Error(`未知参数：${arg}`)
   }
   return args
@@ -99,6 +98,9 @@ async function main() {
     return 3
   }
 
+  // 只跑 --list / 空跑时不动旧结果；真要跑全量了才删（见文件头说明）
+  fs.rmSync(RESULTS_FILE, { force: true })
+
   const startedAt = Date.now()
   const records = []
   let failedSuites = 0
@@ -153,7 +155,10 @@ async function main() {
     suites: records.length,
     passed: records.filter((r) => r.status === 'pass').length,
     failed: failedSuites,
-    skipped: skippedSuites,
+    /** 有断言被跳过的套件数（与"整个套件被跳过"分开） */
+    skippedSuites,
+    /** 被跳过的**断言**总数：跳过不是通过，必须看得见（2026-12-03 修） */
+    skipped: records.reduce((sum, r) => sum + r.skip, 0),
     assertions: records.reduce((sum, r) => sum + r.pass + r.fail, 0),
     durationMs: Date.now() - startedAt,
   }
@@ -163,6 +168,9 @@ async function main() {
 
   console.log('')
   console.log(`${totals.passed}/${totals.suites} 套件通过，${totals.assertions} 条断言，${totals.durationMs}ms`)
+  if (totals.skipped > 0) {
+    console.log(`⚠ ${totals.skipped} 条断言被跳过（${totals.skippedSuites} 个套件）：跳过不是通过，--strict 会把它当失败`)
+  }
   /**
    * 把**非通过**的套件名字直接打出来（2026-11-27）。
    * 教训：`error`（异常中断）与 `fail`（断言失败）是两种状态，只看 "fail>0" 会得到假绿 ——
@@ -175,6 +183,7 @@ async function main() {
   }
   console.log(`结果已写入 ${path.relative(ROOT, RESULTS_FILE)}`)
   if (failedSuites > 0) return 1
+  if (args.strict && totals.skipped > 0) return 1
   return 0
 }
 

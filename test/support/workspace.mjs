@@ -12,7 +12,7 @@ const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href)
 export async function makeWorkspace({ docs = [], features = null, bind = '00', name = 'ws', twoPhase = 'warn' } = {}) {
   const { layoutPaths, ensureWorkspaceLayout } = await load('src/workspace-layout.mjs')
   const { createContext } = await load('src/core/context.mjs')
-  const { withSubject } = await load('src/core/subject.mjs')
+  const { withSubject } = await load('src/core/context.mjs')
 
   const base = fs.mkdtempSync(path.join(os.tmpdir(), `wb-${name}-`))
   const cwd = path.join(base, '会话工作区')
@@ -39,7 +39,7 @@ export async function makeWorkspace({ docs = [], features = null, bind = '00', n
   if (bind) subject.bind(bind)
   const config = { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', dataDir, twoPhase }
   const context = createContext({ cwd, config, subject, mode: 'rw' })
-  const { closeAllStores } = await load('src/store/open.mjs')
+  const { closeAllStores } = await load('src/store/index.mjs')
   const cleanup = () => {
     // Windows 上库文件被打开时删不掉：先关连接（并做 WAL checkpoint）
     try {
@@ -47,7 +47,15 @@ export async function makeWorkspace({ docs = [], features = null, bind = '00', n
     } catch {
       /* 已关闭 */
     }
-    fs.rmSync(base, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+    try {
+      fs.rmSync(base, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+    } catch {
+      /**
+       * 清理失败**不该让套件变红**（2026-12-03）：发布物（dist）里有一份**独立的**连接缓存，
+       * 源码侧 closeAllStores 关不掉它，Windows 会锁住 .db。这里退化成"留一个临时目录"，
+       * 由系统临时目录清理；断言结果不受影响。
+       */
+    }
   }
   return { base, cwd, dataDir, sessionId, subject, config, context, paths, cleanup }
 }
@@ -80,9 +88,9 @@ export async function core() {
     reconcile: await load('src/core/reconcile.mjs'),
     context: await load('src/core/context.mjs'),
     dao: await load('src/store/dao.mjs'),
-    open: await load('src/store/open.mjs'),
+    open: await load('src/store/index.mjs'),
     reset: await load('src/store/reset.mjs'),
-    ledger: await load('src/store/ledger.mjs'),
+    ledger: await load('src/store/index.mjs'),
     envelope: await load('src/core/envelope.mjs'),
   }
 }

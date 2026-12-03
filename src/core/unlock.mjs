@@ -18,6 +18,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { acquireLock } from './lock.mjs'
 import { safeControlFile } from './control-plane.mjs'
 
 export const UNLOCK_FILE = 'unlock.json'
@@ -105,6 +106,26 @@ function writeStore(context, store) {
   fs.renameSync(tmp, file)
 }
 
+/**
+ * 钥匙簿的读-改-写也要跨进程互斥（2026-12-03，C6）。
+ *
+ * 票簿一直有锁，钥匙簿以前没有：两个会话同时失败/解锁时，后写的会覆盖先写的计数，
+ * 「连续 2 次失败」就可能永远到不了。锁文件与 unlock.json 同目录。
+ */
+function mutateStore(context, fn) {
+  const file = storeFile(context)
+  if (!file) return fn({ version: 1, subjects: {} })
+  const lock = acquireLock({ lockFile: `${file}.lock` })
+  try {
+    const store = readStore(context)
+    const result = fn(store)
+    writeStore(context, store)
+    return result
+  } finally {
+    lock.release()
+  }
+}
+
 function counterOf(store, subject) {
   const current = store.subjects[subject]
   if (!current || typeof current !== 'object') return { failures: [], key: null }
@@ -150,23 +171,23 @@ export function noteLookupFailure(context, { tool = '', action = null, error = n
   if (!isLookupCall(tool, action)) return { counted: false, count: 0, issued: null }
   const code = String(error?.code ?? error?.name ?? '')
   if (!LOOKUP_FAILURE_CODES.has(code)) return { counted: false, count: 0, issued: null }
-  const subject = subjectKeyOf(context)
-  const store = readStore(context)
-  const { failures, key } = counterOf(store, subject)
-  const next = [...failures, { at: new Date().toISOString(), tool, code, message: String(error?.message ?? '').slice(0, 200) }].slice(-5)
-  let issued = key
-  if (next.length >= FAILURES_BEFORE_KEY && !activeUnlock(context)) {
-    issued = {
-      key: crypto.randomBytes(9).toString('hex'),
-      at: new Date().toISOString(),
-      ttl: KEY_TTL_MS,
-      why: `连续 ${next.length} 次传参查询失败：${describeFailures(next)}`,
-      usage: [],
+  return mutateStore(context, (store) => {
+    const subject = subjectKeyOf(context)
+    const { failures, key } = counterOf(store, subject)
+    const next = [...failures, { at: new Date().toISOString(), tool, code, message: String(error?.message ?? '').slice(0, 200) }].slice(-5)
+    let issued = key
+    if (next.length >= FAILURES_BEFORE_KEY && !activeUnlock(context)) {
+      issued = {
+        key: crypto.randomBytes(9).toString('hex'),
+        at: new Date().toISOString(),
+        ttl: KEY_TTL_MS,
+        why: `连续 ${next.length} 次传参查询失败：${describeFailures(next)}`,
+        usage: [],
+      }
     }
-  }
-  store.subjects[subject] = { failures: next, key: issued }
-  writeStore(context, store)
-  return { counted: true, count: next.length, issued: issued && issued.key !== key?.key ? issued : null }
+    store.subjects[subject] = { failures: next, key: issued }
+    return { counted: true, count: next.length, issued: issued && issued.key !== key?.key ? issued : null }
+  })
 }
 
 /**
@@ -176,25 +197,29 @@ export function noteLookupFailure(context, { tool = '', action = null, error = n
  * 「这把钥匙发出去之后，agent 到底读了什么」。留痕要留在盘上。
  */
 export function noteUnlockUsed(context, { tool = '' } = {}) {
-  const subject = subjectKeyOf(context)
-  const store = readStore(context)
-  const current = store.subjects[subject]
-  if (!current || !current.key) return { recorded: false, count: 0 }
-  const usage = [...(Array.isArray(current.key.usage) ? current.key.usage : []), { at: new Date().toISOString(), tool: String(tool ?? '') }].slice(-USAGE_CAP)
-  store.subjects[subject] = { failures: current.failures ?? [], key: { ...current.key, usage } }
-  writeStore(context, store)
-  return { recorded: true, count: usage.length }
+  return mutateStore(context, (store) => {
+    const subject = subjectKeyOf(context)
+    const current = store.subjects[subject]
+    if (!current || !current.key) return { recorded: false, count: 0 }
+    const usage = [...(Array.isArray(current.key.usage) ? current.key.usage : []), { at: new Date().toISOString(), tool: String(tool ?? '') }].slice(-USAGE_CAP)
+    store.subjects[subject] = { failures: current.failures ?? [], key: { ...current.key, usage } }
+    return { recorded: true, count: usage.length }
+  })
 }
 
 /** 传参查询成功 → 清零（它已经会用结构化入口了）。 */
 export function noteStructuredSuccess(context) {
-  const subject = subjectKeyOf(context)
-  const store = readStore(context)
-  const current = store.subjects[subject]
-  if (!current) return
-  if (!Array.isArray(current.failures) || current.failures.length === 0) return
-  store.subjects[subject] = { failures: [], key: current.key ?? null }
-  writeStore(context, store)
+  // 快路径：没有失败记录就什么都不做 —— 这是**每次成功调用**都会走的路，不能每次都开锁
+  const quick = readStore(context).subjects?.[subjectKeyOf(context)]
+  if (!quick || !Array.isArray(quick.failures) || quick.failures.length === 0) return undefined
+  return mutateStore(context, (store) => {
+    const subject = subjectKeyOf(context)
+    const current = store.subjects[subject]
+    if (!current) return undefined
+    if (!Array.isArray(current.failures) || current.failures.length === 0) return undefined
+    store.subjects[subject] = { failures: [], key: current.key ?? null }
+    return { cleared: true }
+  })
 }
 
 /** 给回执用的状态摘要（不含密钥原文以外的任何东西）。 */

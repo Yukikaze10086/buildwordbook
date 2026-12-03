@@ -8,9 +8,8 @@ import { outlineOf } from './outline.mjs'
 import { entryKeyOf, newSid, ensureCategoryCode, ensureFileCode, contentHash } from './identity.mjs'
 import { acquireLock } from './lock.mjs'
 import * as dao from '../store/dao.mjs'
-import { withWriteTx } from '../store/tx.mjs'
-import { wbError, CODES, warn } from './envelope.mjs'
-import { nowIso } from './fault.mjs'
+import { withWriteTx } from '../store/index.mjs'
+import { wbError, CODES, warn, nowIso } from './envelope.mjs'
 
 const DOC_EXT = /\.(txt|md|markdown)$/i
 
@@ -316,6 +315,22 @@ export function reconcile(context, { level = 'read', maxFiles = 400 } = {}) {
     partial = total > processed
     if (partial) {
       warnings.push(warn('PARTIAL_SCOPE', `这次只对账了 ${processed}/${total} 处（单次上限 ${maxFiles}），剩余 ${total - processed} 处下次读/写再补。`))
+    }
+    /**
+     * I6（2026-12-03）：库是**这次刚建的**（`storeExists === false`）却收编到条目 —— 结构已经丢过。
+     *
+     * 正文可以重建，别名/关系/时间线/台账不能。这条记录必须落库：只放在当次回执里的话，
+     * 用户刷新一次就再也看不见了。
+     */
+    if (context.storeExists === false && changed.some((item) => item.created)) {
+      dao.setMeta(db, 'structure_lost_at', nowIso())
+      warnings.push(
+        warn(
+          'STRUCTURE_LOST',
+          '索引库是新建的：正文已从 txt 重建，但**别名 / 关系 / 时间线 / 台账已随旧库丢失**。' +
+            '有结构快照时可从 成品库/_store 恢复；没有就只能重建结构。',
+        ),
+      )
     }
     // 只有"全部对完"才记 last_reconcile —— 半截进度不能当成已对账
     if (changed.length > 0 && !partial) dao.setMeta(db, 'last_reconcile', nowIso())

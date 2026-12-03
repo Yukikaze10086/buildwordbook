@@ -259,14 +259,18 @@ function normalizeConfig(ctx, raw = {}) {
   const config = { ...DEFAULT_CONFIG }
   for (const key of ['repoDir', 'studioDir', 'title']) {
     if (typeof raw?.[key] === 'string' && raw[key].trim()) config[key] = raw[key].trim()
-  // 两段式：工具层默认强制（人走面板仍可放行）
-  if (typeof raw?.twoPhase === 'string' || typeof raw?.twoPhase === 'boolean') config.twoPhase = raw.twoPhase
   }
+  /**
+   * 两段式：工具层默认强制（人走面板仍可放行）。
+   * 2026-12-03（C5）：这行原来缩进在 for 循环里（行为恰好无害，但读的人会被带偏），
+   * 且 `unknown` 白名单漏了 `twoPhase` —— 合法配置生效的同时日志却说"忽略不认识的配置项"。
+   */
+  if (typeof raw?.twoPhase === 'string' || typeof raw?.twoPhase === 'boolean') config.twoPhase = raw.twoPhase
   config.dataDir = resolveDataDir(ctx, raw ?? {})
   // 面板要把版本号显示在页签上，而版本只有 package.json 里有 —— 面板通道拿不到
   // `ctx.plugin.dir`，所以这里把包目录一起带给它（panel-api 的 versionOf() 会现读）。
   config.packageDir = HERE
-  const unknown = Object.keys(raw ?? {}).filter((key) => !['repoDir', 'studioDir', 'title', 'dataDir'].includes(key))
+  const unknown = Object.keys(raw ?? {}).filter((key) => !['repoDir', 'studioDir', 'title', 'dataDir', 'twoPhase'].includes(key))
   if (unknown.length > 0) logLine(ctx, 'warn', `[worldbook] 忽略不认识的配置项：${unknown.join(', ')}`)
   return config
 }
@@ -451,8 +455,7 @@ function schemaOf(tool) {
 /** 新名工具（主名）+ 旧名别名，统一从这里生成注册项。 */
 function buildDefinitions() {
   const out = []
-  const featureOf = new Map(TOOL_CATALOG.map((entry) => [entry.tool, entry.feature]))
-  for (const entry of TOOL_CATALOG) {
+    for (const entry of TOOL_CATALOG) {
     out.push({
       tool: entry.tool,
       description: entry.desc,

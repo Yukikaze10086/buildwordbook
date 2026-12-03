@@ -44,7 +44,16 @@
     "常见问题.md",
     "CHANGELOG.md",
     "安装说明.md",
-    "LICENSE"
+    "LICENSE",
+    "!src/**/*.bak-*",
+    "!src/**/*.tmp-*",
+    "!**/*.log",
+    "!docs/代码解析.md",
+    "!docs/守卫总表.md",
+    "!docs/排查对照.md",
+    "!docs/WB-工具设计.zh.md",
+    "!scripts/build-dist.mjs",
+    "!scripts/check-syntax.mjs"
   ],
   "keywords": [
     "dsh",

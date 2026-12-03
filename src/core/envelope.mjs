@@ -33,6 +33,10 @@ export const CODES = Object.freeze({
   NO_TIMESTAMP_SOURCE: 'NO_TIMESTAMP_SOURCE',
   PARTIAL_SCOPE: 'PARTIAL_SCOPE',
   SCHEMA_TOO_OLD: 'SCHEMA_TOO_OLD',
+  /** 库来自更新的插件版本：必须拒绝，不能半读半写（I8，2026-12-03）。 */
+  SCHEMA_TOO_NEW: 'SCHEMA_TOO_NEW',
+  /** 别名与别的条目名/别名撞了（I1，2026-12-03）。 */
+  ALIAS_CONFLICT: 'ALIAS_CONFLICT',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 })
 
@@ -71,6 +75,13 @@ export const WARNING_CODES = Object.freeze({
   FEATURES_BROKEN: 'FEATURES_BROKEN',
   // 扫描范围
   PARTIAL_SCOPE: 'PARTIAL_SCOPE',
+  /**
+   * 2026-12-03（I6）：库是**新建的**、而盘上本来就有条目 —— 说明结构（别名/关系/时间线/台账）丢过。
+   * 「删库不丢条目」改为「正文可重建，结构丢失必须可见」。
+   */
+  STRUCTURE_LOST: 'STRUCTURE_LOST',
+  /** 别名指向的条目不存在/已删（I1）。 */
+  ALIAS_DANGLING: 'ALIAS_DANGLING',
   // 代理层守卫（2026-12-01）：agent 绕过 wb_* 直接动本地文件时劝回结构化传参
   /** 这次原始读取是拿钥匙放行的（留痕，但不拦）。 */
   UNLOCK_USED: 'UNLOCK_USED',
@@ -162,6 +173,44 @@ export function toReceipt(action, error) {
   return fail(action, CODES.INTERNAL_ERROR, String(error?.message ?? error).slice(0, 500), {
     hint: '这是兜底错误：先看 warnings 与 hints；仍不行就把这条 message 原样反馈给插件维护者。',
   })
+}
+
+/* ────────────── 故障注入与时钟（2026-12-03 自 core/fault.mjs 并入） ──────────────
+ *
+ * 为什么并入这里：`nowIso()` 被 lock / ledger / reconcile / remove / write / graph 六处调用，
+ * 而它们**全都已经 import 本文件**（错误码是必经之路）。单独一个 30 行的 fault.mjs 只多一跳。
+ *
+ * 用法不变（施工 R2 · M-12 / M-13 / M-16）：
+ *   WB_FAULT=db-fail|fs-fail|txt-write|lock-hold   注入一次故障
+ *   WB_FAULT=clock=2026-12-03T00:00:00Z            钉住台账/事件时间（不影响文件 mtime）
+ */
+
+const FLAGS = new Set(['db-fail', 'lock-hold', 'fs-fail', 'txt-write'])
+
+export function faultOf() {
+  const raw = String(process.env.WB_FAULT ?? '').trim()
+  if (!raw) return null
+  const [flag] = raw.split('=')
+  return FLAGS.has(flag) ? flag : null
+}
+
+export function faulted(flag, message = 'fault injected') {
+  if (faultOf() !== flag) return
+  const error = new Error(`${message} (WB_FAULT=${flag})`)
+  error.code = 'WB_FAULT'
+  error.fault = flag
+  throw error
+}
+
+// 钉住时钟：只影响台账/事件时间，不影响文件 mtime。
+export function nowIso() {
+  const raw = String(process.env.WB_FAULT ?? '')
+  const match = /^clock=(.+)$/.exec(raw)
+  if (match) {
+    const pinned = new Date(match[1])
+    if (!Number.isNaN(pinned.getTime())) return pinned.toISOString()
+  }
+  return new Date().toISOString()
 }
 
 
