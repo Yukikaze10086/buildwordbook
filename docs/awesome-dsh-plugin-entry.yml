@@ -8,7 +8,7 @@
 #   · 仓库的 package.json 必须声明 dsh.bundle（只声明 dsh.client 是最常见的被拒原因）→ 本仓有
 #   · 仓库根必须有 cordis.patch.yml → 本仓有
 #   · 仓库要带 dsh-plugin topic、创建满 1 天、公开、有真实可用的代码
-#   · description 会被拿去和代码核对（数字/命令/API 必须真实存在）→ 这里的「十个工具」是真的
+#   · description 会被拿去和代码核对（数字/命令/API 必须真实存在）→ 这里的「19 个工具」是真的
 #   · category 必须是下方列出的取值之一
 #   · 条目里手写 npm: 键会被校验拒绝（npm 映射从 registry 自动采集，靠 package.json 的 repository 字段）
 #   · icon 只收 GitHub 托管的位图（png/jpg/jpeg/webp），SVG 与第三方图床会被拒 → 用 assets/icon-180.png
@@ -19,8 +19,8 @@
 
 url: https://github.com/Yukikaze10086/dsh-worldbook     # 必须与仓库地址完全一致
 name: Yukikaze10086/dsh-worldbook                        # 列表里显示的链接文字
-category: tools                                  # 十个工具的世界书内核；维护者可能按实际调整
+category: tools                                  # 19 个世界书内核工具；维护者可能按实际调整
 description:
-  en: 'Traceable worldbuilding compendium: plain-text setting entries stay the only source of truth, with ten wb_* tools, a revision ledger, groups, a knowledge graph and an evolution timeline (graph and timeline are opt-in).'
-  zh: '可溯源的世界观设定书：条目是纯文本、是唯一真相，配十个 wb_* 工具、台账、分组、知识图谱与演变时间线（图谱与时间线默认关闭）。'
+  en: 'Traceable worldbuilding compendium: plain-text setting entries stay the only source of truth, with 19 wb_* tools, a revision ledger, groups, a knowledge graph and an evolution timeline (graph and timeline are opt-in).'
+  zh: '可溯源的世界观设定书：条目是纯文本、是唯一真相，配 19 个 wb_* 工具、台账、分组、知识图谱与演变时间线（图谱与时间线默认关闭）。'
 icon: https://raw.githubusercontent.com/Yukikaze10086/dsh-worldbook/main/assets/icon-180.png

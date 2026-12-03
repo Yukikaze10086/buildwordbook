@@ -52,10 +52,15 @@ dsh plugin add /绝对路径/dsh-worldbook
 
 # 方式三：设置 → 插件 → 添加插件 → 选择目录
 
-# 方式四：GitHub 源码（clone 后按本地目录装）
+# 方式四：直接从 GitHub 仓库装（不用 clone；市场收录后也是这条路径）
+dsh plugin add github:Yukikaze10086/dsh-worldbook
+
+# 方式五：clone 后按本地目录装（要改代码时用）
 git clone https://github.com/Yukikaze10086/dsh-worldbook.git
 dsh plugin add /绝对路径/dsh-worldbook
 ```
+
+> Desktop 版的 profile 由应用管理，命令行加的插件可能装进 `profiles/web` 而不出现在桌面端 —— 桌面端请在**插件 → 添加插件**里填 `github:Yukikaze10086/dsh-worldbook`。
 
 装完**重启 DSH**（后端模块不会热重载），再开新会话。面板在 DSH 右侧栏「世界书助手」。
 插件不含日常 CLI、不跑安装脚本、**零运行时依赖**。

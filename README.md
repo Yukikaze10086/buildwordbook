@@ -56,10 +56,16 @@ dsh plugin add /absolute/path/to/dsh-worldbook
 
 # or: Settings → Plugins → Add plugin → pick the directory
 
-# from GitHub (clone, then add as a local directory)
+# straight from GitHub (no clone; the same path the plugin market uses)
+dsh plugin add github:Yukikaze10086/dsh-worldbook
+
+# or clone, then add the directory (when you want to edit the code)
 git clone https://github.com/Yukikaze10086/dsh-worldbook.git
 dsh plugin add /absolute/path/to/dsh-worldbook
 ```
+
+> On DSH Desktop the profile is managed by the app: a CLI install may land in `profiles/web` and never
+> show up in Desktop. Add `github:Yukikaze10086/dsh-worldbook` from **Plugins → Add plugin** instead.
 
 **Restart DSH afterwards** (server-side modules are not hot-reloaded), then open a new session.
 The panel lives in the DSH right sidebar as “世界书助手”. No daily CLI, no install scripts, **zero runtime
