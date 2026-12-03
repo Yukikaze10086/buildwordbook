@@ -20,6 +20,9 @@
 - 实测包体：**87 个文件 / 2.18 MB**（dist 830.6 KB + src 776.3 KB + 根目录 536.7 KB）；
   开发脚本（build-dist / check-syntax / sync-doc-numbers / check-package）不进包。
 - 注意：npm 渠道**还没发布**；首次发布需要 npm 账号、`NPM_TOKEN` 与一次手工 `npm publish`。
+- **包名冲突（2026-12-04 实测）**：`dsh-worldbook` 在 npm 上已被他人占用（maintainer `hyyh`，
+  最新 `0.2.4`，是另一个 SillyTavern 风格的世界书插件）。发布前必须改成 scoped 名
+  （如 `@<npm用户名>/dsh-worldbook`）或换一个未占用的名字；改名的文件清单见交接文档 §5。
 
 ### 许可证（2026-12-03）
 
