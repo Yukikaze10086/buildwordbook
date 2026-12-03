@@ -1,7 +1,7 @@
 # Worldbook assistant · dsh-worldbook 2.1.0
 
 [![CI](https://github.com/Yukikaze10086/dsh-worldbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukikaze10086/dsh-worldbook/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524.9-3c873a)
 ![DSH](https://img.shields.io/badge/dsh-%E2%89%A50.2.0-6f9bff)
 
@@ -221,4 +221,8 @@ test/               equivalence + acceptance + migration suites
 
 ## License
 
-MIT.
+GNU Affero General Public License v3.0 or later (**AGPL-3.0-or-later**). See [`LICENSE`](LICENSE) for the full text.
+
+Using the plugin to create your own works — including works you sell — does not make those works subject to the AGPL.
+What the license governs is **distributing the plugin or a modified version**, and **letting third parties use it over a network**
+(section 13). If you do either, provide the Corresponding Source as the license requires.

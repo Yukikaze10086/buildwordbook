@@ -1,7 +1,7 @@
 # 世界书助手 · dsh-worldbook 2.1.0
 
 [![CI](https://github.com/Yukikaze10086/dsh-worldbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukikaze10086/dsh-worldbook/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524.9-3c873a)
 ![DSH](https://img.shields.io/badge/dsh-%E2%89%A50.2.0-6f9bff)
 
@@ -207,4 +207,8 @@ test/               等价性 + 验收 + 迁移
 
 ## 许可
 
-MIT。
+**AGPL-3.0-or-later**（GNU Affero General Public License v3.0 或更高版本），全文见 [`LICENSE`](LICENSE)。
+
+用这个插件创作你的作品（包括拿去卖）**不会**让你的作品也变成 AGPL ——
+许可证管的是**分发插件或修改版**，以及**让第三方通过网络使用它**（§13）。
+做这两件事时，按许可证要求提供对应源码即可。
