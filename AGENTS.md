@@ -127,7 +127,7 @@
 | 间隔**超过 30 分钟** | **不提示**（窗口外就是正常改稿，别制造噪音） |
 | 持有者崩了 | 票 5 分钟后过期，别人可接手 |
 
-- 每个文件保留**最近 4 次**写入（设定名 + 时间 + 内容 hash + reason + 摘要），够做长期对比；
+- 每个文件保留**最近 10 次**写入（设定名 + 时间 + 内容 hash + reason + 摘要），够做长期对比；
 - 写操作的实际落盘仍走全局写租约（毫秒级、SQLite 单写者）—— 工作票管的是**准入与排队**；
 - **通知不是推送**：插件不能叫醒另一个 agent，所以"轮到你了"体现为它下次调用时的"票已预备 + 冲突提示"。
 - **票簿/钥匙/绑定只在插件数据目录**（`<dataDir>`，工作区之外）：工作区是 `workspace-write`，
@@ -248,6 +248,9 @@
 - `update` / `section`：**必须带 `baseRev`**（来自 `wb_read`），否则 `REV_CONFLICT`；
 - `append`：单片 ≤ **2000 字**；`baseRev` 建议带上（不带则用当前 rev，仍有 hash 守卫）；
 - 超长用回执里的 `suggestedParts` 分片；
+- `alias`（2026-12-03，**结构**不是正文）：`["炽天使","Seraph"]`，组内唯一、最多 8 个、**只加不删**；
+  写入落台账（`action:"alias"`）。之后 `wb_read{name:"炽天使"}` 不用再带 category 就能定位。
+  别名撞别人的名字/别名 → `ALIAS_CONFLICT`（先合并或换叫法）；非法字符按名字规则拒。
 - `reason` 必填且要写人话（“更新”等于没说）；
 - **`move` / `move-batch` / `merge` 不在这个工具里**——传了会明确指向 `wb_move`。
 
@@ -344,7 +347,8 @@
 ```
 
 回：`cwd` / `group` / `counts`（entries/all）/ `groups` / `products`（book/mindmap/graph）/
-`pipeline`（hasInventory/hasManifest）/ `features` / `allowed` / `panel`（路由是否挂上）/ `next`。
+`pipeline`（hasInventory/hasManifest）/ `features` / `allowed` / `panel`（路由是否挂上）/
+**`structure`（`{state:'ok'|'lost', lostAt}`，库重建过就在这里说）** / `next`。
 **全自动托管时先跑它，不要猜。**
 
 #### `wb_validate`
@@ -461,8 +465,8 @@ wb_status → 读 next
 
 | 产物 | 背后动作 | 效果 |
 |---|---|---|
-| **世界书 → 重新生成** | `merge_docs` + `export_docs` | 先出 `世界书.json`，再出 `世界书.html`（脚本派生，零 token） |
-| **思维导图 → 重新生成** | `mindmap` → export mindmap | 需 `mindmap` 开关；出 `世界书思维导图.html` 等 |
+| **世界书 → 重新生成** | `export`（kind=book） | 走 `wb_export_book`，先出 `世界书.json` 再出 `世界书.html`（脚本派生，零 token） |
+| **思维导图 → 重新生成** | `export`（kind=mindmap） | 需 `mindmap` 开关；出 `世界书思维导图.html` 等 |
 | **条目文档 → 快速打开 / 打开目录** | `list_shortdocs` / 打开目录 | 只读：列出 `设定条目/` 的 txt，可用编辑器打开 |
 | **设定校验 → 复制校验指令** | 剪贴板 | 打开「设定校验」后出现；给你一段 `wb_validate` 指令 |
 
@@ -532,6 +536,7 @@ wb_status → 读 next
 | 11 | 不手改 `设定条目/`、`成品/`、`.db`、`features.json`、`bindings.json` | 断台账 / 绕过开关 / 破坏绑定 |
 | 12 | 多组环境不要猜组；没绑定就停下问 | `GROUP_REQUIRED` |
 | 13 | 不绕过代理层直接读本地文件（绝对路径 / 受管目录 / grep 命令 / 整读） | `NEEDS_KEY`；连错 2 次发钥匙（§2.1） |
+| 14 | 别名组内唯一、最多 8 个、只加不删（删别名走 `wb_move` 的 alias 动作）；别名会进台账 | `ALIAS_CONFLICT` / `INVALID_NAME` |
 
 ### 条目文档格式（写之前必读）
 
@@ -586,6 +591,9 @@ AI 补充：
 | `WORKSPACE_UNRESOLVED` | 拿不到 cwd | 请主人把会话开在工作区里 |
 | `NO_TIMESTAMP_SOURCE` | 没有可用时间戳 | 不要编时间线；跳过或说明 |
 | `SCHEMA_TOO_OLD` | 旧库 | 停下，请主人迁移（§6） |
+| `SCHEMA_TOO_NEW` | 库来自更新版本的插件 | 升级插件，不要降级打开；不要手改 `schema_version` |
+| `ALIAS_CONFLICT` | 别名与别的条目名/别名撞了 | 合并两条或换个叫法；`wb_read` 看占用者是谁 |
+| `STRUCTURE_LOST` | 库是新建的：正文已重建，但**结构丢了** | 不是错误是警告；有 `成品库/_store` 快照可恢复，否则重建结构 |
 | `INTERNAL_ERROR` | 兜底 | 保留 message 原文，反馈维护者 |
 
 失败回执的 `data` 里通常带 `currentRev` / `candidates` / `conflictFile` / `draftId` / `suggest`；

@@ -130,9 +130,12 @@ wb_write{action:"create", target:{category:"species", name:"天使", subPath:["�
 wb_write{action:"update", sid, baseRev:7, markdown:"…", reason:"补上换羽假"}
 wb_write{action:"section", sid, baseRev:7, anchor:"详情", markdown:"新的一整段", reason:"重写详情"}
 wb_write{action:"append", sid, baseRev:7, markdown:"这一段（≤2000 字）", anchor:"生理结构", reason:"补一句"}
+wb_write{action:"update", sid, baseRev:7, markdown:"…", alias:["炽天使","Seraph"], reason:"记两个叫法"}
 ```
 
 - `reason` 必填且要写人话（“更新”这种等于没说）。
+- `alias`（结构不是正文）：组内唯一、最多 8 个、**只加不删**；之后 `wb_read{name:"炽天使"}` 不用带 category。
+  撞别人的名字/别名回 `ALIAS_CONFLICT`；别名写入会进台账（`action:"alias"`）。
 - 长内容分片：每次 `wb_write{action:"append"}` ≤2000 字，回执里有 `rev` 与行区间，接着往上加。
 - **定位写法**：写类动作既接受 `target:{sid}`，也接受**顶层 `sid`**。
 - **rev 纪律对 section 同样生效**：不带 `baseRev` 会被 `REV_CONFLICT` 挡住。

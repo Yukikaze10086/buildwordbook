@@ -1,5 +1,10 @@
 # 世界书助手 · dsh-worldbook 2.1.0
 
+[![CI](https://github.com/Yukikaze10086/dsh-worldbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukikaze10086/dsh-worldbook/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Node](https://img.shields.io/badge/node-%E2%89%A524.9-3c873a)
+![DSH](https://img.shields.io/badge/dsh-%E2%89%A50.2.0-6f9bff)
+
 DeepSeek Harness（DSH）插件：把对话与资料整理成一份**可查阅、可溯源**的世界观设定书。
 
 [English](README.md) | 中文
@@ -30,7 +35,9 @@ DeepSeek Harness（DSH）插件：把对话与资料整理成一份**可查阅�
 大肥鱼工作室/回收站/<组>/        ← 软删（可恢复；旧名 草稿/.已删/）
 ```
 
-- **正文永远从 txt 现读**，库只回答“哪个文件、第几行”。删掉库，设定一条不少。
+- **正文永远从 txt 现读**，库只回答“哪个文件、第几行”。删掉库，**正文一条不少**（从 txt 重建），
+  但**结构**（别名 / 关系 / 时间线 / 台账）会丢——丢的时候 `wb_status.structure` 记着并告警 `STRUCTURE_LOST`，
+  有结构快照（`成品库/_store`）可恢复。
 - **写入先落 txt 再记账**：崩在中间只会让索引落后（`INDEX_STALE`），下一次读自动修。
 - **台账在库里**（`revisions`）：每次写入的 before/after 与 `reason` 都在。
 
@@ -44,6 +51,10 @@ dsh plugin add dsh-worldbook
 dsh plugin add /绝对路径/dsh-worldbook
 
 # 方式三：设置 → 插件 → 添加插件 → 选择目录
+
+# 方式四：GitHub 源码（clone 后按本地目录装）
+git clone https://github.com/Yukikaze10086/dsh-worldbook.git
+dsh plugin add /绝对路径/dsh-worldbook
 ```
 
 装完**重启 DSH**（后端模块不会热重载），再开新会话。面板在 DSH 右侧栏「世界书助手」。

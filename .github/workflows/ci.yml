@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    # 只跑 Windows（2026-12-03 用户裁决）：插件的分支点集中在 path.sep / 大小写 /
+    # 文件占用（SQLite 打开时删不掉）—— Linux 绿不代表用户机器能跑，反过来才有意义。
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # 不依赖 npm（本仓库零运行时依赖；npm 只负责发布，不参与校验）
+      - name: 语法检查
+        run: node scripts/check-syntax.mjs
+
+      - name: 构建 bundle
+        run: node scripts/build-dist.mjs
+
+      - name: 全量测试
+        run: node test/run.mjs
+
+      - name: 上传测试结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results.json
+          if-no-files-found: ignore

@@ -6,6 +6,67 @@
 > 口径：31 个测试套件 / 2028 条断言全绿（审计前是 30 套件 / 1868 条，其中 4 条是恒真假绿）。
 > 规模：67 个文件，+1222 / −5800 行（净减 4578 行）；零引用导出 56 → 3。
 
+### 数据与契约（2026-12-03，C 组 · I9 · I6 · I1）
+
+> 这一批都是"界面看不出来、但会悄悄错"的问题，每条都有可执行断言（r29/r30/r31）。
+
+- **C1 面板产出按钮不再发 2.0 动作**：`merge_docs` / `export_docs` 在 2.1 服务端不存在，点下去只会回
+  「未知的面板动作」。改成 `export`（kind=book / kind=mindmap），与 `wb_export_*` 同一条 core。
+- **C2 GET 快照只读**：快照走 `tolerantContext(mode:'ro')` + `buildForExport(prepareLevel:'read')`，
+  只报漂移不写库；以前首屏会以 rw 打开并做写级对账。
+- **C3 台账补 session_id**：`append` / `move` / `move-batch` / `merge` 的台账以前恒为 null（透传丢了），
+  多会话下"谁改的"查不到；现在都从 actor 带上。
+- **C4 合并保字段**：`merge` 以前丢掉子条目的「AI 补充」与「未收录」；现在按块收齐（去重）写回。
+- **C5 配置白名单**：`twoPhase` 的判定从 for 循环里移出，并加进 `unknown` 白名单（以前合法配置被日志说成"忽略"）。
+- **C6 排队与钥匙簿**：工作票排队项加 10 分钟 TTL（崩溃会话不再永久占位）；`unlock.json` 的读-改-写加锁
+  （票簿一直有锁，钥匙簿以前没有），并给成功路径加免锁快路径。
+- **C7 控制面 4/4**：`bindings.json` 与 `panel-settings.json` 也走 `controlDirOf` 的位置校验
+  （以前只判"有没有 dataDir"，落在工作区里也放行 —— agent 能改自己的组绑定/开关）。
+- **I9 快照一致性**：本组库快照从 `checkpoint + copyFileSync` 改成 `VACUUM INTO`（SQLite 在读事务里写一致副本，
+  含 WAL）；不可用时才退回复制，并在回执里带 `SNAPSHOT_COPY_FALLBACK` 警告。
+- **I6 承诺改写**：从「删库不丢条目」改为「正文可重建，**结构丢失必须可见**」：
+  `reconcile` 首次重建时写 `meta.structure_lost_at` 并告警 `STRUCTURE_LOST`；`wb_status.structure = {state, lostAt}`；
+  r29 重写为"正文可读 + 告警 + 记得住"，README×2 / 插件说明 / 守卫总表同步。
+- **I1 别名归一（schema v6）**：新增 `aliases(group_id, alias, sid)` 表（组内唯一、`ON DELETE CASCADE`）；
+  `wb_write{alias:[…]}` 只加不删、写前校验（撞名字/撞别名/格式/≤8 个）、落台账 `action:"alias"`；收回叫法走 `wb_move{action:"alias", remove:[…]}`；
+  `wb_read`/`wb_resolve` **不带 category 也能按别名定位**，命中两条 → `AMBIGUOUS`；
+  软删后别名不命中、恢复后回来；`wb_validate` 报 `ALIAS_CONFLICT` / `ALIAS_DANGLING`；
+  schema v5 打开时自动补表升 v6，更新版本的库用新码 `SCHEMA_TOO_NEW` 拒绝。
+- **测试**：r30（17 条）C 组守卫；r31（19 条）别名；r29 增 I9/I6 断言。全量 **42 套件 / 2431 断言**。
+
+### 结构清理（2026-12-03，为公开仓库准备）
+
+- **合并 10 个模块**（`src` 68 → 59，全程 40/40 · 2388 断言）：
+  `categories → shortdoc`、`fault → envelope`、`util/{format,zip,zstd-jsonl} → util/index`、
+  `subject → context`、`ir + adapters/{docx,text-export,deepseek-share} → adapters/index`、
+  `store/{open,tx,ledger} → store/index`。同步改了 8 个 import 点、10 处测试按路径加载、迁移脚本。
+  **不合并**：300–1000 行的 core（write/read/search/validate/graph/export）与 `tool-catalog` 三件套
+  （公开工具面，1:1 映射）。
+- **去掉一份手抄的角色表**：`src/panel/manifest-sources.mjs` 的 `VALID_ROLES` 改为从
+  `src/source-roles.mjs` 派生（原注释自己写着"同一张表"，抄一份 → 加角色要改两处）。
+- **发布包排除 11 项**（详见工作区 `报告/打包清单-2.1.0.md`）：`.bak`/`.tmp`/`.log`、4 份内部设计文档、
+  2 个开发脚本；`src/server/panel-legacy.mjs.bak-before-legacy-removal`（28.8 KB）移出仓库。
+  测试与代码注释**不进包也不删**：`test/` 本来就不在 `files`；代码注释被守卫按字面量断言，
+  且打包器按行首 `export` 切模块，动注释等于动打包器输入。
+- **GitHub 包**：新增 `.github/workflows/ci.yml`（push/PR，ubuntu + windows 双平台跑
+  `check-syntax → build-dist → run.mjs`）与 `.gitattributes`（统一 LF，构建器按行首切模块）；
+  两份 README 加 CI/License/Node/DSH 徽章与「从 GitHub 源码安装」；内部交接移出仓库。
+
+### 面板外观（2026-12-03）
+
+- **开屏（只属于插件面板）**：首次打开面板出现一层幕 —— 中文两行 + 英文回声 + 落款（版式取自
+  `session-5ce80b2f` 的开屏方案：中文 21px/1.95、第二段缩进 2.2em、文字块居中）。
+  **退出只有一条路**：点「开始吧 →」；整层与内层都不接点击、也不再提示"点任意处"
+  （2026-12-03 用户裁决：读一读和跳过不该是同一个动作）。**纯 CSS 画背景，零图片资源**：
+  面板没有图片引用机制，内联一张 1.2MB 的图会把单文件 `client.js` 翻几倍；明暗跟随宿主主题
+  （`--dsw-alias-*`）。看过记在本机（`dsh-worldbook:splash` + 版本戳 `SPLASH_VERSION`），
+  换版本文案才会再出现一次；顶栏 build 号双击可重看。
+- **新手引导可爱化**：小书灵（纯 CSS 画的）、粉橘渐变头、歪一点的步骤胶囊（带 emoji）、圆角卡片 +
+  虚线边、✿ 列表点，文案改得更松快。**结构与契约不变**：`wb-modalTitle` 仍精确等于该类名、
+  四枚 `wb-stepChip`、「下一步」「跳过 ✕」文案不变（r14 按类名/文案断言）。
+- r14 面板渲染冒烟 75 → 85 条：开屏出现 / 两行文案 / 整层不可点（两条）/ 不再提示「点任意处」/
+  「开始吧」/ 关掉后消失 / build 号双击重看。
+
 ### 发布阻断（会直接影响用户）
 
 - **发布包补上 `src/`**：`package.json#files` 漏了它，而 `main` 的每条 import 都指向 `./src/**` ——

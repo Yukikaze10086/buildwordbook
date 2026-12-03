@@ -1,5 +1,10 @@
 # Worldbook assistant · dsh-worldbook 2.1.0
 
+[![CI](https://github.com/Yukikaze10086/dsh-worldbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukikaze10086/dsh-worldbook/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Node](https://img.shields.io/badge/node-%E2%89%A524.9-3c873a)
+![DSH](https://img.shields.io/badge/dsh-%E2%89%A50.2.0-6f9bff)
+
 A DeepSeek Harness (DSH) plugin that turns conversations and source material into a **browsable, traceable**
 worldbuilding compendium.
 
@@ -33,7 +38,9 @@ else from it:
 ```
 
 - **Body text is always read from the .txt**, never assembled from the database. Delete the database and no
-  setting is lost (the ledger, however, lives only there).
+  *body text* is lost (it is rebuilt from the .txt), but **structure** — aliases, relations, timeline and the
+  ledger — is gone: `wb_status.structure` remembers it and warns `STRUCTURE_LOST`. A `成品库/_store` snapshot
+  can restore it.
 - **The .txt is written before the ledger**: a crash in between only leaves the index stale (`INDEX_STALE`),
   and the next read repairs it.
 - **The ledger lives in the database** (`revisions`): before/after plus a mandatory `reason` on every write.
@@ -48,6 +55,10 @@ dsh plugin add dsh-worldbook
 dsh plugin add /absolute/path/to/dsh-worldbook
 
 # or: Settings → Plugins → Add plugin → pick the directory
+
+# from GitHub (clone, then add as a local directory)
+git clone https://github.com/Yukikaze10086/dsh-worldbook.git
+dsh plugin add /absolute/path/to/dsh-worldbook
 ```
 
 **Restart DSH afterwards** (server-side modules are not hot-reloaded), then open a new session.
