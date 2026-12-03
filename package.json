@@ -53,7 +53,9 @@
     "!docs/排查对照.md",
     "!docs/WB-工具设计.zh.md",
     "!scripts/build-dist.mjs",
-    "!scripts/check-syntax.mjs"
+    "!scripts/check-syntax.mjs",
+    "!scripts/sync-doc-numbers.mjs",
+    "!scripts/check-package.mjs"
   ],
   "keywords": [
     "dsh",

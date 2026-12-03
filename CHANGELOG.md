@@ -17,7 +17,8 @@
   校验 tag 与 `package.json#version` 一致 → `npm publish --access public --provenance`。
 - **`package.json`**：补 `publishConfig.access = "public"`、`pack:check` 脚本；
   `prepack` 现在四道门（语法 → 构建 → 测试 → 包自检）。
-- 实测包体：**89 个文件 / 2.19 MB**（dist 830.6 KB + src 776.3 KB + 根目录 535.4 KB）。
+- 实测包体：**87 个文件 / 2.18 MB**（dist 830.6 KB + src 776.3 KB + 根目录 536.7 KB）；
+  开发脚本（build-dist / check-syntax / sync-doc-numbers / check-package）不进包。
 - 注意：npm 渠道**还没发布**；首次发布需要 npm 账号、`NPM_TOKEN` 与一次手工 `npm publish`。
 
 ### 许可证（2026-12-03）
