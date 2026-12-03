@@ -320,6 +320,34 @@ export const suite = {
       }
     }
 
+    // ── 顶部标题 = 回首页（2026-12-03 用户要求：点产品名回首页，和通行习惯一致）──
+    const repaint = () => {
+      for (let pass = 0; pass < 3; pass += 1) {
+        runtime.resetCounters()
+        runtime.effects.length = 0
+        tree = expand({ type: bodyComponent, props: { sessionId: 'render-smoke' } }, runtime)
+        for (const effect of runtime.effects) {
+          try {
+            effect()
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    }
+    const titleBtn = findAll(tree, (node) => node.type === 'button' && String(node?.props?.className ?? '').includes('wb-title'))[0]
+    t.ok(Boolean(titleBtn), '顶部标题是按钮（点它可以回首页）')
+    t.eq(titleBtn?.props?.['aria-label'], '回到首页', '标题带「回到首页」无障碍标签')
+    const settingsBtn = findAll(tree, (node) => node.type === 'button' && textOf(node) === '设置')[0]
+    if (titleBtn?.props?.onClick && settingsBtn?.props?.onClick) {
+      settingsBtn.props.onClick()
+      repaint()
+      t.includes(textOf(tree), '版本迁移', '「设置」页已打开（有版本迁移）')
+      titleBtn.props.onClick()
+      repaint()
+      t.eq(textOf(tree).includes('版本迁移'), false, '点标题回到首页（设置页已离开）')
+    }
+
     // ── 待确认清单：面板内浮动大页（2026-11-30 定稿）──
     //
     // 用户否掉了"在滚动流里贴底"的方案：两个组同时展开时先展开的仍会被挤出视野。

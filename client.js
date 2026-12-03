@@ -104,7 +104,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-12-03.65'
+    const CLIENT_BUILD = '2026-12-03.66'
 
     /**
      * W-16：只留**真实会出现的四个**阶段。
@@ -551,6 +551,10 @@ textarea.wb-input{height:auto;min-height:92px;resize:vertical;line-height:1.6}
 .wb-bar>.wb-btn{flex:none;min-width:52px;padding:0 8px;white-space:nowrap;text-align:center;overflow:hidden;text-overflow:ellipsis}
 /* 顶部标题：把剩下的宽度拿走，窄了就省略，不挤按钮；版本号固定不缩放 */
 .wb-bar>.wb-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 标题可点回首页：清掉 button 默认外观，但仍保留焦点环 */
+.wb-titleBtn{padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;text-align:left;border-radius:var(--dsw-radius-sm)}
+.wb-titleBtn:hover{color:var(--dsw-alias-label-primary)}
+.wb-titleBtn:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 .wb-bar>.wb-meta{flex:none}
 /**
  * 页签行仍平分（四个格子的语义就是"等分的四格"），但要防止被压成豆腐块：
@@ -3006,6 +3010,17 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       }
 
       /**
+       * 回首页（2026-12-03 用户要求）：点顶部「世界书助手」标题 = 回默认流程页。
+       * 这是"点产品 logo 回首页"的通行习惯 —— 标题本来就该是回家的入口。
+       * 顺手退出单文件视图、收起待确认清单大页，否则"回首页"只换了视图、浮层还盖着。
+       */
+      const goHome = () => {
+        setView('flow')
+        setFileMode(false)
+        setInventoryOpen(false)
+      }
+
+      /**
        * 第二个页面（「设定集」/「世界书」）的**顶部卡片**（用户指定的次序）：
        *
        *   第一行：`返回世界书` · `刷新世界书` —— **左右对齐、各占一半填满整行**
@@ -3100,7 +3115,18 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         'div',
         { className: 'wb-bar' },
         // 左对齐：标题。右对齐：版本 · 刷新 · 世界书 · 设置（按用户给的顺序）。
-        h('span', { className: 'wb-title' }, h('span', { className: 'wb-dot' }), BASE_NAME),
+        h(
+          'button',
+          {
+            className: 'wb-title wb-titleBtn',
+            type: 'button',
+            title: '回到首页（默认流程页）',
+            'aria-label': '回到首页',
+            onClick: () => goHome(),
+          },
+          h('span', { className: 'wb-dot' }),
+          BASE_NAME,
+        ),
         /**
          * 版本 + 构建号**合成一处**（2026-12-03 用户裁决：两处只留一个）。
          * 面板是宿主发来的静态文件，浏览器缓存会让旧 client 继续跑 —— 这里号不对就是缓存（硬刷新即可）。
