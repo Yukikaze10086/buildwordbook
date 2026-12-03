@@ -956,7 +956,7 @@ export const suite = {
       // 折叠区里的库不抢主布局：库在按钮之后
       t.ok(source.indexOf('提示词库（已存') > atSave, '提示词库收在三个按钮之后')
       // 构建号显示在标题栏（缓存排查用）
-      t.includes(source, 'build ${CLIENT_BUILD}', '标题栏显示构建号（一眼看出是不是旧缓存）')
+      t.includes(source, '`v${hostVersion} · ${CLIENT_BUILD}`', '标题栏把「版本 · 构建号」合成一处显示（一眼看出是不是旧缓存）')
       const injects = []
       ;(function walk(node) {
         if (!node || typeof node !== 'object') return

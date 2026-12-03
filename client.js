@@ -104,11 +104,7 @@ window.__ModuleLoader__.load({
      * 浏览器命中缓存时，你看到的是旧面板，而后端已经是新代码。症状是"我明明改了它却没变"。
      * 面板标题里带上这个号，一眼就能判断"浏览器到底跑的是哪一版"。
      */
-    const CLIENT_BUILD = '2026-11-30.62'
-    const displayName = (v) =>
-      typeof v === 'string' && v !== '' && v !== '?' ? `${BASE_NAME} v${v} · ${CLIENT_BUILD}` : `${BASE_NAME} · ${CLIENT_BUILD}`
-    /** 拿不到 Host 版本之前的占位（首帧）。 */
-    const DISPLAY_NAME = BASE_NAME
+    const CLIENT_BUILD = '2026-12-03.63'
 
     /**
      * W-16：只留**真实会出现的四个**阶段。
@@ -174,6 +170,37 @@ function markOnboardFlag() {
 }
 
 /**
+ * 开屏（2026-12-03）：**只属于插件面板**的第一层幕。
+ *
+ * 与新手引导分开记：开屏是"这插件长什么样"的仪式，引导是"这插件怎么用"的说明。
+ * 看过开屏不等于学会用 —— 两份标记互不覆盖，顶栏「引导」也只管引导。
+ *
+ * 存**版本戳**而不是布尔：换一版开屏文案时把 `SPLASH_VERSION` 加一，老用户会重新看到一次；
+ * 想彻底不再打扰就把版本戳留着不动。
+ *
+ * 设计出处：`session-5ce80b2f`（首次启动开屏方案）。那里的结论是「两张图怎么进包」未定，
+ * 且面板没有图片引用机制（内联一张 1.2MB，单文件 client.js 会翻几倍）——所以这里用
+ * **纯 CSS 画背景**（零资源、跟主题走），文案与版式按那轮量出来的参数：中文两行 + 英文回声，
+ * 第二段整体缩进，文字块落在竖向 38%–52%。
+ */
+const SPLASH_KEY = 'dsh-worldbook:splash'
+const SPLASH_VERSION = '2026-12-03.1'
+function readSplashFlag() {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage?.getItem?.(SPLASH_KEY) : null
+  } catch {
+    return null
+  }
+}
+function markSplashFlag() {
+  try {
+    window.localStorage?.setItem?.(SPLASH_KEY, SPLASH_VERSION)
+  } catch {
+    /* 存不进去就当每次都放：开屏失败不该拦住面板 */
+  }
+}
+
+/**
  * 「未知的面板动作」几乎只有一种成因：**面板是新的，插件服务端还是旧的**。
  *
  * 面板（client.js）由宿主按请求读盘，所以改完就生效；而插件服务端（src/**）是宿主启动时
@@ -195,29 +222,35 @@ function explainStaleAction(text) {
 const ONBOARD_STEPS = [
   {
     key: 'import',
+    emoji: '📥',
     title: '导入',
-    lead: '第一步：把要整理成世界书的资料放进工作区。',
+    tip: '先把料交给我',
+    lead: '嗨～第一步最简单：把资料放进来，我负责把它们变成一本书。',
     bullets: [
-      '资料放 `大肥鱼仓库/投递/`（扁平放，分组稍后再归）；链接写 `大肥鱼仓库/链接清单.txt`，一行一个。',
-      '也可以点「智能导入」：拖文件、一次粘贴多条链接、顺手建几个「语料组」。',
-      '放好后点「检查工作区 → 生成清单」，每份来源会标出 新增/历史、角色、体量；判层不对可以在清单里改。',
+      '资料放 `大肥鱼仓库/投递/`（扁平放就好，分组可以晚点再归）；链接写进 `大肥鱼仓库/链接清单.txt`，一行一个。',
+      '也可以点「智能导入」：拖文件、一次粘贴多条链接、顺手建几个「语料组」，都行。',
+      '放好后点「检查工作区 → 生成清单」：每份来源会标出 新增/历史、角色、体量，判层不对可以在清单里改。',
     ],
   },
   {
     key: 'panel',
+    emoji: '🧭',
     title: '面板介绍',
-    lead: '第二步：认清四个区域，知道每一下点击在干什么。',
+    tip: '四个角落认一认',
+    lead: '第二步：认清这四个角落，每一下点击都发生在它们之间。',
     bullets: [
-      '引导行四步：① 检查工作区 → ② 智能导入 → ③ 生成清单 → ④ 提交确认（当前走到哪一步会高亮）。',
-      '「提交确认」把勾选的来源写成 `来源清单.json`（这一份是"哪段算用户原文"的唯一依据）+ 引用台账。',
+      '引导行四步：① 检查工作区 → ② 智能导入 → ③ 生成清单 → ④ 提交确认（走到哪一步，哪一步就亮）。',
+      '「提交确认」会把勾选的来源写成 `来源清单.json` —— 这一份是"哪段算用户原文"的唯一依据，也是引用台账的来源。',
       '清单里支持按组「全选本组」、直接新建组、把条目拖到别的组改归类（只改归类，不动文件）。',
-      '右侧产物四格：世界书 / 设定条目 / 思维导图 / 知识图谱；顶栏 刷新 · 世界书 · 设置 · 引导。',
+      '右侧产物四格：世界书 / 设定条目 / 思维导图 / 知识图谱；顶栏就四个：刷新 · 世界书 · 设置 · 引导。',
     ],
   },
   {
     key: 'settings',
+    emoji: '⚙️',
     title: '设置介绍',
-    lead: '第三步：三张卡决定这本书"有多严"。',
+    tip: '这本书要多严，你说了算',
+    lead: '第三步：三张卡决定这本书"有多严"，我不会偷偷放水。',
     bullets: [
       '提示词与引用口径：要不要「用户原文」溯源、AI 引入的内容怎么写进「AI 补充」。',
       '先拆解再生成：勾上后，写条目必须先有覆盖同一段来源的拆解草稿，否则 `wb_write` 直接拒写。',
@@ -226,8 +259,10 @@ const ONBOARD_STEPS = [
   },
   {
     key: 'run',
+    emoji: '🚀',
     title: '开始使用',
-    lead: '第四步：生成任务书，交给 agent —— 记住它只有两种合法结局。',
+    tip: '把任务书交给我',
+    lead: '第四步：生成任务书交给我 —— 记住，我只有两种合法结局。',
     bullets: [
       '点「生成任务书」后，复制给 agent 的只有两句话（明细都在任务书文件里，不会再让你复制几百行）。',
       '改写或省略**必须申报**：条目里写「未收录：…」；校验器会比对被引用区间的数值/引语/感官词，删多了会被拒。',
@@ -816,6 +851,162 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
 /* 卡片 / 设置行沿用同一套触发头（它们本来就是 details，只是换了头）。
    卡片的外观定义在上面的 .wb-dd.card，这里不再重复（重复会互相覆盖）。 */
 /* 设置行已改为普通开关（无展开），.wb-dd.setRow 不再存在 */
+
+/* ══ 开屏（2026-12-03）：只属于插件面板的一层幕 ══════════════════════════════
+   设计出处『session-5ce80b2f』。那轮的结论是「两张图怎么进包」未定；面板没有图片引用
+   机制（内联一张 1.2MB，会把单文件 client.js 翻几倍），所以这里**纯 CSS 画背景**：
+   两层径向光 + 细颗粒纹理，明暗跟宿主主题自动走，零资源。
+   版式按那轮量出来的参数：中文两行 + 英文回声，第二段整体缩进，文字块落在竖向 38%–52%。
+   定位用 absolute + .wb-root{position:relative}：**只盖面板**，不盖宿主整窗。 */
+.wb-root{position:relative}
+.wb-splash{
+  --wb-splash-ink:var(--dsw-alias-label-primary);
+  --wb-splash-dim:var(--dsw-alias-label-tertiary);
+  --wb-cute-1:#ff9ec4; --wb-cute-2:#ffc48c; --wb-cute-3:#b9a6ff;
+  position:absolute; inset:0; z-index:2147483001; overflow:hidden;
+  display:flex; align-items:stretch; justify-content:center;
+  background:
+    radial-gradient(120% 80% at 82% 6%, rgba(255,196,140,.26), transparent 62%),
+    radial-gradient(100% 70% at 10% 94%, rgba(185,166,255,.22), transparent 64%),
+    radial-gradient(90% 55% at 50% 44%, rgba(255,158,196,.10), transparent 70%),
+    var(--dsw-alias-bg-base);
+  animation:wbSplashIn .34s ease both;
+}
+.wb-splash::after{
+  content:''; position:absolute; inset:0; pointer-events:none; opacity:.55;
+  background-image:repeating-linear-gradient(45deg, rgba(127,127,127,.055) 0 1px, transparent 1px 3px);
+}
+.wb-splashOrb{
+  position:absolute; border-radius:50%; pointer-events:none; filter:blur(12px); opacity:.6;
+  background:radial-gradient(circle at 34% 30%, rgba(255,255,255,.92), rgba(255,158,196,.50) 46%, rgba(255,158,196,0) 72%);
+}
+.wb-splashOrb.o1{ width:128px; height:128px; left:-34px; top:14%; animation:wbFloat 9s ease-in-out infinite }
+.wb-splashOrb.o2{ width:84px;  height:84px;  right:-18px; top:34%; animation:wbFloat 11s ease-in-out infinite reverse }
+.wb-splashOrb.o3{ width:64px;  height:64px;  left:16%; bottom:8%; animation:wbFloat 13s ease-in-out infinite }
+.wb-splashBody{
+  position:relative; z-index:3; width:100%; display:flex; flex-direction:column; justify-content:center;
+  padding:22px 24px 30px; gap:4px;
+}
+.wb-splashKicker{
+  align-self:flex-start; margin-bottom:14px; padding:3px 10px; border-radius:999px;
+  color:#4a2233; font:var(--dsw-font-xxxs-11); letter-spacing:.14em;
+  background:linear-gradient(135deg, rgba(255,158,196,.42), rgba(255,196,140,.42));
+  box-shadow:0 4px 14px rgba(255,143,177,.22);
+}
+.wb-splashZh{
+  margin:0; color:var(--wb-splash-ink); font-size:21px; line-height:1.95; font-weight:300; letter-spacing:.01em;
+  animation:wbSplashRise .55s .08s both;
+}
+.wb-splashZh2{ margin-left:2.2em; animation-delay:.30s }
+.wb-splashEn{
+  margin:0; color:var(--wb-splash-dim); font-size:11px; line-height:1.72; letter-spacing:.02em;
+  animation:wbSplashRise .55s .18s both;
+}
+.wb-splashEn.wb-splashIndent{ margin-left:42px; animation-delay:.40s }
+.wb-splashFoot{
+  display:flex; align-items:center; gap:8px; margin-top:24px;
+  color:var(--wb-splash-dim); font:var(--dsw-font-xxxs-11);
+  animation:wbSplashRise .55s .52s both;
+}
+.wb-splashFoot::before{ content:'✦'; color:var(--wb-cute-1) }
+.wb-splashGo{
+  align-self:flex-start; margin-top:16px; height:34px; padding:0 20px; border:0; border-radius:999px;
+  color:#3a1f2b; font:var(--dsw-font-xxs-12); font-weight:700; cursor:pointer;
+  background:linear-gradient(135deg, var(--wb-cute-1), var(--wb-cute-2));
+  box-shadow:0 8px 22px rgba(255,143,177,.36);
+  transition:transform .14s ease, box-shadow .14s ease;
+  animation:wbSplashRise .55s .60s both;
+}
+.wb-splashGo:hover{ transform:translateY(-2px) rotate(-1.2deg); box-shadow:0 12px 26px rgba(255,143,177,.46) }
+.wb-splashGo:active{ transform:translateY(0) scale(.98) }
+.wb-splashGo:focus-visible{ outline:2px solid rgba(255,158,196,.85); outline-offset:3px }
+
+/* ── 引导页：可爱化（2026-12-03）——只覆盖外观，不改结构/文案契约 ── */
+.wb-overlayCharm{
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(255,158,196,.20), transparent 58%),
+    rgba(0,0,0,.42);
+}
+.wb-modalCharm{
+  --wb-cute-1:#ff9ec4; --wb-cute-2:#ffc48c;
+  width:min(560px, 94vw); height:auto; max-height:min(88vh, 640px);
+  border-radius:20px; border:1px solid rgba(255,158,196,.38);
+  box-shadow:0 20px 60px rgba(0,0,0,.34), 0 0 0 6px rgba(255,158,196,.08);
+  animation:wbCharmPop .3s cubic-bezier(.2,1.3,.4,1) both;
+}
+.wb-charmHead{
+  gap:10px;
+  background:linear-gradient(120deg, rgba(255,158,196,.18), rgba(255,196,140,.13));
+  border-bottom:1px solid rgba(255,158,196,.22);
+}
+.wb-charmMascot{
+  position:relative; width:46px; height:46px; flex:none;
+  border-radius:46% 54% 52% 48% / 50% 46% 54% 50%;
+  background:radial-gradient(circle at 32% 26%, #fff8f3, #ffd0de 58%, #f7a8c3);
+  box-shadow:inset 0 -6px 10px rgba(122,58,84,.10), 0 6px 16px rgba(247,166,192,.35);
+  animation:wbMascotBob 3.2s ease-in-out infinite;
+}
+.wb-charmMascotEye{ position:absolute; top:18px; width:5px; height:7px; border-radius:50%; background:#4a2b39 }
+.wb-charmMascotEye.l{ left:13px }
+.wb-charmMascotEye.r{ right:13px }
+.wb-charmMascotMouth{
+  position:absolute; left:50%; top:28px; width:10px; height:6px; margin-left:-5px;
+  border-radius:0 0 10px 10px; background:#4a2b39;
+}
+.wb-charmMascotBlush{ position:absolute; top:26px; width:8px; height:4px; border-radius:50%; background:rgba(255,120,160,.55) }
+.wb-charmMascotBlush.l{ left:6px }
+.wb-charmMascotBlush.r{ right:6px }
+.wb-charmHeadText{ display:flex; flex-direction:column; min-width:0 }
+.wb-modalCharm .wb-modalTitle{ font-size:13px }
+.wb-charmSub{ margin-top:2px; color:var(--dsw-alias-label-tertiary); font:var(--dsw-font-xxxs-11) }
+.wb-charmSkip{ opacity:.78 }
+.wb-charmBody{ gap:10px; padding:12px }
+.wb-charmBubble{
+  position:relative; margin:2px 0; padding:10px 12px; border-radius:14px;
+  background:var(--dsw-alias-bg-layer-2); border:1px solid rgba(255,158,196,.24);
+}
+.wb-charmBubble::before{
+  content:''; position:absolute; left:20px; top:-6px; width:10px; height:10px; border-radius:2px;
+  background:inherit; border-left:1px solid rgba(255,158,196,.24); border-top:1px solid rgba(255,158,196,.24);
+  transform:rotate(45deg);
+}
+.wb-charmBubble .wb-onboardLead{ margin:0; padding:0; border:0; font-weight:600; line-height:1.72 }
+.wb-modalCharm .wb-stepBar{ gap:8px; margin:2px 0 6px }
+.wb-modalCharm .wb-stepChip{
+  height:26px; line-height:26px; padding:0 11px; border-radius:999px;
+  transform:rotate(-1.2deg);
+  transition:transform .14s ease, background .14s ease, color .14s ease, border-color .14s ease;
+}
+.wb-modalCharm .wb-stepChip:nth-child(2n){ transform:rotate(1.1deg) }
+.wb-modalCharm .wb-stepChip:hover{ transform:translateY(-1px) rotate(0) scale(1.03); border-color:rgba(255,158,196,.55) }
+.wb-modalCharm .wb-stepChip.done{ color:#3d7a54; border-color:rgba(61,122,84,.45); background:rgba(61,122,84,.10) }
+.wb-modalCharm .wb-stepChip.on{
+  color:#3a1f2b; border-color:transparent;
+  background:linear-gradient(135deg, var(--wb-cute-1), var(--wb-cute-2));
+  box-shadow:0 4px 12px rgba(255,143,177,.35);
+}
+.wb-charmList{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:7px }
+.wb-charmList>li{
+  position:relative; padding:8px 10px 8px 30px; border-radius:12px; line-height:1.85;
+  background:var(--dsw-alias-bg-layer-1); border:1px dashed rgba(255,158,196,.32);
+  animation:wbSplashRise .32s both;
+}
+.wb-charmList>li:nth-child(2){ animation-delay:.05s }
+.wb-charmList>li:nth-child(3){ animation-delay:.10s }
+.wb-charmList>li:nth-child(4){ animation-delay:.15s }
+.wb-charmList>li::before{ content:'✿'; position:absolute; left:10px; top:7px; color:var(--wb-cute-1); font-size:12px }
+.wb-charmFootNote{ color:var(--dsw-alias-label-tertiary) }
+
+@keyframes wbSplashIn{ from{ opacity:0 } to{ opacity:1 } }
+@keyframes wbSplashRise{ from{ opacity:0; transform:translateY(8px) } to{ opacity:1; transform:none } }
+@keyframes wbFloat{ 0%,100%{ transform:translate3d(0,0,0) } 50%{ transform:translate3d(0,-14px,0) } }
+@keyframes wbMascotBob{ 0%,100%{ transform:translateY(0) rotate(-2deg) } 50%{ transform:translateY(-3px) rotate(2deg) } }
+@keyframes wbCharmPop{ from{ opacity:0; transform:translateY(10px) scale(.96) } to{ opacity:1; transform:none } }
+@media (prefers-reduced-motion: reduce){
+  .wb-splash, .wb-splashZh, .wb-splashEn, .wb-splashFoot, .wb-splashGo,
+  .wb-charmMascot, .wb-modalCharm, .wb-charmList>li{ animation:none !important }
+  .wb-splashOrb{ animation:none !important }
+}
 `
 
     /* ------------------------------ 通信 ------------------------------ */
@@ -1922,6 +2113,8 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
        */
       const [onboardOpen, setOnboardOpen] = React.useState(false)
       const [onboardClosed, setOnboardClosed] = React.useState(false)
+      /** 开屏是否已被本次挂载关掉（跨刷新由 localStorage 的版本戳管）。 */
+      const [splashClosed, setSplashClosed] = React.useState(false)
       const [onboardStep, setOnboardStep] = React.useState(0)      /**
        * 重建索引的进度/结果（v1.3）。
        * 迁移是**一条链**（建库 → 导入 → 验证），所以要有地方报告「现在走到第几步」——
@@ -2527,6 +2720,11 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const onboardSeenOnServer = result?.onboarding?.seen
       const showOnboard =
         onboardOpen || (!onboardClosed && onboardSeenOnServer === false && !readOnboardFlag())
+      /**
+       * 开屏：渲染期派生（与引导同一个理由 —— 首屏不要先画一遍空面板）。
+       * 顺序上它盖在引导之上：先看幕，关掉幕才看到引导。
+       */
+      const showSplash = !splashClosed && readSplashFlag() !== SPLASH_VERSION
       const phase = state.phase
       const busy = state.busy
       /** 2.1 没有投料流水线，`inventory` / `discovery` 恒为空 —— 保留读取点只为不炸旧载荷。 */
@@ -2758,24 +2956,21 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
        *
        * 用户给的定义就是这个（"根据本地文件重新生成"），不是单纯重读：
        * agent 改完 txt 之后，成品 `世界书.html/json` 还是旧的，光重读等于看旧书。
-       * 所以先跑既有的派生链（`merge_docs → export_docs`，零 token、确定性），再重读成品与清单。
+       * 所以直接调 2.1 的 `export`（kind=book，走 wb_export_book，零 token、确定性），再重读成品与清单。
+       * 2026-12-03 修：以前发的是 2.0 的 `merge_docs`/`export_docs`，服务端动作表里根本没有这两个名字，
+       * 点下去只会得到一条"未知的面板动作"。
        *
        * 注意：这条链**会写文件**（成品库/世界书.html 等），因此按钮 title 里写明，
        * 不能藏在一个看起来只读的"刷新"后面还不说明。
        */
       const refreshWorldbook = async () => {
         setDocsBusy(true)
-        for (const action of ['merge_docs', 'export_docs']) {
-          const data = await run(action)
-          const p = pickPayload(data) ?? {}
-          if (p.ok === false) {
-            setNotice(`${action}：${(p.errors ?? [])[0] ?? p.hint ?? '失败'}`)
-            break
-          }
-          if (p.empty === true) {
-            setNotice(p.hint ?? '还没有条目文档。')
-            break
-          }
+        const data = await run('export', { kind: 'book', format: 'html' })
+        const p = pickPayload(data) ?? {}
+        if (p.ok === false) {
+          setNotice(`生成世界书：${(p.errors ?? [])[0] ?? p.hint ?? p.message ?? '失败'}`)
+        } else if (p.empty === true) {
+          setNotice(p.hint ?? '还没有条目文档。')
         }
         await loadBook()
         const tree = await loadDocs()
@@ -2885,14 +3080,26 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
       const header = h(
         'div',
         { className: 'wb-bar' },
-        // 左对齐：标题。右对齐：刷新 · 世界书 · 思维导图 · 设置（按用户给的顺序）。
-        h('span', { className: 'wb-title' }, h('span', { className: 'wb-dot' }), displayName(hostVersion)),
+        // 左对齐：标题。右对齐：版本 · 刷新 · 世界书 · 设置（按用户给的顺序）。
+        h('span', { className: 'wb-title' }, h('span', { className: 'wb-dot' }), BASE_NAME),
         /**
-         * 构建号**显示在标题栏**（2026-11-26）：面板是宿主发来的静态文件，
-         * 浏览器缓存会让旧 client 继续跑 —— 之后所有"我改了但没生效"，先看这里：
-         * 号不对就是缓存（硬刷新即可），别再猜代码。
+         * 版本 + 构建号**合成一处**（2026-12-03 用户裁决：两处只留一个）。
+         * 面板是宿主发来的静态文件，浏览器缓存会让旧 client 继续跑 —— 这里号不对就是缓存（硬刷新即可）。
+         * 双击仍然重看开屏（只改本机标记）。
          */
-        h('span', { className: 'wb-meta', title: '面板客户端构建号；硬刷新后应变为最新', style: { opacity: '0.6', fontSize: '10px' } }, `build ${CLIENT_BUILD}`),
+        h('span', {
+          className: 'wb-meta',
+          title: '插件版本 · 客户端构建号；硬刷新后应变为最新。双击重看开屏',
+          style: { opacity: '0.6', fontSize: '10px' },
+          onDoubleClick: () => {
+            try {
+              window.localStorage?.removeItem?.(SPLASH_KEY)
+            } catch {
+              /* 存不进去也不影响重看 */
+            }
+            setSplashClosed(false)
+          },
+        }, hostVersion ? `v${hostVersion} · ${CLIENT_BUILD}` : CLIENT_BUILD),
         h(
           'button',
           {
@@ -4486,6 +4693,15 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         void send('onboarding', { seen: true })
       }
 
+      /**
+       * 关掉开屏。**只记本机**：这是"这个浏览器看过这一版幕"，不是团队级状态，
+       * 所以不写服务端、也不碰 onboarding.json（两份标记互不覆盖，见 SPLASH_KEY 注释）。
+       */
+      const finishSplash = () => {
+        markSplashFlag()
+        setSplashClosed(true)
+      }
+
       const bindGroup = async (gid) => {
         if (!gid || gid === currentGid) return
         setState((s) => ({ ...s, busy: 'groups' }))
@@ -5529,10 +5745,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         void refresh()
         return true
       }
-      const regenerateBook = async () => {
-        if (!(await produce('merge_docs')())) return false
-        return produce('export_docs')()
-      }
+      const regenerateBook = async () => produce('export', { kind: 'book', format: 'html' })()
       const outBtn = (label, opts = {}) =>
         h(
           'button',
@@ -5604,7 +5817,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                 disabled: busy !== null || docsCount === 0 || !mindmapOn2,
                 title: !mindmapOn2 ? '「思维导图」是高级功能，先去 ⚙ 设置 → 高级功能打开' : docsCount === 0 ? '条目文档为 0 篇' : '重新生成思维导图',
                 onClick: async () => {
-                  if (await produce('mindmap')()) openFolderSoon(outDir, '思维导图')
+                  if (await produce('export', { kind: 'mindmap', format: 'html' })()) openFolderSoon(outDir, '思维导图')
                 },
               },
               '重新生成',
@@ -5715,7 +5928,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         : h(
             'div',
             {
-              className: 'wb-overlay',
+              className: 'wb-overlay wb-overlayCharm',
               key: 'onboard',
               onClick: (ev) => {
                 if (ev.target === ev.currentTarget) finishOnboard()
@@ -5723,21 +5936,36 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
             },
             h(
               'div',
-              { className: 'wb-modal', onClick: (ev) => ev.stopPropagation() },
+              { className: 'wb-modal wb-modalCharm', onClick: (ev) => ev.stopPropagation() },
               h(
                 'div',
-                { className: 'wb-modalHead' },
+                { className: 'wb-modalHead wb-charmHead' },
+                /** 小书灵：纯 CSS 画的（零图片资源），只在引导页出现 */
                 h(
                   'span',
-                  { className: 'wb-modalTitle' },
-                  `新手上路 · ${onboardStepSafe + 1}/${ONBOARD_STEPS.length} · ${onboardCurrent.title}`,
+                  { className: 'wb-charmMascot', key: 'mascot', 'aria-hidden': 'true' },
+                  h('i', { className: 'wb-charmMascotEye l', key: 'e1' }),
+                  h('i', { className: 'wb-charmMascotEye r', key: 'e2' }),
+                  h('i', { className: 'wb-charmMascotMouth', key: 'm' }),
+                  h('i', { className: 'wb-charmMascotBlush l', key: 'b1' }),
+                  h('i', { className: 'wb-charmMascotBlush r', key: 'b2' }),
+                ),
+                h(
+                  'span',
+                  { className: 'wb-charmHeadText', key: 'headText' },
+                  h(
+                    'span',
+                    { className: 'wb-modalTitle' },
+                    `新手上路 · ${onboardStepSafe + 1}/${ONBOARD_STEPS.length} · ${onboardCurrent.title}`,
+                  ),
+                  h('span', { className: 'wb-charmSub' }, `${onboardCurrent.emoji ?? '✦'} ${onboardCurrent.tip ?? ''}`),
                 ),
                 h('span', { style: { flex: 1 } }),
-                h('button', { className: 'wb-btn', title: '不再显示（随时可从顶栏「引导」重开）', onClick: () => finishOnboard() }, '跳过 ✕'),
+                h('button', { className: 'wb-btn wb-charmSkip', title: '不再显示（随时可从顶栏「引导」重开）', onClick: () => finishOnboard() }, '跳过 ✕'),
               ),
               h(
                 'div',
-                { className: 'wb-modalBody', key: 'onboardBody' },
+                { className: 'wb-modalBody wb-charmBody', key: 'onboardBody' },
                 /** 步骤条：四步一眼看全，当前高亮、走过的打勾；可点任一格直接跳过去 */
                 h(
                   'div',
@@ -5751,21 +5979,29 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                         title: `跳到「${step.title}」`,
                         onClick: () => setOnboardStep(index),
                       },
-                      `${index < onboardStepSafe ? '✓ ' : `${index + 1} `}${step.title}`,
+                      `${index < onboardStepSafe ? '✓' : `${index + 1}`} ${step.emoji ?? ''} ${step.title}`.trim(),
                     ),
                   ),
                 ),
-                h('p', { className: 'wb-onboardLead', key: 'lead' }, onboardCurrent.lead),
+                h(
+                  'div',
+                  { className: 'wb-charmBubble', key: 'bubble' },
+                  h('p', { className: 'wb-onboardLead', key: 'lead' }, onboardCurrent.lead),
+                ),
                 h(
                   'ul',
-                  { className: 'wb-onboardList', key: 'list' },
+                  { className: 'wb-onboardList wb-charmList', key: 'list' },
                   ...onboardCurrent.bullets.map((text, index) => h('li', { key: `b-${index}` }, text)),
                 ),
               ),
               h(
                 'div',
                 { className: 'wb-modalFoot' },
-                h('span', { className: 'wb-meta' }, '首次安装只弹一次；顶栏「引导」可以重看'),
+                h(
+                  'span',
+                  { className: 'wb-meta wb-charmFootNote' },
+                  onboardStepSafe === ONBOARD_STEPS.length - 1 ? '看完就可以开工啦 ✦' : '别怕点错；顶栏「引导」随时能重看',
+                ),
                 h('span', { style: { flex: 1 } }),
                 onboardStepSafe > 0
                   ? h('button', { className: 'wb-btn', onClick: () => setOnboardStep(onboardStepSafe - 1) }, '上一步')
@@ -5774,6 +6010,37 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
                   ? h('button', { className: 'wb-btn primary', onClick: () => setOnboardStep(onboardStepSafe + 1) }, '下一步')
                   : h('button', { className: 'wb-btn primary', onClick: () => finishOnboard() }, '开始使用'),
               ),
+            ),
+          )
+
+      /**
+       * 开屏（2026-12-03）：一屏一诗，一次就够。
+       *
+       * 为什么盖在引导**之上**：先看"这插件长什么样"（幕），关掉幕才是"怎么用"（引导）。
+       * 两者独立记忆（SPLASH_KEY / ONBOARD_KEY），互不覆盖。
+       *
+       * 退出**只有一条路**：点「开始吧 →」（2026-12-03 用户裁决）。
+       * 以前整层可点、文案还写着"点任意处也可以"—— 那是把"读一读"和"跳过"混成同一个动作，
+       * 手一抖就进去了。现在整层不接 onClick，也不再给点击提示。
+       */
+      const splashScreen = !showSplash
+        ? null
+        : h(
+            'div',
+            { className: 'wb-splash', key: 'splash' },
+            h('span', { className: 'wb-splashOrb o1', key: 'o1', 'aria-hidden': 'true' }),
+            h('span', { className: 'wb-splashOrb o2', key: 'o2', 'aria-hidden': 'true' }),
+            h('span', { className: 'wb-splashOrb o3', key: 'o3', 'aria-hidden': 'true' }),
+            h(
+              'div',
+              { className: 'wb-splashBody' },
+              h('span', { className: 'wb-splashKicker', key: 'kicker' }, '写给第一次打开的你'),
+              h('p', { className: 'wb-splashZh', key: 'zh1' }, '你的灵感也会萌发、交织、填满我，'),
+              h('p', { className: 'wb-splashEn', key: 'en1' }, 'Your inspiration will sprout, intertwine, and fill me.'),
+              h('p', { className: 'wb-splashZh wb-splashZh2', key: 'zh2' }, '那我也会是你的画布么？'),
+              h('p', { className: 'wb-splashEn wb-splashIndent', key: 'en2' }, 'Will I also be your canvas?'),
+              h('div', { className: 'wb-splashFoot', key: 'foot' }, `世界书助手 · build ${CLIENT_BUILD}`),
+              h('button', { className: 'wb-splashGo', key: 'go', onClick: () => finishSplash() }, '开始吧 →'),
             ),
           )
 
@@ -5909,6 +6176,7 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
         importModal,
         peakModal,
         onboardModal,
+        splashScreen,
       )
     }
 

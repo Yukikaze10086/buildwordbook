@@ -6,206 +6,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createRuntime, expand, findAll, textOf, extractFactoryBody } from '../support/client-runtime.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..', '..')
-
-function sameDeps(a, b) {
-  if (!a || !b) return false
-  if (a.length !== b.length) return false
-  return a.every((item, index) => Object.is(item, b[index]))
-}
-
-/**
- * 最小 React 运行时。
- *
- * 关键点：**state 的归属要按组件实例**。若按全局下标存，两个组件各用自己的 useState
- * 会互相覆盖（首屏就对不上）。这里给每次组件展开分配一个稳定实例 id（类型名 + 出现序号），
- * hooks 的键是 `实例id#hook序号`，多轮渲染装配一致。
- */
-function createRuntime() {
-  const store = new Map()
-  let currentId = 'root'
-  let cursor = 0
-  const effects = []
-  let pending = false
-  const counters = new Map()
-
-  const begin = (type) => {
-    const name = (typeof type === 'function' && type.name) || String(type)
-    const seq = (counters.get(name) ?? 0) + 1
-    counters.set(name, seq)
-    currentId = `${name}#${seq}`
-    cursor = 0
-  }
-  const key = () => `${currentId}#${cursor++}`
-
-  const React = {
-    createElement(type, props, ...children) {
-      const flat = children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false)
-      return { type, props: { ...(props ?? {}), children: flat } }
-    },
-    Fragment: 'fragment',
-    Component: class {
-      constructor(props) {
-        this.props = props
-        this.state = {}
-      }
-      setState(patch) {
-        this.state = { ...this.state, ...(typeof patch === 'function' ? patch(this.state) : patch) }
-      }
-    },
-    useState(initial) {
-      const cell = key()
-      if (!store.has(cell)) store.set(cell, typeof initial === 'function' ? initial() : initial)
-      const set = (next) => {
-        const prev = store.get(cell)
-        const value = typeof next === 'function' ? next(prev) : next
-        if (!Object.is(prev, value)) {
-          store.set(cell, value)
-          pending = true
-        }
-      }
-      return [store.get(cell), set]
-    },
-    useRef(initial) {
-      const cell = key()
-      if (!store.has(cell)) store.set(cell, { current: initial })
-      return store.get(cell)
-    },
-    useCallback(fn, deps) {
-      const cell = key()
-      const prev = store.get(cell)
-      if (prev && sameDeps(prev.deps, deps)) return prev.fn
-      store.set(cell, { fn, deps })
-      return fn
-    },
-    useMemo(fn, deps) {
-      const cell = key()
-      const prev = store.get(cell)
-      if (prev && sameDeps(prev.deps, deps)) return prev.value
-      const value = fn()
-      store.set(cell, { value, deps })
-      return value
-    },
-    useEffect(fn, deps) {
-      const cell = key()
-      const prev = store.get(cell)
-      if (prev && sameDeps(prev.deps, deps)) return
-      store.set(cell, { deps })
-      effects.push(fn)
-    },
-    useLayoutEffect(fn, deps) {
-      React.useEffect(fn, deps)
-    },
-  }
-
-  return {
-    React,
-    effects,
-    begin,
-    consumePending() {
-      const value = pending
-      pending = false
-      return value
-    },
-    resetCounters() {
-      counters.clear()
-    },
-  }
-}
-
-/** 把元素树里的函数/类组件展开成宿主元素。 */
-function expand(node, runtime, depth = 0) {
-  if (node === null || node === undefined || node === false) return null
-  if (typeof node === 'string' || typeof node === 'number') return { type: '#text', text: String(node) }
-  if (Array.isArray(node)) return node.map((child) => expand(child, runtime, depth)).filter(Boolean)
-  if (depth > 14) return null
-
-  const { type, props } = node
-  if (typeof type === 'function') {
-    runtime.begin(type)
-    if (type.prototype && typeof type.prototype.render === 'function') {
-      const instance = new type(props)
-      instance.state = instance.state ?? {}
-      return expand(instance.render(), runtime, depth + 1)
-    }
-    return expand(type(props), runtime, depth + 1)
-  }
-  const children = (props?.children ?? []).map((child) => expand(child, runtime, depth + 1)).filter(Boolean)
-  return { type, props: { ...props, children } }
-}
-
-function findAll(node, predicate, out = []) {
-  if (!node) return out
-  if (Array.isArray(node)) {
-    for (const child of node) findAll(child, predicate, out)
-    return out
-  }
-  if (predicate(node)) out.push(node)
-  for (const child of node.props?.children ?? []) findAll(child, predicate, out)
-  return out
-}
-
-const textOf = (node) => {
-  if (!node) return ''
-  if (Array.isArray(node)) return node.map(textOf).join('')
-  if (node.text !== undefined) return node.text
-  return (node.props?.children ?? []).map(textOf).join('')
-}
-
-/** 取 factory(require) 的函数体（花括号配平，避开字符串与注释）。 */
-function extractFactoryBody(source) {
-  const head = source.indexOf('factory(require) {')
-  if (head < 0) return null
-  const start = head + 'factory(require) {'.length
-  let depth = 1
-  let index = start
-  let inString = null
-  let inLineComment = false
-  let inBlockComment = false
-  for (; index < source.length; index += 1) {
-    const ch = source[index]
-    const prev = source[index - 1]
-    if (inLineComment) {
-      if (ch === '\n') inLineComment = false
-      continue
-    }
-    if (inBlockComment) {
-      if (ch === '/' && prev === '*') {
-        inBlockComment = false
-        index += 1
-      }
-      continue
-    }
-    if (inString) {
-      if (ch === '\\') {
-        index += 1
-        continue
-      }
-      if (ch === inString) inString = null
-      continue
-    }
-    if (ch === '/' && source[index + 1] === '/') {
-      inLineComment = true
-      continue
-    }
-    if (ch === '/' && source[index + 1] === '*') {
-      inBlockComment = true
-      continue
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      inString = ch
-      continue
-    }
-    if (ch === '{') depth += 1
-    else if (ch === '}') {
-      depth -= 1
-      if (depth === 0) break
-    }
-  }
-  return depth === 0 ? source.slice(start, index) : null
-}
 
 export const suite = {
   name: 'r14/面板渲染冒烟（真渲染元素树 · 四格布局 · 无打开控件）',
@@ -446,6 +250,59 @@ export const suite = {
         }
       }
       t.ok(textOf(tree).includes('面板介绍'), '点「下一步」应走到「面板介绍」')
+    }
+
+    // ── 开屏（2026-12-03）：首次打开的一层幕；纯 CSS、零图片资源 ──
+    //    设计取自 session-5ce80b2f（首次启动开屏方案）：中文两行 + 英文回声 + 落款。
+    const splashOf = (root) => findAll(root, (node) => String(node?.props?.className ?? '').split(' ').includes('wb-splash'))
+    t.eq(splashOf(tree).length, 1, '首次打开应出现开屏')
+    /**
+     * 退出只有一条路（2026-12-03 用户裁决）：整层与内层都**不接点击**，
+     * 只有「开始吧 →」能进。以前整层可点、还写着"点任意处也可以"，手一抖就跳过了。
+     */
+    t.eq(typeof splashOf(tree)[0]?.props?.onClick, 'undefined', '开屏整层不接点击（不是点任意处就进）')
+    const splashBody = findAll(tree, (node) => String(node?.props?.className ?? '') === 'wb-splashBody')[0]
+    t.eq(typeof splashBody?.props?.onClick, 'undefined', '开屏正文层也不接点击（不再 stopPropagation 兜底）')
+    const splashText = textOf(splashOf(tree)[0] ?? {})
+    t.eq(splashText.includes('点这块幕'), false, '开屏不再提示「点任意处」')
+    t.ok(splashText.includes('那我也会是你的画布么'), '开屏带设计稿的第二行')
+    t.ok(splashText.includes('Your inspiration will sprout'), '开屏带英文回声')
+    const splashGo = findAll(tree, (node) => node.type === 'button' && textOf(node) === '开始吧 →')[0]
+    t.ok(Boolean(splashGo), '开屏有「开始吧」按钮')
+    if (splashGo?.props?.onClick) {
+      splashGo.props.onClick()
+      for (let pass = 0; pass < 3; pass += 1) {
+        runtime.resetCounters()
+        runtime.effects.length = 0
+        tree = expand({ type: bodyComponent, props: { sessionId: 'render-smoke' } }, runtime)
+        for (const effect of runtime.effects) {
+          try {
+            effect()
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+      t.eq(splashOf(tree).length, 0, '点「开始吧」后开屏消失')
+      // 本机重看入口：双击顶栏 build 号（只在浏览器里生效；测试里 localStorage 是桩，但状态要能复位）
+      const buildSpan = findAll(tree, (node) => String(node?.props?.className ?? '') === 'wb-meta' && /^(v|\d{4}-)/.test(textOf(node)))[0]
+      t.ok(Boolean(buildSpan?.props?.onDoubleClick), '顶栏「版本 · 构建号」可双击重看开屏')
+      if (buildSpan?.props?.onDoubleClick) {
+        buildSpan.props.onDoubleClick()
+        for (let pass = 0; pass < 3; pass += 1) {
+          runtime.resetCounters()
+          runtime.effects.length = 0
+          tree = expand({ type: bodyComponent, props: { sessionId: 'render-smoke' } }, runtime)
+          for (const effect of runtime.effects) {
+            try {
+              effect()
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        t.eq(splashOf(tree).length, 1, '双击版本号后开屏可重看')
+      }
     }
 
     // ── 待确认清单：面板内浮动大页（2026-11-30 定稿）──
