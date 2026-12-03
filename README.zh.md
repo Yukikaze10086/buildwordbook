@@ -44,7 +44,7 @@ DeepSeek Harness（DSH）插件：把对话与资料整理成一份**可查阅�
 ## 安装
 
 ```bash
-# 方式一：npm
+# 方式一：npm（发布后可用；未发布时用方式四）
 dsh plugin add dsh-worldbook
 
 # 方式二：本地目录（开发时）
@@ -62,7 +62,7 @@ dsh plugin add /绝对路径/dsh-worldbook
 
 > Desktop 版的 profile 由应用管理，命令行加的插件可能装进 `profiles/web` 而不出现在桌面端 —— 桌面端请在**插件 → 添加插件**里填 `github:Yukikaze10086/dsh-worldbook`。
 
-装完**重启 DSH**（后端模块不会热重载），再开新会话。面板在 DSH 右侧栏「世界书助手」。
+npm 渠道发布后可用；**装完必须重启 DSH**（后端模块不会热重载），再开新会话。面板在 DSH 右侧栏「世界书助手」。
 插件不含日常 CLI、不跑安装脚本、**零运行时依赖**。
 
 ## 工具面（19 个 `wb_*`，四分类）

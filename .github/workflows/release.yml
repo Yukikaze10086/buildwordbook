@@ -1,0 +1,44 @@
+name: Release
+
+# 打 tag（v2.1.0）或手动触发：先跑与 CI 相同的守门，再发 npm（带 provenance）。
+# 前置：仓库 Settings → Secrets 里配 NPM_TOKEN（Automation token，绕过 2FA 用）；
+#       npm 账号对该包名有发布权；tag 必须与 package.json 的 version 一致。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # npm provenance（公链上可验证「这个包由这次构建产出」）
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: 语法检查
+        run: node scripts/check-syntax.mjs
+
+      - name: 构建 bundle
+        run: node scripts/build-dist.mjs
+
+      - name: 全量测试
+        run: node test/run.mjs
+
+      - name: 发布包自检（不装 npm 也能算清打哪些文件）
+        run: node scripts/check-package.mjs
+
+      - name: 校验 tag 与 package.json version 一致
+        run: node -e "const v=require('./package.json').version; const t=(process.env.GITHUB_REF_NAME||'').replace(/^v/,''); if(!process.env.GITHUB_REF_NAME){console.log('workflow_dispatch: 跳过 tag 校验')}else if(t!==v){console.error('tag',t,'!= package.json',v);process.exit(1)}else{console.log('tag ok:',v)}"
+
+      - name: 发布到 npm
+        run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

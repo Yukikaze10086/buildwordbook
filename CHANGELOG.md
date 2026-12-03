@@ -6,6 +6,20 @@
 > 口径：31 个测试套件 / 2028 条断言全绿（审计前是 30 套件 / 1868 条，其中 4 条是恒真假绿）。
 > 规模：67 个文件，+1222 / −5800 行（净减 4578 行）；零引用导出 56 → 3。
 
+### 发布（2026-12-04，npm 渠道准备）
+
+- **`scripts/check-package.mjs`**：本机没有 npm，也能按 npm 规则复算"会打进 tarball 的文件"——
+  `files` 白名单（目录展开）→ 逐条 `!` 排除 → 加上 npm 永远带的 package.json / README* / LICENSE* / main；
+  再校验必需项（19 个工具入口、dist、locale、DETAIL、SKILL…）、禁入项（test/、_tmp、.bak）、
+  manifest 字段（license / repository / engines.dsh / dsh.bundle.patch / exports 目标存在 / icon ≤256 KiB）
+  与体积。接进 `verify` 与 `prepack`，CI 与 release 都跑。
+- **`.github/workflows/release.yml`**：打 `v*` tag（或手动）→ 语法/构建/全量测试/包自检 →
+  校验 tag 与 `package.json#version` 一致 → `npm publish --access public --provenance`。
+- **`package.json`**：补 `publishConfig.access = "public"`、`pack:check` 脚本；
+  `prepack` 现在四道门（语法 → 构建 → 测试 → 包自检）。
+- 实测包体：**89 个文件 / 2.19 MB**（dist 830.6 KB + src 776.3 KB + 根目录 535.4 KB）。
+- 注意：npm 渠道**还没发布**；首次发布需要 npm 账号、`NPM_TOKEN` 与一次手工 `npm publish`。
+
 ### 许可证（2026-12-03）
 
 - **MIT → AGPL-3.0-or-later**：`LICENSE` 换成 AGPLv3 全文（34 KB，含 §13 网络条款），

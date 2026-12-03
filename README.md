@@ -48,7 +48,7 @@ else from it:
 ## Install
 
 ```bash
-# npm
+# npm (once published; until then use the GitHub line below)
 dsh plugin add dsh-worldbook
 
 # local directory (development)
