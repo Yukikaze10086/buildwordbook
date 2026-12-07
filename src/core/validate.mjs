@@ -1,5 +1,7 @@
 // 校验（施工 §7 `wb_validate`）：确定性半边 + 语义工单。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-validate
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -14,11 +16,6 @@ import { checkFidelity, describeGaps, omissionNote } from './fidelity.mjs'
 import { CORE_RELATIONS, SYMMETRIC, planMentions } from './graph.mjs'
 import * as dao from '../store/dao.mjs'
 
-/**
- * 「库与 txt 是不是同一份」的证据（W-11）——
- * 2.0 的 `verify_store` 有 L0/L1/L2 + `changes`/`scanErrors`，2.1 把它压缩成这一块，
- * 至少让"有没有漂移、差在哪几篇"能一次问清楚，而不是只回一条 INDEX_STALE。
- */
 function consistencyOf(context) {
   let scanned
   try {
@@ -28,7 +25,7 @@ function consistencyOf(context) {
   }
   const changed = (scanned.drift ?? []).map((item) => item.file)
   const missing = scanned.missing ?? []
-  // 未回收的旧库/旁路库（迁移没走完、或 --keep 留下的）：证明「你看到的不是全部」
+
   const leftovers = []
   try {
     const dir = path.dirname(context.paths.store)
@@ -41,7 +38,7 @@ function consistencyOf(context) {
       }
     }
   } catch {
-    /* 尽力而为 */
+
   }
   return {
     supported: scanned.supported !== false,
@@ -54,13 +51,6 @@ function consistencyOf(context) {
   }
 }
 
-/**
- * 跨组同名（2026-11-25 用户指出的设计风险）。
- *
- * 库里 `group_id` 已经把两条同名设定分开了，`resolveOrThrow` 也按会话绑定组解析，
- * 所以**按名字读不会串组**；但一旦产物/人工核对离开"绑定组"这个上下文（导出的库、给人看的清单、
- * 接手的人），同名不同组就很容易被当成同一件事。这里只**如实提示**，不阻止（各组的产物已按组分开）。
- */
 function crossGroupSameName(context) {
   const db = context.db
   if (!db) return []
@@ -84,28 +74,119 @@ function crossGroupSameName(context) {
 }
 
 /**
- * 图谱体检（P1-24）。
+ * 主语纪律检查（2026-12-04 用户裁决：一个条目文件只用一个主语，别名只服务检索与小说话境）。
  *
- * 为什么放在校验里：关系是**唯一一种没有任何 DDL 兜底**的写入 —— 老库没有 core 的 CHECK，
- * 端点被软删、边还留着，也都不会报错。于是"图看起来有条边"和"这条边现在还有意义"是两件事，
- * 只有体检能把它们分开。
- *
- * 四类问题，都只**如实报告**、不改库（校验不该顺手修数据）：
- *   ① 非法 core（不在 16 条里，`mentions` 合法）；
- *   ② 自环 / 反向成环（`A part-of B` 且 `B part-of A`）；
- *   ③ 端点已软删或不存在（`dao.danglingEdges`）；
- *   ④ `mentions` 过期：库里条数 ≠ 按盘上正文现算的条数 —— **只给计数与建议**，
- *      真重算要走 `wb_graph{action:'rebuild-mentions'}`（它会先删本组 script 边再重建）。
- *
- * 结果并进现有 `conflicts`/`workOrder`，不新增顶层字段（`wb_validate` 的返回结构不动）。
+ * 两种病：
+ *  ① 时间自己：条目名之外还拿别名当正文的第二种写法（同一段里「天使 / 炽天使 / Seraph」混用）；
+ *  ② 写串了：正文里出现**别的条目**的名字/别名 —— 这种多半是两个实体挤进了一篇。
+ * 都是 warning（不阻断导出），但会进 workOrder，让 agent 自己改。
  */
+function subjectHealth(context) {
+  const db = context.db
+  const conflicts = []
+  const workOrder = []
+  if (!db) return { conflicts, workOrder }
+  const groupId = context.groupId
+  let entries = []
+  try {
+    entries = dao.listEntries(db, { groupId })
+  } catch {
+    return { conflicts, workOrder }
+  }
+  const aliasOwner = new Map()
+  const aliasesBySid = new Map()
+  for (const entry of entries) {
+    let aliases = []
+    try {
+      aliases = dao.listAliases(db, { groupId, sid: entry.sid })
+    } catch {
+      aliases = []
+    }
+    aliasesBySid.set(entry.sid, aliases)
+    for (const alias of aliases) aliasOwner.set(alias, entry.name)
+  }
+  if (aliasOwner.size === 0) return { conflicts, workOrder }
 
-/**
- * 别名体检（I1，2026-12-03）：只查两件机器能确定的事。
- *   ① 悬空：别名指向的条目已不存在/已软删（组隔离下多组共用一份票簿时容易出这种脏行）；
- *   ② 撞名：别名与组内另一条条目的**名字**相同 —— 定位时就成了两义。
- * 不判"这个别名起得好不好"，那是人的事。
- */
+  const countOf = (text, needle) => {
+    if (!text || !needle) return 0
+    let hits = 0
+    let from = 0
+    for (;;) {
+      const at = text.indexOf(needle, from)
+      if (at < 0) return hits
+      hits += 1
+      from = at + needle.length
+    }
+  }
+
+  // 直接读盘：不走 parse 结果 —— 结构有错（如缺「用户原文」）的条目也要能查主语纪律
+  const files = []
+  const walk = (dir) => {
+    let list = []
+    try {
+      list = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const item of list) {
+      const abs = path.join(dir, item.name)
+      if (item.isDirectory()) walk(abs)
+      else if (/\.txt$/i.test(item.name)) files.push(abs)
+    }
+  }
+  walk(context.dirs.docs)
+
+  for (const file of files) {
+    let text = ''
+    try {
+      text = fs.readFileSync(file, 'utf8')
+    } catch {
+      continue
+    }
+    const titleLine = text.split(/\r?\n/).find((line) => /^#\s+/.test(line)) ?? ''
+    const title = titleLine.replace(/^#\s+/, '').trim()
+    if (!title) continue
+    const body = text.replace(titleLine, '')
+    if (!body.trim()) continue
+    const entry = entries.find((item) => item.name === title) ?? null
+
+    // ① 自己的别名混进正文
+    if (entry) {
+      for (const alias of aliasesBySid.get(entry.sid) ?? []) {
+        const hits = countOf(body, alias)
+        if (hits === 0) continue
+        const declared = body.includes(`（别名：${alias}）`) || body.includes(`(别名：${alias})`)
+        if (hits > 1 || !declared) {
+          conflicts.push({
+            code: 'ALIAS_IN_BODY',
+            name: title,
+            alias,
+            file: path.basename(file),
+            message: `「${title}」正文里用了自己的别名「${alias}」（${hits} 次）—— 正文只用一个主语，别名留给检索与对话语境`,
+          })
+          workOrder.push({ name: title, action: 'single-subject', detail: `把正文里的「${alias}」改回条目名；需要交代俗称就写一次「${title}（别名：${alias}）」` })
+        }
+      }
+    }
+
+    // ② 正文里出现别的条目的别名
+    for (const [alias, owner] of aliasOwner) {
+      if (owner === title) continue
+      if (countOf(body, alias) === 0) continue
+      conflicts.push({
+        code: 'ALIAS_CROSS_BODY',
+        name: title,
+        alias,
+        owner,
+        file: path.basename(file),
+        message: `「${title}」正文里出现「${alias}」—— 那是「${owner}」的别名，确认是不是写串了，或拆成两条设定`,
+      })
+      workOrder.push({ name: title, action: 'split-or-fix', detail: `「${alias}」属于「${owner}」：要么改成条目名，要么把这段拆到「${owner}」` })
+    }
+  }
+  return { conflicts, workOrder }
+}
+
 function aliasHealth(context) {
   const db = context.db
   const conflicts = []
@@ -132,7 +213,6 @@ function relationsHealth(context) {
   if (!db) return { conflicts, workOrder }
   const groupId = context.groupId
 
-  // 名字缓存：软删的条目也还在 entries 里，报"已删除的甲"比报裸 sid 有用
   const nameCache = new Map()
   const nameFor = (sid) => {
     if (nameCache.has(sid)) return nameCache.get(sid)
@@ -141,7 +221,6 @@ function relationsHealth(context) {
     return name
   }
 
-  // ① 非法 core：查 relations 全表（不用 v_graph_edges，否则端点死掉的脏行会隐身）
   for (const row of dao.listDistinctCores(db, { groupId })) {
     const core = String(row.core ?? '')
     if (CORE_RELATIONS.includes(core)) continue
@@ -158,11 +237,6 @@ function relationsHealth(context) {
     })
   }
 
-  /**
-   * ② 自环 / 反向成环。
-   * 只看**手写关系**：`mentions` 天然可以双向（甲的正文提到乙、乙也提到甲），那不是环。
-   * 单次最多扫 5000 条 —— 超出的部分这次不判，与导出图谱同一个上限，不假装全知。
-   */
   const edges = dao.listRelations(db, { groupId, includeMention: false, limit: 5000 })
   const keyOf = (source, target, core) => `${source}\u0001${target}\u0001${core}`
   const present = new Set(edges.map((row) => keyOf(row.source_sid, row.target_sid, row.core)))
@@ -176,9 +250,9 @@ function relationsHealth(context) {
       workOrder.push({ action: 'unlink-relation', name: from, detail: `删掉这条自环（${row.core}）` })
       continue
     }
-    if (SYMMETRIC.includes(row.core)) continue // 对称关系只存一条，没有"反向"
+    if (SYMMETRIC.includes(row.core)) continue
     if (!present.has(keyOf(row.target_sid, row.source_sid, row.core))) continue
-    // 一对反向边会各命中一次：按"无序对 + core"去重，只报一条
+
     const pair = [row.source_sid, row.target_sid].sort().join('\u0001')
     const dedupe = `${pair}\u0001${row.core}`
     if (reported.has(dedupe)) continue
@@ -194,7 +268,6 @@ function relationsHealth(context) {
     workOrder.push({ action: 'unlink-relation', name: from, detail: `「${from}」↔「${to}」的 ${row.core} 只留一条` })
   }
 
-  // ③ 端点已软删或不存在：软删触发器本该连带删边，但老库/手工改的库不一定
   for (const row of dao.danglingEdges(db)) {
     if (row.group_id !== groupId) continue
     const from = nameFor(row.source_sid)
@@ -209,7 +282,6 @@ function relationsHealth(context) {
     workOrder.push({ action: 'unlink-relation', name: from, detail: `删掉指向「${to}」的死边（${row.core}）` })
   }
 
-  // ④ mentions 过期：只比计数，绝不落库（现算走 planMentions，与 rebuild 同一套判定）
   try {
     const stored = Number(dao.countRelations(db, { groupId, core: 'mentions' }) ?? 0)
     const plan = planMentions(context)
@@ -243,7 +315,6 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
   }
   const strict = strictness === 'strict'
 
-  // W-11：先记「漂移/盘上缺篇/旧库残留」的证据，再对账 —— 修完就看不到了
   const consistency = consistencyOf(context)
   const receiptWarnings = []
   const prepared = prepareForRead(context)
@@ -266,7 +337,7 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
     const row = resolveOrThrow(context, { sid, name, category, subPath })
     const scan = scanShortdocs({ docsDir: context.dirs.docs, resolver: roleResolverFor(context) })
     const targetFile = row.file
-    // 目录可能是 `a/b.txt` 也可能被写成 `a\b.txt`（Windows 手改/旧库）——两种分隔符都要认
+
     const baseName = String(targetFile).split(/[\\/]/).pop() ?? targetFile
     const errors = scan.errors.filter((line) => String(line).includes(baseName))
     const warnings = scan.warnings.filter((line) => String(line).includes(baseName))
@@ -280,7 +351,7 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
       conflicts.push({ code: 'SCAN_WARNING', entry: row.name, message: line })
       if (strict) workOrder.push({ entry: row.name, action: 'review-warning', detail: line })
     }
-    // W-12：候选正文真的被校验（结构、首行、四段、子条目层级），不再静默忽略
+
     let candidate = null
     if (text !== null && text !== undefined) {
       const fileName = baseName
@@ -323,7 +394,7 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
     conflicts.push({ code: 'DUPLICATE_NAME', name: dup.key, files: dup.files })
     workOrder.push({ action: 'merge-or-rename', name: dup.key, detail: `同名条目分散在：${dup.files.join('、')}` })
   }
-  // 跨组同名：只在 chapter 范围提示一次（各组产物已按组分开，但人读时容易混）
+
   const crossGroup = crossGroupSameName(context)
   for (const item of crossGroup) {
     conflicts.push({ code: 'CROSS_GROUP_DUPLICATE', name: item.name, category: item.category, groups: item.groups })
@@ -334,7 +405,6 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
     })
   }
 
-  // 每篇的"结构完整性"（不判语义）
   for (const doc of scan.docs ?? []) {
     if (!doc.summary) {
       conflicts.push({ code: 'EMPTY_SUMMARY', name: doc.title, file: doc.fileName })
@@ -362,17 +432,18 @@ export function validateWorldbook(context, { scope = 'chapter', sid = null, name
     }
   }
 
-  // 图谱体检（P1-24）：只往既有的 conflicts / workOrder 里加，不动返回结构
   const graphHealth = relationsHealth(context)
   conflicts.push(...graphHealth.conflicts)
   workOrder.push(...graphHealth.workOrder)
 
-  // 别名体检（I1）：悬空 / 撞名
   const aliasChecks = aliasHealth(context)
   conflicts.push(...aliasChecks.conflicts)
   workOrder.push(...aliasChecks.workOrder)
 
-  // 保真：被引用区间里的信息点有没有出现在正文（"临床化改写"唯一可自动检测的信号）
+  const subjectChecks = subjectHealth(context)
+  conflicts.push(...subjectChecks.conflicts)
+  workOrder.push(...subjectChecks.workOrder)
+
   const fidelityTotal = { entries: 0, points: 0, missing: 0 }
   for (const doc of scan.docs ?? []) {
     let text = ''

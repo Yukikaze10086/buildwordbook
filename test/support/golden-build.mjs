@@ -19,15 +19,15 @@ import { validateEntriesDocument } from '../../src/entries.mjs'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
 export const ROOT = path.resolve(HERE, '..', '..')
-export const DOCS_DIR = path.join(ROOT, 'test/fixtures/docs')
+const DOCS_DIR = path.join(ROOT, 'test/fixtures/docs')
 export const GOLDEN_DIR = path.join(ROOT, 'test/fixtures/golden')
-export const FIXTURE_CWD = path.join(ROOT, 'test/fixtures/workspace')
+const FIXTURE_CWD = path.join(ROOT, 'test/fixtures/workspace')
 
 /** 夹具书的名字。**只在这里出现一次**（以前 r1 与 regen 各写一个，直接导致 4 条断言红）。 */
-export const FIXTURE_TITLE = '示例设定书'
+const FIXTURE_TITLE = '示例设定书'
 
 /** 夹具里所有条目引用的来源文件（相对工作区）。 */
-export const SAMPLE_SOURCE = '大肥鱼仓库/投递/示例稿.txt'
+const SAMPLE_SOURCE = '大肥鱼仓库/投递/示例稿.txt'
 
 /**
  * 夹具声明的来源必须**真的存在且已确认**。
@@ -36,7 +36,7 @@ export const SAMPLE_SOURCE = '大肥鱼仓库/投递/示例稿.txt'
  * 「还没有已确认的来源清单 / 暂无法判层」—— 夹具在示范一种插件自己判为错的写法。
  * 这里补一份已确认清单（路径按工作区解析成绝对路径，见 src/core/sources.mjs 的同类处理）。
  */
-export function fixtureManifest() {
+function fixtureManifest() {
   return {
     sources: [
       {

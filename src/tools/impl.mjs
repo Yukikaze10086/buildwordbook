@@ -11,6 +11,7 @@ import { queryGraph, linkRelation, unlinkRelation, graphStats, recomputeMentions
 import { evolutionTimeline, revisionHistory, revisionDetail, exportEvolutionMarkdown } from '../core/evolution.mjs'
 import { validateWorldbook } from '../core/validate.mjs'
 import { groupOptions, createGroup, renameGroup, archiveGroupWithEntries, ensureGroupDirsFor, DEFAULT_GROUP } from '../core/groups.mjs'
+import { listGroupRowsV2, createGroupV2, renameGroupV2, archiveGroupV2 } from '../core/groups-v2.mjs'
 import { listSources, checkSource, sourceText } from '../core/sources.mjs'
 import { listCatalog } from '../core/list.mjs'
 import { buildBrief } from '../core/brief.mjs'
@@ -206,6 +207,37 @@ const move = (context, args) => {
 const remove = (context, args) => deleteEntry(context, args)
 const restore = (context, args) => restoreEntry(context, args)
 const groups = (context, args) => {
+  if (context.layout === 'v2') {
+    const action = String(args?.action ?? 'list').trim()
+    const rows = () => listGroupRowsV2(context, { includeArchived: true })
+    if (action === 'list') return { groups: rows(), total: rows().length, current: context.groupId }
+    if (action === 'create') {
+      const name = String(args?.name ?? '').trim()
+      const created = createGroupV2(context, { name, dir: args?.dir ?? null })
+      return {
+        created,
+        groups: rows(),
+        note: name
+          ? '组已建好（注册表 + 目录 + 组库）；要写这一组，请在面板里把会话绑过去（工具不改绑定）。'
+          : `没给名字，已自动命名「${created.name}」；注册表、目录与组库都建了。要写这一组，请在面板里绑定。`,
+      }
+    }
+    if (action === 'rename') {
+      const gid = String(args?.gid ?? '').trim()
+      const name = String(args?.name ?? '').trim()
+      if (!gid || !name) throw wbError(CODES.INVALID_CONTENT, '改名要带 gid 与 name。')
+      renameGroupV2(context, gid, name)
+      return { groups: rows() }
+    }
+    if (action === 'archive') {
+      const gid = String(args?.gid ?? '').trim()
+      const reason = String(args?.reason ?? '').trim()
+      if (!gid) throw wbError(CODES.INVALID_CONTENT, '归档要带 gid。')
+      const archived = archiveGroupV2(context, gid, { reason })
+      return { archived, groups: rows(), note: '条目软删（可 wb_restore 恢复），目录与组库保留。' }
+    }
+    throw wbError(CODES.INVALID_CONTENT, '未知的 groups 动作：' + action, { hint: '可用：list / create / rename / archive' })
+  }
   const db = context.db
   const action = String(args?.action ?? 'list').trim()
   const countOf = (gid) => dao.countEntries(db, { groupId: gid })
@@ -271,7 +303,7 @@ const validate = (context, args) => validateWorldbook(context, args)
 /* ───────────────────────── 表 ───────────────────────── */
 
 /** 新名字 → 实现。**顺序即注册顺序**（读 → 写 → 维护 → 生成）。 */
-export const TOOL_IMPL = Object.freeze({
+const TOOL_IMPL = Object.freeze({
   wb_list: list,
   wb_search: search,
   wb_read: read,
@@ -301,7 +333,7 @@ export const TOOL_IMPL = Object.freeze({
  * `wb_graph` 一个旧名拆成两个新工具，所以要按 action 分流。
  */
 /** 工具名归一：2.0 的旧名（wb_append / wb_export / …）已在 2.2 摘除，只认主名。 */
-export function resolveToolCall(tool, args = {}) {
+function resolveToolCall(tool, args = {}) {
   const name = String(tool ?? '')
   if (Object.prototype.hasOwnProperty.call(TOOL_IMPL, name)) return { tool: name, args }
   throw wbError(CODES.INVALID_CONTENT, `未知工具：${name || '(空)'}`, {

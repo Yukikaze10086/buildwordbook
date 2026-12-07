@@ -34,7 +34,7 @@ function nearMatches(context, name) {
     .map((row) => ({ sid: row.sid, displayId: displayId(row), name: row.name, category: row.category_id, brief: row.brief ?? '' }))
 }
 
-export function resolveEntry(context, { sid = null, name = null, category = null, subPath = null } = {}) {
+function resolveEntry(context, { sid = null, name = null, category = null, subPath = null } = {}) {
   const db = context.db
 
   if (sid) {

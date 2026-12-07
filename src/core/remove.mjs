@@ -1,5 +1,7 @@
 // 软删（wb_delete）：进 `回收站/{组}/`（旧工作区是 `草稿/.已删/{组}/`，由布局模块认），可恢复。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-remove
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -40,7 +42,7 @@ export function deleteEntry(context, { sid = null, name = null, category = null,
   }
 
   const abs = assertInside(context.paths.docs, row.file)
-  /* 缺口 5（2026-12-02）：删除也动这个文件 —— 同样要领票，不能和正在写它的 agent 撞车 */
+
   const ticketSession = String(actor?.sessionId ?? context.sessionId ?? 'default')
   const delTicket = claimTicket({ context, fileRel: row.file, sessionId: ticketSession, targetName: row.name })
   if (!delTicket.granted) {
@@ -67,7 +69,7 @@ export function deleteEntry(context, { sid = null, name = null, category = null,
   const at = nowIso()
   const result = withWriteTx(db, () => {
     if (hard) {
-      // 硬删：先删关系（FK CASCADE 也会删），再删行
+
       dao.hardDeleteEntry(db, row.sid)
     } else {
       dao.softDeleteEntry(db, row.sid, at)
@@ -97,27 +99,12 @@ export function deleteEntry(context, { sid = null, name = null, category = null,
   return { sid: row.sid, displayId: displayId(row), rev: result.rev, movedTo, hard, warnings }
 }
 
-/**
- * 恢复软删（`wb_restore`）—— `deleteEntry` 的逆操作。
- *
- * 为什么必须有：2.1 一直说"软删可恢复"，但工具面只有删、没有恢复，误删一次就得
- * 人工去 `草稿/.已删/` 搬文件 + 改库。这里把它做成一个动作：
- *   · 文件：`.已删/<组>/<时间戳>-<原文件名>` → 搬回 `设定条目/<原路径>`（同名多份取最新）；
- *   · 库：`deleted_at` 清空、`current_rev + 1`；
- *   · 台账：`action: "restore"`，before/after 写清从哪搬回哪。
- * 安全边界：只在当前组找；目标文件已存在就报错，**绝不覆盖**别人的文件。
- */
 export function restoreEntry(context, { sid = null, name = null, category = null, subPath = null, trashFile = null, reason, actor = {} } = {}) {
   if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '恢复也必须带 reason。', { hint: '例如「误删，按台账 rev 7 恢复」。' })
   const db = context.db
   if (!db) throw wbError(CODES.INTERNAL_ERROR, '恢复需要库：请以读写模式打开工作区。')
   const groupId = context.groupId
 
-  /**
-   * category 与其它工具同一个口径（P1-5）：以前拿 `category_code`（2 位码）跟中文名/分类 id 比，
-   * 只要给了 category 就永远匹配不上，恢复只能靠 sid。这里改走 normalizeCategory；
-   * subPath 一并接住——同名条目删在不同子路径时，只靠 name 会认错一条。
-   */
   const categoryId = normalizeCategory(category)
   if (category && !categoryId) {
     throw wbError(CODES.INVALID_CONTENT, `分类不合法：${category}`, {
@@ -164,12 +151,12 @@ export function restoreEntry(context, { sid = null, name = null, category = null
   const baseName = path.basename(row.file)
   const pool = []
   if (trashFile) {
-    // trashFile 相对哪个根，老调用方（相对 草稿/）和新调用方（相对 回收站/）都认
+
     for (const root of [context.paths.trash, context.dirs.tempDocs]) {
       try {
         pool.push(assertInside(root, trashFile))
       } catch {
-        /* 这个根下越界就换下一个 */
+
       }
     }
   }
@@ -213,7 +200,7 @@ export function restoreEntry(context, { sid = null, name = null, category = null
     rev: result.rev,
     restoredFrom: relPath(context, found),
     file: row.file,
-    // 软删时 trg_entries_softdelete_cascade 已经把这条目的边删干净了，恢复只能找回正文（P1-22）
+
     relationsRestored: 0,
     warnings: [warn('RELATIONS_LOST', '软删时关系边已被清空，恢复后需要重新建边。')],
   }

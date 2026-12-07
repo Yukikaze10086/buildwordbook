@@ -12,10 +12,10 @@
 //      「把真值当判据」同时避免了把用户名/盘符写死进测试自身。
 
 /** 家目录形态的绝对路径（单反斜杠，即文本/文档里的真实写法）。三选一：Windows / macOS / Linux。 */
-export const HOME_PATH_RE = /(?:[A-Za-z]:\\Users\\[^\\\s"'`]+)|\/Users\/[^/\s"']+|\/home\/[^/\s"']+/
+const HOME_PATH_RE = /(?:[A-Za-z]:\\Users\\[^\\\s"'`]+)|\/Users\/[^/\s"']+|\/home\/[^/\s"']+/
 
 /** Windows 家目录路径被当成**字面量**写进源码时的转义形态（每个分隔符是两个反斜杠）。 */
-export const ESCAPED_HOME_PATH_RE = /[A-Za-z]:\\\\Users\\\\/
+const ESCAPED_HOME_PATH_RE = /[A-Za-z]:\\\\Users\\\\/
 
 /**
  * 一段文本里有没有本机路径泄漏。

@@ -1,5 +1,7 @@
 // 「来源清单」的读取与判层解析器（2.1 补：面板的「提交确认」会写这份文件）。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-sources
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -13,8 +15,7 @@ export function manifestPath(paths) {
   return path.join(paths.logs, MANIFEST_FILE)
 }
 
-/** 读清单；没有或坏了都回 null（判层退回 `unjudged`，不假装能判）。 */
-export function loadManifest(paths) {
+function loadManifest(paths) {
   try {
     const parsed = JSON.parse(fs.readFileSync(manifestPath(paths), 'utf8'))
     return parsed && Array.isArray(parsed.sources) ? parsed : null
@@ -24,18 +25,28 @@ export function loadManifest(paths) {
 }
 
 /**
- * 给 `scanShortdocs()` / `validateShortdoc()` 用的解析器。
+ * 历史台账里的来源键（2026-12-05 用户裁决：引用判定要**认历史**）。
  *
- * ⚠️ 必须先把清单里的**相对路径**按工作区解析成绝对路径再喂进去：
- * `shortdoc.mjs` 的 `normPathKey()` 内部用的是 `path.resolve(p)` —— 相对路径会被解析到
- * **宿主进程的 cwd（profile 目录）**，于是永远匹配不上，判层就静默退回"按文件名认亲"。
- * 这是 2.0 那个「产物写到 process.cwd()」的老坑的同一个根因，只是这次表现在判层。
- *
- * 清单文件本身**仍写相对路径**（工作区可以整体搬走，指纹台账在改名/移动后照样认亲）。
- *
- * 清单不存在时 `hasManifest === false` —— 调用方照旧给一条告警，
- * 但那时告警指向的是**真能点到的**「生成清单 → 提交确认」。
+ * 场景：清单被重写/精简后，条目里「用户原文」指向的来源不在当前清单里 —— 旧版一律报 V9
+ * 「匹配不到任何已确认来源」，成片报错把导出堵死，而那条来源其实在台账里被引用过。
+ * 现在：只要台账里有（`引用历史.json` 的 entries），V9 降级为警告，判层按"历史来源"放行。
  */
+function historyKeySet(context) {
+  const keys = new Set()
+  const history = loadHistorySafely(context)
+  for (const entry of history.entries ?? []) {
+    if (entry?.url) {
+      keys.add(`url:${entry.url}`)
+      continue
+    }
+    const raw = entry?.path
+    if (typeof raw !== 'string' || !raw.trim()) continue
+    const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(context.cwd, raw)
+    keys.add(`file:${normalizePath(abs).toLowerCase()}`)
+  }
+  return keys
+}
+
 export function roleResolverFor(context) {
   const manifest = loadManifest(context.paths)
   const absolute = manifest
@@ -49,22 +60,24 @@ export function roleResolverFor(context) {
         })),
       }
     : null
-  return buildRoleResolver({
+  const base = buildRoleResolver({
     manifest: absolute,
     cwd: context.cwd,
     repoDir: context.paths.repo,
   })
+  const known = historyKeySet(context)
+  return Object.assign(base, {
+    /** 这条定位符是否在历史台账里（用于把 V9 降级成警告，而不是当假溯源）。 */
+    historyKnown(raw) {
+      const text = String(raw ?? '').trim()
+      if (!text) return false
+      if (/^https?:\/\//i.test(text)) return known.has(`url:${text}`)
+      const abs = path.isAbsolute(text) ? path.resolve(text) : path.resolve(context.cwd, text)
+      return known.has(`file:${normalizePath(abs).toLowerCase()}`)
+    },
+  })
 }
 
-/**
- * 来源清单 + 引用台账，给 `wb_sources` 用（2026-11-26 新增）。
- *
- * 为什么要这个工具：agent 写「用户原文：」时必须知道"有哪些来源、哪些是这次新增的、
- * 已经被引用过几次"。这些信息本来只在面板里（来源清单.json + 引用历史.json），
- * 工具面拿不到 —— agent 只能猜路径，写出来的定位符对不上就变成"假溯源"。
- *
- * 只读：不解密、不联网、不改台账。
- */
 export function listSources(context, { limit = 200 } = {}) {
   const manifest = loadManifest(context.paths)
   const history = loadHistorySafely(context)
@@ -80,10 +93,10 @@ export function listSources(context, { limit = 200 } = {}) {
       role: source.role ?? 'user-material',
       group: source.group ?? null,
       kind: source.kind ?? 'file',
-      /** 字节数：agent 排读取顺序要用它，不该为此去开 shell */
+
       bytes: source.bytes ?? null,
       size: source.size ?? null,
-      /** 这次确认时是"历史引用"还是"新增"（台账里没记录 = 这次第一次见） */
+
       status: times > 0 ? 'historical' : 'new',
       times,
       firstSeenAt: hit?.firstSeenAt ?? null,
@@ -92,7 +105,7 @@ export function listSources(context, { limit = 200 } = {}) {
   })
   return {
     ok: true,
-    /** 没有确认过来源时明确说清，别让 agent 以为"没有来源"等于"不用溯源" */
+
     hasManifest: Boolean(manifest) && rows.length > 0,
     generatedAt: manifest?.generatedAt ?? null,
     total: rows.length,
@@ -107,10 +120,9 @@ export function listSources(context, { limit = 200 } = {}) {
   }
 }
 
-/** 单个路径是不是已确认来源（`wb_sources{action:"check"}`）。 */
 export function checkSource(context, { path: rawPath = null } = {}) {
   const wanted = normalizePath(rawPath)
-  if (!wanted) throw wbError(CODES.INVALID_CONTENT, 'check 需要 path。', { hint: '传相对工作区的路径，例如 大肥鱼仓库/投递/示例稿.txt' })
+  if (!wanted) throw wbError(CODES.INVALID_CONTENT, 'check 需要 path。', { hint: '传相对工作区的路径，例如 大肥鱼仓库/<组>/投递/示例稿.txt' })
   const listed = listSources(context, { limit: 500 })
   const hit = listed.sources.find((source) => normalizePath(source.path) === wanted || normalizePath(source.url) === wanted)
   if (hit) return { ok: true, found: true, source: hit, counts: listed.counts }
@@ -118,7 +130,7 @@ export function checkSource(context, { path: rawPath = null } = {}) {
     ok: true,
     found: false,
     path: wanted,
-    /** 给最接近的几个，agent 好改路径（不是猜，是把候选摆出来） */
+
     candidates: listed.sources
       .filter((source) => normalizePath(source.path).endsWith(path.basename(wanted)))
       .slice(0, 10)
@@ -134,7 +146,6 @@ function normalizePath(value) {
     .trim()
 }
 
-/** 台账坏了不能让工具挂掉：读不到就当没有历史（全部算新增）。 */
 function loadHistorySafely(context) {
   try {
     const file = path.join(context.paths.logs, '引用历史.json')
@@ -146,16 +157,6 @@ function loadHistorySafely(context) {
   }
 }
 
-/* ------------------------------ 来源正文（读来源，不读条目） ------------------------------ */
-
-/**
- * 把来源路径解析成盘上的真实文件。
- *
- * 为什么要它：条目里的「用户原文：大肥鱼仓库/投递/x.txt#12-40」只是一个字符串，
- * 校验器得能真的按这个路径读到原文，否则"保真"无从谈起；而 docx 这类格式
- * 必须有**唯一一份**转文本结果，否则每条引用各用各的行号（会话 a2e20055 里
- * agent 自己用 python 转出来的行号与插件对不上，等于伪溯源）。
- */
 export function resolveSource(context, rawPath) {
   const rel = normalizePath(rawPath)
   if (!rel) return null
@@ -187,14 +188,6 @@ export function resolveSource(context, rawPath) {
   }
 }
 
-
-/**
- * 读来源正文（`wb_sources{action:"text"}`）。
- *
- * 为什么要有这个工具：会话 a2e20055 为了把 1.6MB 的 docx 转成文本，
- * 向用户申请了两次 danger-full-access 审批（python + pwsh）。插件本来就有 docx 解析器，
- * 却只给面板用 —— agent 只能自己想办法，代价是两次打断 + 一套与插件不一致的行号。
- */
 export function sourceText(context, { path: rawPath = null, from = null, to = null, maxChars = 12000 } = {}) {
   const resolved = resolveSource(context, rawPath)
   if (!resolved) {
@@ -221,9 +214,8 @@ export function sourceText(context, { path: rawPath = null, from = null, to = nu
     text: clipped ? slice.slice(0, limit) : slice,
     truncated: clipped,
     nextRange: clipped ? `${start + slice.slice(0, limit).split('\n').length - 1}-${Math.max(start, end)}` : null,
-    /** 行号以本工具为准：条目里的「用户原文」必须用同一套行号，否则就是伪溯源。 */
+
     note: '行号以本工具返回的 range 为准；正文缓存只在会话内有效。',
   }
 }
-
 

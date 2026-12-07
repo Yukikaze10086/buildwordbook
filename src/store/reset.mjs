@@ -1,5 +1,7 @@
 // reset：**只删索引与关系**，永不删台账（禁止事项 5 / D-2）。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-store-reset
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import { storeCounts } from './dao.mjs'
 

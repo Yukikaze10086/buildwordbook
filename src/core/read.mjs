@@ -14,8 +14,8 @@ import * as dao from '../store/dao.mjs'
 import { wbError, CODES } from './envelope.mjs'
 import { relPath } from './context.mjs'
 
-export const DEFAULT_MAX_CHARS = 6000
-export const ALLOWED_FIELDS = Object.freeze(['简介', '详情', '用户原文', '来源', 'AI 补充'])
+const DEFAULT_MAX_CHARS = 6000
+const ALLOWED_FIELDS = Object.freeze(['简介', '详情', '用户原文', '来源', 'AI 补充'])
 
 /**
  * 字段名归一：「来源」就是「用户原文」，「AI补充」就是「AI 补充」。
@@ -23,7 +23,7 @@ export const ALLOWED_FIELDS = Object.freeze(['简介', '详情', '用户原文',
  * 于是 fields:["来源"] 能通过白名单校验、却永远 get 不到（P1-4）。
  * 导出给 replaceField 一类按字段名定位的写路径复用，保证读写的名字口径一致。
  */
-export function normalizeFieldName(raw) {
+function normalizeFieldName(raw) {
   const text = String(raw ?? '').replace(/\s/g, '')
   if (text === 'AI补充') return 'AI 补充'
   if (text === '来源') return '用户原文'

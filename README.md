@@ -30,16 +30,22 @@ own words from what the model invented. This plugin makes the setting itself pla
 else from it:
 
 ```
-大肥鱼仓库/                     ← source material (read-only)
-大肥鱼工作室/创作台/设定条目/     ← one .txt per setting entity (the only source of truth)
-大肥鱼工作室/创作台/设定条目.db   ← index (which file, which lines) + revision ledger
-大肥鱼工作室/成品库/             ← 世界书.html / .json / mind map / graph / timeline
-大肥鱼工作室/回收站/<组>/         ← soft-deleted (restorable; legacy 草稿/.已删/)
+大肥鱼仓库/<group>/投递/            ← user material (read-only; default group = 未分组)
+大肥鱼仓库/<group>/分享链接/        ← txt split from DS share links + 链接清单.txt
+大肥鱼工作室/<group>/设定/          ← one .txt per setting entity (the only source of truth)
+大肥鱼工作室/<group>/设定.db        ← index (which file, which lines) + revision ledger
+大肥鱼工作室/<group>/成品/          ← 世界书.html / .json / mind map / graph / timeline
+大肥鱼工作室/<group>/工作区/        ← drafts / trash / 任务书.md / 来源清单.json / 清单.json
+大肥鱼工作室/.wb/                   ← features / panel settings / layout (global, not part of a book)
 ```
+
+> The default group has no special branch: it also has a folder, fixed to `未分组`.
+> New groups create `大肥鱼工作室/<group>/`. Legacy single-DB + `创作台/成品库` workspaces are migrated by
+> `scripts/migrate-2.1.0.mjs` + `scripts/relayout-v2.mjs`.
 
 - **Body text is always read from the .txt**, never assembled from the database. Delete the database and no
   *body text* is lost (it is rebuilt from the .txt), but **structure** — aliases, relations, timeline and the
-  ledger — is gone: `wb_status.structure` remembers it and warns `STRUCTURE_LOST`. A `成品库/_store` snapshot
+  ledger — is gone: `wb_status.structure` remembers it and warns `STRUCTURE_LOST`. A `成品/_store` snapshot
   can restore it.
 - **The .txt is written before the ledger**: a crash in between only leaves the index stale (`INDEX_STALE`),
   and the next read repairs it.
@@ -49,7 +55,7 @@ else from it:
 
 ```bash
 # npm (once published; until then use the GitHub line below)
-dsh plugin add dsh-worldbook
+dsh plugin add dsh-build-worldbook
 
 # local directory (development)
 dsh plugin add /absolute/path/to/dsh-worldbook
@@ -125,7 +131,7 @@ Check workspace → Smart import → Scan sources → Confirm → Generate instr
 简介：One sentence saying what this setting is.
 详情：Several paragraphs: the rule, its limits, its consequences.
 用户原文：
-大肥鱼仓库/投递/稿子.txt#12-20
+大肥鱼仓库/未分组/投递/稿子.txt#12-20
 > The user's own words (quoted)
 AI 补充：
 整理：Restated as a rule, no new mechanics introduced.
@@ -133,7 +139,7 @@ AI 补充：
 简介：A child facet of the same entity.
 详情：……
 用户原文：
-大肥鱼仓库/投递/稿子.txt
+大肥鱼仓库/未分组/投递/稿子.txt
 ```
 
 - The first line `# name` must match the last filename segment.
@@ -145,7 +151,7 @@ AI 补充：
 ## Three guarantees
 
 1. **No silent overwrite**: updating an existing entry requires `baseRev`; a content-hash mismatch returns
-   `REV_CONFLICT` plus a three-way diff under `创作台/工作日志/冲突/`.
+   `REV_CONFLICT` plus a three-way diff under `工作区/冲突/`.
 2. **No broken files**: every name segment is sanitised (rejects `/ \ : * ? " < > |`, the full-width bar,
    control characters, `..`, trailing dots, Windows reserved names) and every write is prefix-checked.
    Unparsable files are never overwritten.
@@ -155,13 +161,13 @@ AI 补充：
 ## Groups (volumes)
 
 A group is one task batch. `00` is the default group (directories are the root); other groups live under
-`设定条目/<dir>/` and are created lazily on first write. A session is bound to exactly one group; with a single
+`设定/<dir>/` and are created lazily on first write. A session is bound to exactly one group; with a single
 group the first call auto-binds and warns, with several groups a human picks in the panel.
 **Only the panel writes bindings**; `wb_groups` can create/rename/archive but cannot change the current group.
 
 ## Feature switches
 
-`<workspace>/创作台/工作日志/features.json` (defaults):
+`<workspace>/.wb/features.json` (defaults):
 
 ```json
 { "read": true, "search": true, "write": true, "delete": true, "append": true,

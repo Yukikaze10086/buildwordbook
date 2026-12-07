@@ -8,14 +8,6 @@ const normalizeField = (raw) => {
   return stripped === '来源' ? '用户原文' : stripped
 }
 
-/**
- * 区间内**最后一个非空行**的行号。
- *
- * 返回 **1-based** 行号（与 `startLine` 同一套口径）：早先这里返回的是 0-based 下标，
- * 而 `endLine` 全仓都被当成 1-based 用 —— 结果是每个块的 `endLine` 都少一行：
- * `wb_read` 会丢掉条目的最后一行、`mode:'section'` 会把字段插在旧字段前面而不是替换它。
- * `from` / `to` 仍是 0-based 下标（调用点就是这么算的）。
- */
 function lastNonBlank(lines, from, to) {
   for (let i = to; i >= from; i -= 1) {
     if (String(lines[i] ?? '').trim() !== '') return i + 1
@@ -56,7 +48,6 @@ export function outlineOf(text) {
     }
   }
 
-  // 收尾：块的 endLine、字段的 endLine
   for (let b = 0; b < blocks.length; b += 1) {
     const block = blocks[b]
     const next = blocks[b + 1]
@@ -72,7 +63,7 @@ export function outlineOf(text) {
 
   const head = blocks.find((b) => b.level === 1) ?? null
   if (head) {
-    // 子块的 endLine 已经在上面统一算过；这里把 children 里重复对象换成同一引用
+
     head.children = blocks.filter((b) => b.level === 2)
   }
 
@@ -85,7 +76,6 @@ export function outlineOf(text) {
   }
 }
 
-/** 取某字段的原文（含字段行本身），用于 before/after 快照。 */
 export function sliceLines(text, startLine, endLine) {
   const lines = String(text ?? '').split(/\r?\n/)
   const from = Math.max(1, Number(startLine) || 1)
@@ -93,7 +83,6 @@ export function sliceLines(text, startLine, endLine) {
   return lines.slice(from - 1, to).join('\n')
 }
 
-/** 把某字段替换成新文本（保留字段名行），返回新全文。 */
 export function replaceField(original, block, fieldName, newBody) {
   const lines = String(original ?? '').split(/\r?\n/)
   const field = (block.fields ?? []).find((f) => f.name === fieldName)
@@ -103,7 +92,6 @@ export function replaceField(original, block, fieldName, newBody) {
   return [...lines.slice(0, field.startLine - 1), ...replacement, ...lines.slice(field.endLine)].join('\n')
 }
 
-/** 缩略文本（库里只存摘要，正文永远从 txt 现读）。 */
 export function briefOf(summary, { max = 120 } = {}) {
   const text = String(summary ?? '').replace(/\s+/g, ' ').trim()
   return text.length > max ? `${text.slice(0, max)}…` : text

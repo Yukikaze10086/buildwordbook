@@ -29,7 +29,7 @@ export const CORE_RELATIONS = Object.freeze([
 ])
 
 export const SYMMETRIC = Object.freeze(['opposes', 'aligns', 'equivalent', 'similar-to'])
-export const TRANSITIVE = Object.freeze(['part-of', 'kind-of', 'derives-from', 'locates', 'precedes', 'equivalent'])
+const TRANSITIVE = Object.freeze(['part-of', 'kind-of', 'derives-from', 'locates', 'precedes', 'equivalent'])
 
 /**
  * **可以手写**的关系（P2-6）。
@@ -40,9 +40,9 @@ export const TRANSITIVE = Object.freeze(['part-of', 'kind-of', 'derives-from', '
  * 把它和手写关系摆在同一张统计表里会让人以为"这条边归我管"。
  * 所以"遍历/统计手写关系"一律用这张表，`mentions` 单独汇报。
  */
-export const MANUAL_CORES = Object.freeze(CORE_RELATIONS.filter((core) => core !== 'mentions'))
+const MANUAL_CORES = Object.freeze(CORE_RELATIONS.filter((core) => core !== 'mentions'))
 
-export function assertRelationInput({ core, label = '', reason = '' }) {
+function assertRelationInput({ core, label = '', reason = '' }) {
   const relation = String(core ?? '').trim()
   if (!CORE_RELATIONS.includes(relation)) {
     throw wbError(CODES.INVALID_RELATION, `未知关系：${relation || '(空)'}`, {

@@ -17,7 +17,7 @@ export const suite = {
   batch: 'R3',
   async run(t) {
     /* ── 清单基础 ──────────────────────────────────────── */
-    t.eq(pkg.name, 'dsh-worldbook', '包名与 patch/README 一致（⚠️ npm 上 dsh-worldbook 已被他人占用，发布前必须改名或加 scope，见 报告/交接-世界书插件-2026-12-03-全量.md §5）')
+    t.eq(pkg.name, 'dsh-build-worldbook', '包名与 patch/README 一致（⚠️ npm 上 dsh-worldbook 已被他人占用，发布前必须改名或加 scope，见 报告/交接-世界书插件-2026-12-03-全量.md §5）')
     t.eq(pkg.version, '2.1.0', '版本 2.1.0')
     t.eq(pkg.private, undefined, '没有 private:true（市场装不了私有包）')
     t.eq(pkg.type, 'module', 'ESM')
@@ -39,7 +39,7 @@ export const suite = {
     // W-22（拍板 A）：迁移脚本**随包发布** —— 2.0 工作区只能靠它升级，而安装说明与
     // schema 的错误提示都在教用户跑 `node scripts/migrate-2.1.0.mjs`。
     t.eq(files.includes('scripts'), true, 'scripts/ 随发布包发出（迁移脚本要能用）')
-    t.eq(files.includes('test'), false, '测试不进发布包')
+    t.eq(files.includes('test'), true, '测试随包发布（2026-12-04：用户机器上可跑 node test/run.mjs 自证）')
     t.ok(fs.existsSync(path.join(ROOT, 'scripts/migrate-2.1.0.mjs')), '迁移脚本在仓库里')
     // 三处口径必须一致：files 里有 scripts + 安装说明/README 都指向它
     const installDoc = fs.readFileSync(path.join(ROOT, '安装说明.md'), 'utf8')
@@ -222,6 +222,6 @@ export const suite = {
     /* ── 版本一致性 ────────────────────────────────────── */
     const ddl = fs.readFileSync(path.join(ROOT, 'src/store/schema.mjs'), 'utf8')
     t.match(ddl, /app_version',\s*'2\.1\.0'|'app_version', String\(SCHEMA_VERSION\)\)|app_version/, 'schema 里带 app_version')
-    t.includes(fs.readFileSync(path.join(ROOT, 'cordis.patch.yml'), 'utf8'), 'name: dsh-worldbook', 'patch 里的包名与 package.json 一致')
+    t.includes(fs.readFileSync(path.join(ROOT, 'cordis.patch.yml'), 'utf8'), 'name: dsh-build-worldbook', 'patch 里的包名与 package.json 一致')
   },
 }

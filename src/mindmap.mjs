@@ -1,16 +1,8 @@
-// * 思维导图 —— 读条目文档的抬头（分类 + 条目名）生成**竖版**自包含 HTML。
+﻿// * 思维导图 —— 读条目文档的抬头（分类 + 条目名）生成**竖版**自包含 HTML。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-mindmap
 
 import { CATEGORIES, SEPARATOR } from './shortdoc.mjs'
-
-function esc(s) {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
+import { escapeHtml as esc } from './util/index.mjs'
 function anchorId(prefix, text) {
   return `${prefix}-${String(text ?? '').replace(/[^\w\u4e00-\u9fa5-]/g, '-')}`
 }
@@ -39,13 +31,8 @@ mark{background:var(--accent);color:var(--bg);border-radius:2px}
 .empty{color:var(--dim);padding:24px 0}
 `
 
-/**
- * 渲染竖版导图。
- * @param {object} worldbook 已派生的世界书（含 sections/entries/children）
- * @param {{title?: string}} opts
- */
 export function renderMindmapHtml(worldbook, { title } = {}) {
-  // HTML / MD / JSON 三个导出都走同一个 mindmapTree()，结构不会漂移
+
   const tree = mindmapTree(worldbook, title)
   const heading = tree.title
   const totalEntries = tree.counts.entries
@@ -71,7 +58,7 @@ export function renderMindmapHtml(worldbook, { title } = {}) {
 </div>`,
         )
         .join('')
-      // id 必须和顶部导航的 href="#…" 用同一个 anchorId，否则目录里的链接点了没反应（P1-25）
+
       return `<section class="cat" id="${esc(anchorId('cat', cat.id))}" data-cat="${esc(cat.id)}">
   <div class="catHead"><span>${esc(cat.name)}</span><span class="n">${n} 条</span></div>
   ${secs}
@@ -97,7 +84,7 @@ export function renderMindmapHtml(worldbook, { title } = {}) {
 </header>
 <main>
 <p class="meta">${nav}</p>
-${body || '<div class="empty">还没有条目文档。点「融合预览 / 生成导图」前，先让 agent 把设定写成 大肥鱼工作室/工作区/设定条目/ 下的条目文档。</div>'}
+${body || '<div class="empty">还没有条目文档。点「融合预览 / 生成导图」前，先让 agent 把设定写成 大肥鱼工作室/<组>/设定/ 下的条目文档。</div>'}
 </main>
 <script>
 (function(){
@@ -129,12 +116,6 @@ ${body || '<div class="empty">还没有条目文档。点「融合预览 / 生�
 `
 }
 
-/**
- * 把 worldbook 压成**两级树**：大类 → 子分类 → 条目 → 子条目。
- *
- * HTML / MD / JSON 三个导出共用这一份结构，避免三处各写一遍遍历逻辑
- * （那样迟早会漂移成三种不同的导图）。
- */
 function mindmapTree(worldbook, title) {
   const sections = Array.isArray(worldbook?.sections) ? worldbook.sections : []
   const byCat = new Map()
@@ -178,11 +159,6 @@ function mindmapTree(worldbook, title) {
   }
 }
 
-/**
- * 导图的 Markdown 导出（层级缩进列表，纯文本可直接粘进任何笔记）。
- * @param {object} worldbook
- * @param {{title?: string}} opts
- */
 export function renderMindmapMarkdown(worldbook, { title } = {}) {
   const tree = mindmapTree(worldbook, title)
   const L = [
@@ -205,11 +181,6 @@ export function renderMindmapMarkdown(worldbook, { title } = {}) {
   return L.join('\n')
 }
 
-/**
- * 导图的 JSON 导出（两级树，给别的脚本/工具吃）。
- * @param {object} worldbook
- * @param {{title?: string}} opts
- */
 export function renderMindmapJson(worldbook, { title } = {}) {
   const tree = mindmapTree(worldbook, title)
   return JSON.stringify(
@@ -225,5 +196,4 @@ export function renderMindmapJson(worldbook, { title } = {}) {
   )
 }
 
-/** 导图里条目锚点（与 worldbook.html 无关，仅供页内跳转）。 */
 export { anchorId as mindmapAnchorId, SEPARATOR as MINDMAP_SEPARATOR }

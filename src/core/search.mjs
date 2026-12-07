@@ -1,6 +1,7 @@
 // 搜索（施工 §7 `wb_search`）：两种模式。
-//   content —— 搜正文（txt 现读，命中的是行区间与片段）
-//   index   —— 主表浏览（库里的条目清单，**没有行号**，是"没命中时看一眼全局"的入口）
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
+
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseBody, parseFileName } from '../shortdoc.mjs'
@@ -32,7 +33,6 @@ function hitOf({ text, q, fileName, block, fieldName, fieldText, lineStart, snip
   }
 }
 
-/** content 模式：逐篇扫，命中字段 + 片段 + 行区间。 */
 function searchContent(context, { q, category, limit, snippetChars }) {
   const prepared = prepareForRead(context)
   const files = listDocFiles(context)
@@ -57,11 +57,7 @@ function searchContent(context, { q, category, limit, snippetChars }) {
     for (const [index, block] of blocks.entries()) {
       const parsedBlock = parsedBlocks[index]
       const fields = {
-        /**
-         * **名称**也必须参与正文检索（2026-11-27 修）：以前只搜四个字段，
-         * 于是 `wb_search{q:"张三"}` 搜不到「张三」这条 —— 名字明明就在第一行。
-         * 用户与 agent 的第一直觉都是"按名字搜"，这条必须成立。
-         */
+
         名称: block.title ?? '',
         简介: parsedBlock?.summary ?? '',
         详情: parsedBlock?.detail ?? '',
@@ -94,7 +90,6 @@ function searchContent(context, { q, category, limit, snippetChars }) {
   }
 }
 
-/** index 模式：主表浏览（库里有就用库，没有就扫文件名 —— 真相是 txt）。 */
 function searchIndex(context, { q, category, limit }) {
   const db = context.db
   const needle = q ? String(q).toLowerCase() : null
@@ -117,7 +112,7 @@ function searchIndex(context, { q, category, limit }) {
     }
     return { mode: 'index', total: rows.length, returned: Math.min(rows.length, limit), truncated: rows.length > limit, rows: rows.slice(0, limit) }
   }
-  // 没有库：按文件名浏览
+
   for (const fileName of listDocFiles(context)) {
     const parsed = parseFileName(fileName)
     if (!parsed.ok) continue
@@ -152,7 +147,6 @@ export function searchEntries(context, { q = null, category = null, mode = 'cont
   return searchIndex(context, { q, category, limit: safeLimit })
 }
 
-/** 未命中时的三级阶梯（§9.5）：同会话、同查询键、30 分钟窗口。 */
 const escalationWindow = new Map()
 
 export function escalationFor({ sessionId, query, scope = 'entry' }) {
@@ -169,11 +163,7 @@ export function escalationFor({ sessionId, query, scope = 'entry' }) {
 }
 
 export function resetEscalation(sessionId, query = null) {
-  /**
-   * 命中一次就**清零这一条查询的阶梯**（W-13）：不然上次没搜到攒到 level 3，
-   * 用户改对名字之后再没搜到，会直接跳到"去盘上找文件"，而不是从"改写重试"开始。
-   * 传 query 只清这一条；不传则清整个会话（切工作区、重置面板时用）。
-   */
+
   if (query !== null && query !== undefined) {
     escalationWindow.delete(`${sessionId}:${query}`)
     return

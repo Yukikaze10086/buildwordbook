@@ -8,7 +8,7 @@
  * aliases 里保留旧分类的写法：`细节设定` 是 v2.2 的兜底类，现在**只允许读**，
  * 一律映射到「其他」（认知状态，列出来等用户归类）。旧世界书因此不会崩。
  */
-export const ENTRY_CATEGORIES = Object.freeze([
+const ENTRY_CATEGORIES = Object.freeze([
   { id: 'world', name: '世界观', aliases: ['世界观', '世界设定', 'world', '世界', '设定'] },
   { id: 'geography', name: '世界地理', aliases: ['世界地理', '地理', 'geography', '地点'] },
   { id: 'species', name: '种族与生命', aliases: ['种族与生命', '种族', '生命', 'species', '种族设定'] },
@@ -22,10 +22,10 @@ export const ENTRY_CATEGORIES = Object.freeze([
   },
 ])
 
-export const ENTRY_CATEGORY_IDS = Object.freeze(ENTRY_CATEGORIES.map((c) => c.id))
+const ENTRY_CATEGORY_IDS = Object.freeze(ENTRY_CATEGORIES.map((c) => c.id))
 
 /** 四段式来源的层级取值（validateEntry 用它判 `sources[].kind`）。 */
-export const SOURCE_KINDS = Object.freeze(['user', 'ai', 'unknown'])
+const SOURCE_KINDS = Object.freeze(['user', 'ai', 'unknown'])
 
 // 旧分类 id（detail）的只读映射只在 shortdoc.mjs 留一份；这里原来那张是重复的，已删。
 
@@ -182,7 +182,7 @@ function normalizeAiItem(raw) {
 }
 
 /** 规范化一个条目。 */
-export function normalizeEntry(raw, index = 0) {
+function normalizeEntry(raw, index = 0) {
   const o = raw && typeof raw === 'object' ? raw : {}
   const title = asText(pick(o, 'title').value)
   const sources = asArray(pick(o, 'sources').value).map(normalizeSource)

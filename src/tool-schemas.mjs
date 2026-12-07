@@ -1,6 +1,7 @@
 // 各工具的 parameters（标准 JSON Schema）。数量以本文件的 export 为准，注释里不写死。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-tool-schemas
-
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 export const READ = {
   type: 'object',
@@ -104,20 +105,6 @@ export const DELETE = {
   required: ['reason'],
 }
 
-export const APPEND = {
-  type: 'object',
-  properties: {
-    sid: { type: 'string' },
-    name: { type: 'string' },
-    category: { type: 'string' },
-    markdown_text: { type: 'string', description: '这一段追加内容（≤2000 字）' },
-    anchor: { type: 'string', description: '追加到哪个子条目末尾（省略=顶层条目末尾）' },
-    baseRev: { type: 'integer' },
-    reason: { type: 'string' },
-  },
-  required: ['markdown_text', 'reason'],
-}
-
 export const EXPORT = {
   type: 'object',
   properties: {
@@ -138,44 +125,6 @@ export const MINDMAP = {
   required: ['format'],
 }
 
-export const GRAPH = {
-  type: 'object',
-  properties: {
-    action: { type: 'string', enum: ['query', 'link', 'unlink', 'stats', 'export', 'rebuild-mentions'] },
-    sid: { type: 'string' },
-    name: { type: 'string' },
-    category: { type: 'string' },
-    subPath: { type: 'array', items: { type: 'string' } },
-    depth: { type: 'integer', enum: [1, 2] },
-    core: { type: 'string' },
-    label: { type: 'string' },
-    source: { type: 'object', properties: { sid: { type: 'string' }, name: { type: 'string' }, category: { type: 'string' } }, additionalProperties: false },
-    target: { type: 'object', properties: { sid: { type: 'string' }, name: { type: 'string' }, category: { type: 'string' } }, additionalProperties: false },
-    relation: {
-      type: 'object',
-      properties: { core: { type: 'string' }, label: { type: 'string' } },
-      additionalProperties: false,
-    },
-    reason: { type: 'string' },
-    includeMention: { type: 'boolean' },
-    out: { type: 'string' },
-  },
-  required: ['action'],
-}
-
-export const EVOLUTION = {
-  type: 'object',
-  properties: {
-    action: { type: 'string', enum: ['history', 'revision'], description: 'history=列出这条条目的修订；revision=读某一版全文（配 rev）' },
-    sid: { type: 'string' },
-    name: { type: 'string' },
-    category: { type: 'string' },
-    rev: { type: 'integer', description: 'action=revision：第几版' },
-    all: { type: 'boolean', description: 'true=整个组的时间线' },
-    out: { type: 'string', description: '写成 markdown 的路径（必须落在 成品/ 内）' },
-  },
-}
-
 export const VALIDATE = {
   type: 'object',
   properties: {
@@ -189,7 +138,6 @@ export const VALIDATE = {
   required: ['scope'],
 }
 
-/** 2026-11-27 新增：按需提炼的极简知识图谱注入（wb_brief）。 */
 export const BRIEF = {
   type: 'object',
   properties: {
@@ -203,7 +151,6 @@ export const BRIEF = {
   },
 }
 
-/** 2026-11-26 新增：恢复软删。`delete` 说"可恢复"，但以前没有任何工具能恢复。 */
 export const RESTORE = {
   type: 'object',
   properties: {
@@ -217,7 +164,6 @@ export const RESTORE = {
   required: ['reason'],
 }
 
-/** 2026-11-26 新增：卷（组）管理。绑定仍只由面板写（D-25），这里只建/改名/归档。 */
 export const GROUPS = {
   type: 'object',
   properties: {
@@ -230,7 +176,6 @@ export const GROUPS = {
   required: ['action'],
 }
 
-/** 2026-11-26 新增：来源清单 + 引用台账（只读）。2026-11-28 加 text：读来源正文（含 docx）。 */
 export const SOURCES = {
   type: 'object',
   properties: {
@@ -313,7 +258,6 @@ export const GRAPH_LINK = {
   required: ['action'],
 }
 
-/** 生成类：统一带 action，便于「导出/查看」共用一个工具。 */
 export const GRAPH_EXPORT = {
   type: 'object',
   properties: {
@@ -328,7 +272,6 @@ export const GRAPH_EXPORT = {
   },
 }
 
-/** 演变/血统（原 wb_evolution）。 */
 export const LINEAGE = {
   type: 'object',
   properties: {

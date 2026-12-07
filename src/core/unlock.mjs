@@ -21,11 +21,11 @@ import crypto from 'node:crypto'
 import { acquireLock } from './lock.mjs'
 import { safeControlFile } from './control-plane.mjs'
 
-export const UNLOCK_FILE = 'unlock.json'
+const UNLOCK_FILE = 'unlock.json'
 /** 连续多少次传参查询失败后发钥匙。 */
 export const FAILURES_BEFORE_KEY = 2
 /** 钥匙有效期。 */
-export const KEY_TTL_MS = 30 * 60 * 1000
+const KEY_TTL_MS = 30 * 60 * 1000
 
 /** 算作"查询失败"的错误码：定位不到、多条命中、结构不合格。 */
 const LOOKUP_FAILURE_CODES = new Set([
@@ -80,7 +80,7 @@ function storeFile(context) {
 }
 
 /** 一个会话一份记录。没有会话 id（面板/脚本）时按组算。 */
-export function subjectKeyOf(context) {
+function subjectKeyOf(context) {
   return String(context?.sessionId ?? context?.groupId ?? 'default')
 }
 
@@ -133,7 +133,7 @@ function counterOf(store, subject) {
 }
 
 /** 当前会话的钥匙（过期返回 null）。 */
-export function activeUnlock(context) {
+function activeUnlock(context) {
   const store = readStore(context)
   const { key } = counterOf(store, subjectKeyOf(context))
   if (!key) return null

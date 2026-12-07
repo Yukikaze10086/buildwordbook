@@ -1,29 +1,15 @@
-// * 把 bundle 自带的 `skills/` 目录注册成技能 provider。
+// 把 bundle 自带的 `skills/` 目录注册成技能 provider。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-skill-provider
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import fs from 'node:fs'
 import path from 'node:path'
 
-/** 打包提供者的标准优先级（与官方 BUNDLED_SKILL_RANK 一致） */
-export const BUNDLED_SKILL_RANK = 600
+const BUNDLED_SKILL_RANK = 600
 
-/** 技能名的公开文法（与 dsh-skill 的 SKILL_NAME 一致） */
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
-/**
- * 解析 SKILL.md 的调用策略。
- *
- * **这个字段是必填的**（实测踩过坑）：`SkillSummary` / `SkillCandidate` / `SkillDefinition`
- * 三者的 `invocation` 都是必填，且**注册表只替运行时 `ctx.skills.register()` 补默认值，
- * 不替 provider 的候选项补**。少了它，宿主在构建目录时读
- * `invocation.modelInvocable` 会抛 `Cannot read properties of undefined`，
- * 表现为整个会话第一轮就 `turn/end → error`，用户看到「无法运行新任务」。
- *
- * 本地提供方的约定（与 dsh-skill-filesystem 对齐）：
- *   - frontmatter `disable-model-invocation: true` → modelInvocable = false
- *   - frontmatter `user-invocable: false`          → userInvocable = false
- *   - 省略即默认 true
- */
 function toBool(raw, fallback = true) {
   if (raw === undefined || raw === null || raw === '') return fallback
   const s = String(raw).trim().toLowerCase()
@@ -32,19 +18,14 @@ function toBool(raw, fallback = true) {
   return fallback
 }
 
-export function parseInvocation(meta = {}) {
+function parseInvocation(meta = {}) {
   return {
     modelInvocable: !toBool(meta['disable-model-invocation'], false),
     userInvocable: toBool(meta['user-invocable'], true),
   }
 }
 
-/**
- * 解析 SKILL.md 的 YAML frontmatter。
- * 只支持实际会用到的子集：`key: value`、折行块（`>-` / `|`）与后续缩进续行、成对引号。
- * 不引入 YAML 依赖——这是 bundle 保持「无依赖」的一部分。
- */
-export function parseFrontmatter(text) {
+function parseFrontmatter(text) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text)
   if (!match) return { meta: {}, body: text.trim() }
 
@@ -58,7 +39,7 @@ export function parseFrontmatter(text) {
       meta[currentKey] = /^[>|][-+]?$/.test(raw) ? '' : raw
       continue
     }
-    // 缩进续行（折行块或跨行标量）
+
     if (currentKey !== null && /^\s+\S/.test(line)) {
       meta[currentKey] = `${meta[currentKey]} ${line.trim()}`.trim()
     }
@@ -69,8 +50,7 @@ export function parseFrontmatter(text) {
   return { meta, body: match[2].trim() }
 }
 
-/** 扫描 <skillRoot>/<name>/SKILL.md，产出候选（只读一次目录） */
-export function discoverBundledSkills(skillRoot, providerName) {
+function discoverBundledSkills(skillRoot, providerName) {
   if (!fs.existsSync(skillRoot)) return []
   const candidates = []
   for (const entry of fs.readdirSync(skillRoot, { withFileTypes: true })) {
@@ -86,7 +66,7 @@ export function discoverBundledSkills(skillRoot, providerName) {
       name,
       description: meta.description,
       ...(meta.whenToUse ? { whenToUse: meta.whenToUse } : {}),
-      // 必填：不能条件式省略（见 parseInvocation 的说明）
+
       invocation: parseInvocation(meta),
       source: 'bundled',
       rank: BUNDLED_SKILL_RANK,
@@ -98,10 +78,6 @@ export function discoverBundledSkills(skillRoot, providerName) {
   return candidates
 }
 
-/**
- * 构造一个只读的 bundle 技能 provider。
- * @param {{ skillRoot: string, providerName?: string }} options
- */
 export function makeBundledSkillProvider({ skillRoot, providerName = 'worldbook-bundle' }) {
   return {
     name: providerName,

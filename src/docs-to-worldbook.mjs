@@ -1,17 +1,17 @@
-﻿// * 条目文档 → worldbook.json（条目文档方案 §6 / §13 / §14）。
+// 条目文档 → worldbook.json（条目文档方案 §6 / §13 / §14）。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-docs-to-worldbook
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import fs from 'node:fs'
 import path from 'node:path'
 import { CATEGORIES, CATEGORY_IDS, SEPARATOR, categoryById } from './shortdoc.mjs'
 
-/** 别名表文件名（放在工作室里，可手写也可由 agent 顺便产出）。 */
-export const ALIAS_FILE = '别名.json'
+const ALIAS_FILE = '别名.json'
 
-/** 条目文档派生出的世界书的权威性规则（写进页面页脚）。 */
-export function shortdocPolicy() {
+function shortdocPolicy() {
   return {
-    entry: '每条设定在「设定条目/」里是一个独立文件，文件名即分类：{大分类}｜{子分类}｜{条目名}.txt',
+    entry: '每条设定在「设定/」里是一个独立文件，文件名即分类：{大分类}｜{子分类}｜{条目名}.txt',
     authority:
       '「详情」以用户原文为骨架、由 AI 整理润色；「用户原文」必须是用户侧来源（脚本按来源清单的 role 强制校验），AI 引入的新内容只能进「AI 补充」',
     sources: '定位符写到「哪个文件的哪一段」，可人工核对；匹配不到已确认来源即报错，不许凭空引用',
@@ -21,7 +21,6 @@ export function shortdocPolicy() {
   }
 }
 
-/** 读别名表：`{ "北境雪山": "霜牙山脉" }`。读不到就返回空表（不猜）。 */
 export function loadAliases(studioDir) {
   const file = path.join(studioDir, ALIAS_FILE)
   if (!fs.existsSync(file)) return { file, aliases: {}, exists: false }
@@ -38,8 +37,7 @@ export function loadAliases(studioDir) {
   }
 }
 
-/** 完善度打分：详情字数 / 子条目数 / 来源数（§14 的「按完善度定主体」）。 */
-export function completeness(doc) {
+function completeness(doc) {
   const detail = (doc.detail ?? '').length
   const children = (doc.children ?? []).length
   const sources = (doc.sources ?? []).length
@@ -47,43 +45,22 @@ export function completeness(doc) {
   return detail + children * 120 + sources * 60 + quotes * 30
 }
 
-function uniqSources(list) {
-  const seen = new Map()
-  for (const s of list) {
-    const id = `${s.path ?? ''}|${s.url ?? ''}|${s.title ?? ''}`
-    if (!seen.has(id)) seen.set(id, s)
-  }
-  return [...seen.values()]
-}
-
-function uniqQuotes(list) {
+function uniqBy(list, keyOf) {
   const seen = new Set()
   const out = []
-  for (const q of list) {
-    const id = `${q.source ?? ''}|${q.text ?? ''}`
+  for (const item of list) {
+    const id = keyOf(item)
     if (seen.has(id)) continue
     seen.add(id)
-    out.push(q)
+    out.push(item)
   }
   return out
 }
 
-function uniqAi(list) {
-  const seen = new Set()
-  const out = []
-  for (const a of list) {
-    const id = `${a.kind ?? ''}|${a.text ?? ''}|${a.quote ?? ''}`
-    if (seen.has(id)) continue
-    seen.add(id)
-    out.push(a)
-  }
-  return out
-}
+const uniqSources = (list) => uniqBy(list, (s) => `${s.path ?? ''}|${s.url ?? ''}|${s.title ?? ''}`)
+const uniqQuotes = (list) => uniqBy(list, (q) => `${q.source ?? ''}|${q.text ?? ''}`)
+const uniqAi = (list) => uniqBy(list, (a) => `${a.kind ?? ''}|${a.text ?? ''}|${a.quote ?? ''}`)
 
-/**
- * 全库提词：某条目名在其他条目文档的正文里被提到 → 收集那些片段（零 token）。
- * @returns {Map<string, Array<{file: string, snippet: string}>>}
- */
 export function buildMentionIndex(docs) {
   const index = new Map()
   const haystack = docs.map((d) => ({
@@ -111,10 +88,6 @@ export function buildMentionIndex(docs) {
   return index
 }
 
-/**
- * 把若干（同名或已别名的）条目文档合成一条 worldbook 条目。
- * 主体 = 完善度最高的一版；其余版本的材料**并列附上**，绝不静默丢弃。
- */
 function fuseDocs(list, { mentions = [] } = {}) {
   const sorted = [...list].sort((a, b) => completeness(b) - completeness(a))
   const primary = sorted[0]
@@ -141,7 +114,6 @@ function fuseDocs(list, { mentions = [] } = {}) {
     children: [...childrenByTitle.values()],
   }
 
-  // 改写/省略申报：只在真的申报了才挂这个键（空字符串会让既有产物的 JSON 多一个空字段，破坏等价性）
   const omissionText = sorted.map((d) => String(d.omission ?? '').trim()).filter(Boolean).join(' | ')
   if (omissionText) entry.omission = omissionText
 
@@ -157,21 +129,10 @@ function fuseDocs(list, { mentions = [] } = {}) {
   return entry
 }
 
-/**
- * 条目文档集合 → worldbook（render/html.mjs 直接可渲染）。
- *
- * @param {{docs: object[], scan?: object}} args
- * @param {{title?: string, aliases?: Record<string,string>, mentionIndex?: Map<string, any[]>}} opts
- */
 export function buildWorldbookFromDocs({ docs, scan = null } = {}, { title = '世界观设定书', aliases = {}, mentionIndex = null } = {}) {
   const warnings = []
   const aliasOf = (key) => aliases[key] ?? key
 
-  // 1. 按别名归并 → 再按条目名分组。
-  //
-  // **先按名字归拢，再定分类**：同名两篇可能落在不同大类里（`世界地理｜霜牙山脉.txt`
-  // 与 `历史与事件｜霜牙山脉.txt`），§13/§14 要求它们合成一条，
-  // 分类取主体那一版的（跨大类时 scan_docs 已经给过告警）。
   const byKey = new Map()
   for (const d of docs) {
     const canonical = aliasOf(d.key)
@@ -182,7 +143,6 @@ export function buildWorldbookFromDocs({ docs, scan = null } = {}, { title = '�
     byKey.get(canonical).list.push(d)
   }
 
-  // 2. 每个 key 定主体 → 落到「大类 + 子分类路径」的格子里
   const byCategory = new Map()
   const fused = []
   for (const [key, { list }] of byKey) {
@@ -200,7 +160,6 @@ export function buildWorldbookFromDocs({ docs, scan = null } = {}, { title = '�
     fused.push({ cat, sectionName, entry })
   }
 
-  // 3. 按 CATEGORIES 的固定顺序铺开
   const sections = []
   for (const cat of CATEGORIES) {
     const mine = fused.filter((f) => f.cat.id === cat.id)
@@ -216,7 +175,6 @@ export function buildWorldbookFromDocs({ docs, scan = null } = {}, { title = '�
     }
   }
 
-  // 3. 世界书级来源汇总
   const seen = new Map()
   for (const sec of sections) {
     for (const e of sec.entries) {
@@ -247,5 +205,4 @@ export function buildWorldbookFromDocs({ docs, scan = null } = {}, { title = '�
 
   return { worldbook, warnings, stats }
 }
-
 

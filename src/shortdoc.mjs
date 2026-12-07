@@ -1,13 +1,13 @@
-// * 条目文档 —— 解析与校验（条目文档方案 v3 §2 / §3 / §4 / §5）。
+// 条目文档 —— 解析与校验（条目文档方案 v3 §2 / §3 / §4 / §5）。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-shortdoc
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import fs from 'node:fs'
 import path from 'node:path'
 
-/** 文件名分隔符：全角竖线 U+FF5C。 */
 export const SEPARATOR = '\uFF5C'
 
-/** 六个内容类 + 其他（§2.1）。顺序即成品的顶层分区顺序。 */
 export const CATEGORIES = Object.freeze([
   {
     id: 'world',
@@ -26,16 +26,15 @@ export const CATEGORIES = Object.freeze([
   },
 ])
 
-export const CATEGORY_NAMES = Object.freeze(CATEGORIES.map((c) => c.name))
+const CATEGORY_NAMES = Object.freeze(CATEGORIES.map((c) => c.name))
 export const CATEGORY_IDS = Object.freeze(CATEGORIES.map((c) => c.id))
 
-/** legacy：v2.2 的三分类只允许**读**，不允许新写（条目文档校验不接受）。 */
 export const LEGACY_CATEGORY_NAMES = Object.freeze({ 细节设定: 'detail', 细节: 'detail', 组织: 'organization' })
 
 const BY_NAME = new Map(CATEGORIES.map((c) => [c.name, c]))
 const BY_ID = new Map(CATEGORIES.map((c) => [c.id, c]))
 
-export function categoryByName(name) {
+function categoryByName(name) {
   return BY_NAME.get(String(name ?? '').trim()) ?? null
 }
 
@@ -43,19 +42,12 @@ export function categoryById(id) {
   return BY_ID.get(String(id ?? '').trim()) ?? null
 }
 
-/**
- * 旧 detail 分类 → other（只读映射，渲染与统计用；不写回文件）。
- * 2026-12-03：原 `src/categories.mjs` 的兼容层并入本文件 —— 它只有 26 行，却要多一跳 import，
- * 而分类表的唯一事实源本来就是这里。
- */
 const LEGACY_TO_OTHER = Object.freeze({ detail: 'other' })
 
-/** 旧分类 id → 现分类 id（渲染与统计用；不写回文件）。 */
 export function migrateCategoryId(id) {
   return LEGACY_TO_OTHER[id] ?? id
 }
 
-/** 分类 id 或中文名 → 规范 id；认不出回 null。 */
 export function normalizeCategory(value) {
   if (!value) return null
   const raw = String(value).trim()
@@ -67,33 +59,18 @@ export function normalizeCategory(value) {
   return byName ? byName.id : null
 }
 
-/** 条目文档的字段名（父子两级同一套）。`来源：` 是 `用户原文：` 的历史写法，一并接受。 */
-/** 字段起点行。`来源：` 是 `用户原文：` 的历史写法（归一时会改名）。 */
 export const FIELD_RE = /^(简介|详情|用户原文|来源|AI\s?补充|未收录)\s*[：:]\s*(.*)$/
 
-/**
- * 子条目的**提示**阈值（不是上限）。
- *
- * 一个条目文档 = 一个条目实体，**子条目数量不设限制**（用户 2026-10-13 明确）。
- * 超过这个数只说明「可能有多个实体挤在一篇里」，给一条提示，绝不引导拆分内容。
- */
 export const MAX_CHILDREN = 50
-/** 子分类段数上限（再深说明归类失控，告警）。 */
+
 export const MAX_SUB_DEPTH = 3
 
-/** AI 补充里的三种口径 → 渲染器的 kind。 */
 const AI_KIND_PREFIX = [
   [/^(整理|忠实整理|归并)\s*[：:]/, 'candidate'],
   [/^(扩写|新增|补充)\s*[：:]/, 'supplement'],
   [/^(推理|推断|猜测)\s*[：:]/, 'note'],
 ]
 
-/* ------------------------------ 文件名 ------------------------------ */
-
-/**
- * 解析条目文档文件名。
- * @returns {{ok: boolean, errors: string[], categoryName?: string, categoryId?: string, subPath?: string[], entryName?: string}}
- */
 export function parseFileName(fileName) {
   const base = String(fileName ?? '').replace(/\.(txt|md|markdown)$/i, '')
   const segs = base.split(SEPARATOR).map((s) => s.trim())
@@ -124,12 +101,6 @@ export function parseFileName(fileName) {
   return { ok: true, errors: [], categoryName: cat.name, categoryId: cat.id, subPath, entryName }
 }
 
-/* ------------------------------ 定位符 ------------------------------ */
-
-/**
- * 解析一行定位符（§4）：仓库内相对路径 / 绝对路径 / 分享链接，路径可带行区间 `#435-582`。
- * @returns {{ok: boolean, raw: string, path: string|null, url: string|null, from: number|null, to: number|null, error?: string}}
- */
 export function parseLocator(rawLine) {
   const raw = String(rawLine ?? '').trim()
   if (raw === '') return { ok: false, raw, path: null, url: null, from: null, to: null, error: '空行' }
@@ -139,7 +110,7 @@ export function parseLocator(rawLine) {
 
   const m = /^(.*?)\s*#\s*(\d+)\s*(?:[-–~]\s*(\d+))?\s*$/.exec(raw)
   if (!m) {
-    // 没有行号：路径形如 xxx.txt
+
     if (/[\\/]|\.(txt|md|markdown|html|htm|docx|jsonl|zstd|zip)$/i.test(raw)) {
       return { ok: true, raw, path: raw, url: null, from: null, to: null }
     }
@@ -162,25 +133,11 @@ export function looksLikeLocator(line) {
   if (t === '') return false
   if (/^https?:\/\//.test(t)) return true
   if (/^>\s?/.test(t)) return false
-  // 带行号，或看起来像文件路径
+
   if (/^.+?\s*#\s*\d+/.test(t)) return true
   return /[\\/]|\.(txt|md|markdown|html|htm|docx|jsonl|zstd|zip)$/i.test(t)
 }
 
-/* ------------------------------ 解析正文 ------------------------------ */
-
-/**
- * 解析一份条目文档的正文（不含文件名校验）。
- *
- * 规则（§3，零歧义）：
- *   1. 行首 `# ` = 条目名（全文仅一处）
- *   2. 行首 `## ` = 子条目名
- *   3. 行首匹配 `^(简介|详情|用户原文|来源|AI 补充)：` = 字段起点
- *   4. 字段值 = 从该行到下一个字段名或 `#`/`##` 之前的全部内容
- *   5. 其余散落文本归入最近一个字段；在任何字段之前 → 忽略并告警
- *
- * @returns {{ok: boolean, errors: string[], warnings: string[], head: object|null, children: object[]}}
- */
 export function parseBody(text, { fileName = '' } = {}) {
   const errors = []
   const warnings = []
@@ -235,7 +192,7 @@ export function parseBody(text, { fileName = '' } = {}) {
     const m = FIELD_RE.exec(line)
     if (m) {
       sawAnything = true
-      // 字段名归一：`来源：` 是 `用户原文：` 的历史写法；`AI 补充` 去掉空格
+
       const raw = m[1].replace(/\s/g, '')
       const name = raw === '来源' ? '用户原文' : raw
       currentField = name
@@ -285,7 +242,7 @@ export function parseBody(text, { fileName = '' } = {}) {
       detail: fields['详情'].join('\n').trim(),
       sourceBlock: fields['用户原文'].join('\n').trim(),
       aiBlock: fields['AI补充'].join('\n').trim(),
-      /** 改写/省略申报：有内容就说明这条条目动过原文的哪些部分 */
+
       omission: fields['未收录'].join('\n').trim(),
     }
   }
@@ -295,13 +252,7 @@ export function parseBody(text, { fileName = '' } = {}) {
   return { ok: errors.length === 0, errors, warnings, head: out, children: out.children }
 }
 
-/* --------------------------- 用户原文 / AI 补充 --------------------------- */
-
-/**
- * 解析 `用户原文：` 块 → 定位符 + 引用原文。
- * 一行定位符开一条，紧随其后的 `> ` 行是它的原文（§3：引用挂在前一个定位符上）。
- */
-export function parseSourceBlock(blockText) {
+function parseSourceBlock(blockText) {
   const items = []
   let current = null
   for (const rawLine of String(blockText ?? '').split(/\r?\n/)) {
@@ -322,14 +273,13 @@ export function parseSourceBlock(blockText) {
       items.push(current)
       continue
     }
-    // 不是定位符也不是引用：当作紧邻的补充说明，挂在当前项上
+
     if (current) current.quotes.push(t)
   }
   return items
 }
 
-/** 解析 `AI 补充：` 块 → { text, kind, source, quote } 列表。 */
-export function parseAiBlock(blockText) {
+function parseAiBlock(blockText) {
   const items = []
   let current = null
   const push = (item) => {
@@ -368,8 +318,6 @@ export function parseAiBlock(blockText) {
   return items.filter((it) => it.text !== '' || it.quote !== '')
 }
 
-/* ------------------------------ 来源判层 ------------------------------ */
-
 const USER_ROLES = new Set(['user-material'])
 const AI_ROLES = new Set(['assistant-restate', 'assistant-output', 'assistant-reasoning'])
 const MIXED_ROLES = new Set(['conversation'])
@@ -378,15 +326,6 @@ function normPathKey(p) {
   return path.resolve(String(p ?? '')).replace(/\\/g, '/').toLowerCase()
 }
 
-/**
- * 建一个定位符解析器：拿路径去查**已确认来源清单**的 role（§4 的判定方式）。
- *
- * 清单来自 `worldbook.sources.json`（2.0 的 `src/manifest.mjs#buildStarterManifest` 生成；那个模块 2.1 已丢弃，
- * 现在由 `panel/pipeline.mjs` 的扫描/确认流程写同一份文件）。
- * 清单缺失时不假装能判：返回 `unjudged`，由调用方给出告警 —— 这比默认「用户侧」安全。
- *
- * @param {{manifest?: object|null, cwd: string, repoDir: string}} args
- */
 export function buildRoleResolver({ manifest = null, cwd, repoDir } = {}) {
   const byPath = new Map()
   const byName = new Map()
@@ -409,9 +348,6 @@ export function buildRoleResolver({ manifest = null, cwd, repoDir } = {}) {
     return [path.resolve(cwd, raw), path.resolve(dir, raw), path.resolve(dir, path.basename(raw))]
   }
 
-  /**
-   * @returns {{matched: boolean, role: string|null, layer: 'user'|'ai'|'mixed'|'unknown'|'unjudged'|'excluded', confirmed: boolean, entry: object|null, byName: boolean}}
-   */
   const resolve = (locatorPath) => {
     if (!hasManifest) {
       return { matched: false, role: null, layer: 'unjudged', confirmed: false, entry: null, byName: false }
@@ -440,18 +376,6 @@ function roleToLayer(role) {
   return { layer: 'unknown' }
 }
 
-/* ------------------------------ 单文件校验 ------------------------------ */
-
-/**
- * 解析 + 校验一份条目文档（V1–V13，§5）。
- *
- * 两类后果：
- *   · 结构错误（V1–V7）→ 跳过该文件
- *   · 引用错误（V8/V9 + 权威性）→ 跳过该条目
- *   · 告警（V2b/V10–V13）→ 照常处理
- *
- * @returns {{ok: boolean, doc: object|null, errors: string[], warnings: string[]}}
- */
 export function validateShortdoc({ file, text, resolver, fileName } = {}) {
   const name = fileName ?? path.basename(file ?? '')
   const errors = []
@@ -482,28 +406,25 @@ export function validateShortdoc({ file, text, resolver, fileName } = {}) {
   warnings.push(...body.warnings.map((w) => `${name}：${w}`))
   if (!body.head) return { ok: false, doc: null, errors, warnings }
 
-  // V4：`# 条目名` 必须等于文件名最后一段
   if (body.head.title !== fn.entryName) {
     errors.push(
       `${name}：条目名不一致 —— 文件里是「# ${body.head.title}」，文件名最后一段是「${fn.entryName}」。两者必须完全一致。`,
     )
   }
-  // V7：子条目名不重复
+
   const seen = new Set()
   for (const c of body.head.children) {
     if (seen.has(c.title)) errors.push(`${name}：子条目名「${c.title}」重复了（V7）。`)
     seen.add(c.title)
   }
   if (body.head.children.length > MAX_CHILDREN) {
-    // 注意：**这不是「子条目太多」的批评**。子条目数量不设限制（一个条目文档 = 一个条目实体）。
-    // 这条只是怀疑「文件写串了」或「两个实体挤在一篇里」的提示，所以措辞不引导拆分。
+
     warnings.push(
       `${name}：子条目有 ${body.head.children.length} 个（超过 ${MAX_CHILDREN}）。` +
         `子条目数量本身不限，但这么多通常意味着**两个实体被写在了一篇里**——请确认是不是该拆成两个**条目文档**，而不是拆子条目。`,
     )
   }
 
-  // 到这里为止的错误都是**结构错误**（V1–V7）→ 跳过整篇（§5）
   if (errors.length > 0) return { ok: false, doc: null, errors, warnings }
 
   const resolve = resolver?.resolve ?? (() => ({ matched: false, layer: 'unjudged', confirmed: false, entry: null }))
@@ -511,7 +432,6 @@ export function validateShortdoc({ file, text, resolver, fileName } = {}) {
     warnings.push(`${name}：还没有已确认的来源清单，无法判定引用所属层 —— 先点「扫描并生成清单」再复核。`)
   }
 
-  /** 处理一个条目（父或子）的 用户原文 / AI 补充。 */
   const handle = (block, label) => {
     const entryErrors = []
     const entryWarnings = []
@@ -538,10 +458,20 @@ export function validateShortdoc({ file, text, resolver, fileName } = {}) {
         if (info.layer === 'excluded') {
           entryErrors.push(`${name}：${label}引用了清单里声明为「排除」的来源「${refLabel}」。`)
         } else if (info.layer === 'unknown') {
-          entryErrors.push(
-            `${name}：${label}的定位符「${refLabel}」匹配不到任何已确认来源 —— 不许凭空引用（V9）。` +
-              (resolver?.hasManifest ? '请先在清单里确认它。' : ''),
-          )
+          /**
+           * 2026-12-05：台账里确认过的来源不再算"凭空引用"。
+           * 清单被重写/精简后，历史来源会掉出清单；一律报 V9 会把导出堵死（用户实测 63 条）。
+           */
+          if (resolver?.historyKnown?.(loc.path ?? loc.url)) {
+            entryWarnings.push(
+              `${name}：${label}的来源「${refLabel}」在历史台账里确认过，但当前来源清单里没有 —— 已按历史来源放行；重新提交确认后判层恢复。`,
+            )
+          } else {
+            entryErrors.push(
+              `${name}：${label}的定位符「${refLabel}」匹配不到任何已确认来源 —— 不许凭空引用（V9）。` +
+                (resolver?.hasManifest ? '请先在清单里确认它。' : ''),
+            )
+          }
         } else if (info.layer === 'ai') {
           entryErrors.push(
             `${name}：${label}把 **AI 侧来源** 写进了「用户原文」：「${refLabel}」（role=${info.role}）—— 这就是权威性违反。`,
@@ -587,7 +517,7 @@ export function validateShortdoc({ file, text, resolver, fileName } = {}) {
       if (src && src.ok) {
         const info = resolve(src.path ?? src.url)
         if (src.path && (info.layer === 'user' || info.layer === 'mixed')) {
-          // AI 补充里挂用户侧原文：这是 §14 的写法（AI 原文片段来自 AI 侧，但用户原文也可附随）
+
           entryWarnings.push(
             `${name}：${label}的「AI 补充」里挂了用户侧来源「${src.path}」—— 若那段其实是用户原话，请移到「用户原文」。`,
           )
@@ -618,7 +548,7 @@ export function validateShortdoc({ file, text, resolver, fileName } = {}) {
     const r = handle(c, `子条目「${c.title}」`)
     errors.push(...r.entryErrors)
     warnings.push(...r.entryWarnings)
-    // 引用错误 → 跳过该条目（§5）：出问题的子条目不进派生结果，其余照常
+
     if (r.entryErrors.length > 0) continue
     children.push({
       key: `${fn.entryName}${SEPARATOR}${c.title}`,
@@ -632,7 +562,6 @@ export function validateShortdoc({ file, text, resolver, fileName } = {}) {
     })
   }
 
-  // 父条目的引用错误同样跳过整篇（一个文件就是一条设定）
   if (head.entryErrors.length > 0) {
     return { ok: false, doc: null, errors, warnings }
   }
@@ -658,10 +587,7 @@ export function validateShortdoc({ file, text, resolver, fileName } = {}) {
   return { ok: errors.length === 0, doc, errors, warnings }
 }
 
-/* ------------------------------ 目录扫描 ------------------------------ */
-
-/** 列出条目文档目录里的 `.txt` / `.md`（不递归：条目文档是平铺的）。 */
-export function listShortdocs(docsDir) {
+function listShortdocs(docsDir) {
   if (!fs.existsSync(docsDir)) return { exists: false, files: [] }
   const files = []
   for (const entry of fs.readdirSync(docsDir, { withFileTypes: true })) {
@@ -674,16 +600,6 @@ export function listShortdocs(docsDir) {
   return { exists: true, files }
 }
 
-/**
- * 扫描并校验整个条目文档目录（一次跑完，收集**全部**问题 —— §5 的明确要求）。
- *
- * @returns {{
- *   ok: boolean, exists: boolean, dir: string,
- *   docs: object[], errors: string[], warnings: string[],
- *   counts: {files: number, ok: number, structural: number, reference: number, entries: number, children: number, byCategory: Record<string, number>},
- *   unclassified: string[], duplicates: Array<{key: string, files: string[]}>
- * }}
- */
 export function scanShortdocs({ docsDir, resolver } = {}) {
   const { exists, files } = listShortdocs(docsDir)
   const docs = []
@@ -703,7 +619,7 @@ export function scanShortdocs({ docsDir, resolver } = {}) {
     }
     const r = validateShortdoc({ file, text, resolver })
     if (r.doc) docs.push(r.doc)
-    // 分类问题：结构错误还是引用错误，按文件名能不能解析来分
+
     const nameOk = parseFileName(path.basename(file)).ok
     const bucket = nameOk ? reference : structural
     for (const e of r.errors) {
@@ -713,18 +629,6 @@ export function scanShortdocs({ docsDir, resolver } = {}) {
     warnings.push(...r.warnings)
   }
 
-  /**
-   * 条目粒度检查（用户 2026-10-13 明确定义）。
-   *
-   * 正确形态：**一个条目文档 = 一个条目实体**，实体内部的各个侧面写成 `##` 子条目，
-   * **子条目数量不设限制**。理由是这个文档就是「之后针对某一个种族或设定做修改」的单位，
-   * 所以实体本身才是拆分依据，侧面不是。
-   *
-   * 由此推出一条精确的判据（不猜语义、只看名字）：
-   * **同一个大分类路径下，不允许出现两篇条目名完全相同的条目文档。**
-   * 同名会派生出一条被融合的条目，而它们本该是**同一条目里的不同子条目**，
-   * 或者是两个名字不同的实体。
-   */
   const byKey = new Map()
   for (const d of docs) {
     if (!byKey.has(d.key)) byKey.set(d.key, [])
@@ -774,7 +678,6 @@ export function scanShortdocs({ docsDir, resolver } = {}) {
   }
 }
 
-/** 人可读的校验报告（写进索引 JSON 与面板/工具回执）。 */
 export function renderScanReport(scan) {
   const head = `条目文档校验：${scan.counts.files} 篇，通过 ${scan.counts.ok} 篇，${scan.counts.structural} 篇结构错误，${scan.counts.reference} 篇引用错误`
   const lines = [head]
@@ -784,6 +687,4 @@ export function renderScanReport(scan) {
   if (scan.warnings.length > 20) lines.push(`…另有 ${scan.warnings.length - 20} 项提醒`)
   return lines.join('\n')
 }
-
-
 

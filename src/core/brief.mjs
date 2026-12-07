@@ -1,5 +1,7 @@
 // 按需提炼的**极简知识图谱注入**（`wb_brief`）—— 2026-11-27 用户点名要的那件事。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-brief
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import * as dao from '../store/dao.mjs'
 import { estimateTokens } from '../estimate.mjs'
@@ -10,7 +12,6 @@ import { searchEntries } from './search.mjs'
 const DEFAULT_BUDGET = 800
 const MAX_NODES = 40
 
-/** 从条目行里取"一句话简介"：优先 brief 字段，其次 简介：行，最后正文首句。 */
 function briefOf(row) {
   const fromField = String(row.brief ?? '').trim()
   if (fromField) return clip(fromField, 60)
@@ -28,10 +29,6 @@ function clip(text, max) {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value
 }
 
-/**
- * @param {object} context
- * @param {{scene?:string, names?:string[], sids?:string[], budgetTokens?:number, withRelations?:boolean, limit?:number}} args
- */
 export function buildBrief(context, args = {}) {
   const db = context.db
   if (!db) throw wbError(CODES.INTERNAL_ERROR, '极简注入需要库：请以读写模式打开工作区。')
@@ -40,7 +37,6 @@ export function buildBrief(context, args = {}) {
   const limit = Math.max(1, Math.min(MAX_NODES, Number(args.limit) || 24))
   const withRelations = args.withRelations !== false
 
-  /* ① 选节点：sids > names > scene 关键词检索 */
   const picked = []
   const seen = new Set()
   const add = (row, why) => {
@@ -50,8 +46,7 @@ export function buildBrief(context, args = {}) {
   }
 
   for (const sid of Array.isArray(args.sids) ? args.sids : []) {
-    // sids 也认 displayId（P1-6）：names 分支早就比 displayId 了，sids 分支却只认裸 sid，
-    // 于是 hint 里说的"按 displayId 调"在这条路上照样落空
+
     const row = dao.getEntryBySidInGroup(db, parseDisplayId(sid)?.sid ?? String(sid), groupId)
     if (row && !row.deleted_at) add(row, 'sid')
   }
@@ -61,11 +56,7 @@ export function buildBrief(context, args = {}) {
     if (hit) add(hit, 'name')
   }
   if (picked.length === 0 && args.scene) {
-    /**
-     * 场景是一句话（"李四求药救师傅"）：中文没有空格，**整串搜不到、按空格拆也拆不开**。
-     * 所以用**二元组（bigram）重合度**打分：把场景切成相邻两字，看每个条目的
-     * 「名称 + 一句话简介」里命中了几个 —— 这是无分词器条件下最稳的相关性估计。
-     */
+
     const scene = String(args.scene).trim()
     const bigrams = new Set()
     for (let index = 0; index + 2 <= scene.length; index += 1) {
@@ -82,7 +73,7 @@ export function buildBrief(context, args = {}) {
         const hay = `${row.name} ${row.brief ?? ''}`.toLowerCase()
         let hits = terms.filter((term) => hay.includes(term.toLowerCase())).length * 2
         for (const gram of bigrams) if (hay.includes(gram.toLowerCase())) hits += 1
-        // 名称里出现场景的完整片段，权重更高（"李四求药" 里直接含 "李四"）
+
         if (row.name && scene.includes(row.name)) hits += 4
         return { row, hits }
       })
@@ -100,11 +91,6 @@ export function buildBrief(context, args = {}) {
     })
   }
 
-  /**
-   * ①′ 一跳邻居（默认 depth=1）：场景只点了「李四」，但真正要写的是"李四求药救师傅"——
-   * 师傅「张三」是通过**关系**带进来的。只注入被点名的节点，等于把知识图谱当摆设。
-   * 邻居受 limit 与预算约束，且标出来源（seed / neighbor），agent 知道哪个是"被提到"、哪个是"拉进来的"。
-   */
   const depth = Math.max(0, Math.min(2, Number(args.depth ?? 1)))
   if (depth >= 1 && picked.length > 0) {
     const seeds = picked.map((item) => item.row.sid)
@@ -133,7 +119,6 @@ export function buildBrief(context, args = {}) {
     }
   }
 
-  /* ③ 组装 + 按预算裁剪：先砍关系 → 再砍简介 → 最后砍节点 */
   const nameOf = (sid) => {
     const row = picked.find((item) => item.row.sid === sid)?.row
     return row ? row.name : sid
@@ -160,21 +145,20 @@ export function buildBrief(context, args = {}) {
   let tokens = estimateTokens(text)
   const dropped = { edges: 0, nodes: 0, briefs: 0 }
 
-  // 砍关系
   if (tokens > budget && edges.length) {
     dropped.edges = edges.length
     withEdge = false
     text = render(nodes, withEdge, briefMax)
     tokens = estimateTokens(text)
   }
-  // 砍简介长度
+
   while (tokens > budget && briefMax > 16) {
     briefMax = Math.max(16, Math.floor(briefMax / 2))
     dropped.briefs += 1
     text = render(nodes, withEdge, briefMax)
     tokens = estimateTokens(text)
   }
-  // 砍节点
+
   while (tokens > budget && nodes.length > 1) {
     nodes = nodes.slice(0, Math.max(1, Math.floor(nodes.length / 2)))
     dropped.nodes += picked.length - nodes.length

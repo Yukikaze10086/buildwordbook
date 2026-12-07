@@ -70,6 +70,19 @@ export const suite = {
       t.ok(fs.existsSync(path.join(studio, '回收站')), '检查后 回收站/ 在工作室**顶层**（以前藏在 草稿/.已删/）')
       t.ok(fs.existsSync(path.join(studio, '创作台', '草稿', '拆解')), '检查后 草稿/拆解/ 显式建好（不再惰性）')
 
+      /**
+       * 2026-12-04 用户标准：用户工作区**只允许**两个顶层文件夹 ——
+       * 「大肥鱼仓库」（投料侧）与「大肥鱼工作室」（产物侧）。
+       * 插件自己的数据（票簿 / 钥匙 / 绑定 / 面板设置 / 库索引）一律在工作区之外，
+       * 所以这里把「多建了第三个目录」钉成回归：谁往 cwd 里写新根目录，这条就红。
+       */
+      const roots = fs
+        .readdirSync(ws.cwd, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && entry.name !== '.legacy-layout')
+        .map((entry) => entry.name)
+        .sort()
+      t.eq(roots.join(','), '大肥鱼仓库,大肥鱼工作室', '工作区顶层只有两个文件夹（插件数据不落工作区）')
+
       // 旧布局兼容：盘上只有「工作区/」时，layoutPaths 仍然指向它 —— 老工作区不用先迁移
       const layout = await import(url(path.join(ROOT, 'src', 'workspace-layout.mjs')))
       const legacyWs = path.join(ws.cwd, '.legacy-layout')
@@ -83,6 +96,28 @@ export const suite = {
       const again = await post('status', { init: true })
       t.eq(again.body.ok, true, '再检查一次仍然成功（幂等）')
       t.eq(again.payload.phase, check.payload.phase, '再检查一次 phase 不变')
+
+      /**
+       * 2026-12-04 用户实测报障：把整个 `大肥鱼工作室/` 删掉后打开面板，目录被**悄悄建回来**，
+       * 界面显示"工作区就绪"，用户永远看不到「检查工作区」这个按钮。
+       *
+       * 新契约（这条钉住）：
+       *   · 普通 `status` = **只读体检**：报 layout.ready=false，一个字节都不写；
+       *   · `status{init:true}`（= 检查工作区 / 顶栏刷新）= 幂等建齐缺的目录。
+       */
+      // 先关库：Windows 上 .db 被打开时目录删不掉（EPERM）
+      const store = await import(url(path.join(ROOT, 'src', 'store', 'index.mjs')))
+      store.closeAllStores()
+      fs.rmSync(path.join(ws.cwd, '大肥鱼工作室'), { recursive: true, force: true })
+      t.eq(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室')), false, '工作室已删干净（模拟用户操作）')
+
+      const brokenStatus = await post('status')
+      t.eq(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室')), false, '普通 status 不建目录（只读体检）')
+      t.eq(brokenStatus.payload.layout?.ready, false, '普通 status 如实报 layout.ready=false（按钮停在「检查工作区」）')
+      t.ok((brokenStatus.payload.layout?.missing ?? []).length > 0, '回执给出缺了哪些目录')
+      const rebuilt = await post('status', { init: true })
+      t.eq(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室')), true, 'status{init:true} 才把目录建齐')
+      t.eq(rebuilt.payload.layout?.ready, true, '建齐后 layout.ready=true（按钮切成「智能导入」）')
     } finally {
       ws.cleanup()
     }

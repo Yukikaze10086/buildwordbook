@@ -26,7 +26,7 @@ import { relPath } from './context.mjs'
 import { assertTwoPhase } from './two-phase.mjs'
 import { checkFidelity, describeGaps, omissionNote } from './fidelity.mjs'
 
-export const MAX_ENTRY_CHARS = 200_000
+const MAX_ENTRY_CHARS = 200_000
 export const MAX_APPEND_CHARS = 2000
 
 const TS_RE = /@ts=([0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ][0-9:.]+(?:Z|[+-][0-9:]+)?)?)/
@@ -53,15 +53,17 @@ function readIf(file) {
 }
 
 function fileRelOf(context, fileName) {
+  if (context.layout === 'v2') return String(fileName).replace(/\\/g, '/')
   return context.group.dir ? `${context.group.dir}/${fileName}`.replace(/\\/g, '/') : fileName
 }
 
 function fileAbsOf(context, fileName) {
+  if (context.layout === 'v2') return assertInside(context.paths.docs, fileName)
   return context.group.dir ? assertInside(context.paths.docs, path.join(context.group.dir, fileName).replace(/\\/g, '/')) : assertInside(context.paths.docs, fileName)
 }
 
 /** 定位目标：sid 优先，其次 分类+（子路径）+名称。 */
-export function locateTarget(db, { groupId, sid, category, subPath = [], name }) {
+function locateTarget(db, { groupId, sid, category, subPath = [], name }) {
   if (sid) return dao.getEntryBySidInGroup(db, sid, groupId)
   const categoryId = normalizeCategory(category)
   if (!categoryId || !name) return null
@@ -786,8 +788,23 @@ export function commitEntry(context, { action = 'create', target = {}, markdown,
 }
 
 /** 移动：改名或换分类。sid 不变；只改前缀列与文件名，不重写正文内容。 */
-export function moveEntry(context, { sid, baseRev, newName = null, category = null, subPath = null, reason, batchId = null, actor = null } = {}) {
+export function moveEntry(context, { sid, baseRev, newName = null, category = null, newCategory = null, subPath = null, newSubPath = null, reason, batchId = null, actor = null } = {}) {
   if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '移动条目必须带 reason。')
+  /**
+   * 参数别名归一（2026-12-07，P0）：
+   * schema / AGENTS / SKILL / 写作规则一直写 `newCategory`、`newSubPath`，而实现只读 `category` / `subPath`，
+   * 于是 `wb_move{newCategory}` 会走成 `NO_CHANGE + ok:true`（文件不动、看起来成功）。
+   * 这里接受两个旧名并留 `LEGACY_ARG` 警告，保证"文档示例能用"，同时把调用方推向新名。
+   */
+  const warnings = []
+  if (newCategory !== null && category === null) {
+    category = newCategory
+    warnings.push(warn('LEGACY_ARG', '参数 newCategory 已更名为 category；本次按 category 处理，请改调用方。'))
+  }
+  if (newSubPath !== null && subPath === null) {
+    subPath = newSubPath
+    warnings.push(warn('LEGACY_ARG', '参数 newSubPath 已更名为 subPath；本次按 subPath 处理，请改调用方。'))
+  }
   const db = context.db
   const groupId = context.groupId
   const row = dao.getEntryBySidInGroup(db, sid, groupId)
@@ -810,12 +827,11 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
   const nextRel = fileRelOf(context, nextFileName)
   const nextAbs = fileAbsOf(context, nextFileName)
   if (nextRel === row.file && nextCategory === row.category_id) {
-    return { sid: row.sid, displayId: displayId(row), rev: row.current_rev, file: row.file, lines: [row.start_line, row.end_line], warnings: [warn('NO_CHANGE', '目标与现状一致，什么都没改。')], created: false }
+    return { sid: row.sid, displayId: displayId(row), rev: row.current_rev, file: row.file, lines: [row.start_line, row.end_line], warnings: [...warnings, warn('NO_CHANGE', '目标与现状一致，什么都没改。')], created: false }
   }
 
   const retitled = /^#\s+/m.test(oldText) ? oldText.replace(/^#\s+.*$/m, `# ${nextName}`) : `# ${nextName}\n${oldText}`
   /** 收尾阶段的警告（旧文件删不掉等）：与 commitEntry 同一套，别让失败只剩一句注释。 */
-  const warnings = []
   pushReasonWarning(warnings, reason)
   /* 缺口 5（2026-12-02）：改名/换分类也是"写这个文件"，同样要领票（票按文件发） */
   const moveTicket = claimTicket({ context, fileRel: row.file, sessionId: String(actor?.sessionId ?? context.sessionId ?? 'default'), targetName: row.name })
@@ -904,13 +920,19 @@ export function moveEntry(context, { sid, baseRev, newName = null, category = nu
  * 一次搬多条：共用一个 `batch_id`，台账因此能按批次回溯。
  * 单条失败**不中断**其余（进 `failed[]`）。
  */
-export function moveEntries(context, { targets = [], reason, category = null, subPath = null, actor = null } = {}) {
+export function moveEntries(context, { targets = [], reason, category = null, newCategory = null, subPath = null, newSubPath = null, actor = null } = {}) {
   if (!String(reason ?? '').trim()) throw wbError(CODES.INVALID_CONTENT, '批量搬家必须带 reason。')
   if (!Array.isArray(targets) || targets.length === 0) {
     throw wbError(CODES.INVALID_CONTENT, '批量搬家需要 targets（至少一条）。', {
       hint: 'targets: [{ sid, baseRev, newName?, category?, subPath? }]',
     })
   }
+  /** 顶层的旧名 / 新名都接受；每个 target 里也有同样一组别名（见 moveEntry 的注释）。 */
+  const baseCategory = category ?? newCategory ?? null
+  const baseSubPath = subPath ?? newSubPath ?? null
+  const warnings = []
+  if (newCategory !== null && category === null) warnings.push(warn('LEGACY_ARG', '参数 newCategory 已更名为 category；本次按 category 处理。'))
+  if (newSubPath !== null && subPath === null) warnings.push(warn('LEGACY_ARG', '参数 newSubPath 已更名为 subPath；本次按 subPath 处理。'))
   const batchId = `bulk-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`
   const moved = []
   const failed = []
@@ -920,8 +942,8 @@ export function moveEntries(context, { targets = [], reason, category = null, su
         sid: item?.sid,
         baseRev: item?.baseRev,
         newName: item?.newName ?? null,
-        category: item?.category ?? category,
-        subPath: item?.subPath ?? subPath,
+        category: item?.category ?? item?.newCategory ?? baseCategory,
+        subPath: item?.subPath ?? item?.newSubPath ?? baseSubPath,
         reason,
         batchId,
         actor,
@@ -931,7 +953,7 @@ export function moveEntries(context, { targets = [], reason, category = null, su
       failed.push({ sid: item?.sid ?? null, code: error?.code ?? CODES.INTERNAL_ERROR, message: String(error?.message ?? error).slice(0, 300) })
     }
   }
-  return { batchId, total: targets.length, moved, failed }
+  return { batchId, total: targets.length, moved, failed, warnings }
 }
 
 /**

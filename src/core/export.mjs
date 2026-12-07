@@ -1,5 +1,7 @@
 // 导出（施工 §9.9）。四条铁律：
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-export
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -13,17 +15,13 @@ import { renderGraphHtml } from './graph.mjs'
 import * as dao from '../store/dao.mjs'
 import { RESULTS_BOOK_HTML, RESULTS_BOOK_JSON, RESULTS_MINDMAP_HTML, RESULTS_MINDMAP_MD, RESULTS_MINDMAP_JSON, RESULTS_GRAPH_HTML, RESULTS_EVOLUTION_MD, STORE_FILE_NAME, RESULTS_DIR_NAME, LEGACY_RESULTS_DIR_NAME } from '../workspace-layout.mjs'
 import { wbError, CODES, warn } from './envelope.mjs'
+import { atomicWriteFile, escapeHtml } from '../util/index.mjs'
 import { relPath } from './context.mjs'
 import { prepareForRead } from './reconcile.mjs'
 import { roleResolverFor } from './sources.mjs'
 
 const FORMATS = new Set(['html', 'json', 'markdown'])
 
-/**
- * outDir 的规范化与约束（禁止事项 16）。
- * 分组时：`成品/` 会被补成 `成品/<组目录>/`，所以"按组导出"不需要调用方记住子目录；
- * 已经指到 `成品/<组目录>/` 的不重复补。
- */
 export function assertOutDir(context, outDir) {
   if (!outDir || !String(outDir).trim()) {
     throw wbError(CODES.INVALID_CONTENT, '导出必须显式给 outDir（不会默认创建 out/）。', {
@@ -32,10 +30,7 @@ export function assertOutDir(context, outDir) {
   }
   const results = path.resolve(context.paths.results)
   let abs = path.isAbsolute(outDir) ? path.resolve(outDir) : path.resolve(context.cwd, outDir)
-  /**
-   * 旧写法兼容（2026-12-02 目录改名）：`成品` → `成品库`。
-   * 任务书、脚本、agent 的习惯里都还写着 `大肥鱼工作室/成品`，不能因为改名就整片失效。
-   */
+
   if (abs !== results && !abs.startsWith(results + path.sep)) {
     const legacy = path.resolve(context.paths.studio, LEGACY_RESULTS_DIR_NAME)
     if (abs === legacy || abs.startsWith(legacy + path.sep)) abs = results + abs.slice(legacy.length)
@@ -46,53 +41,24 @@ export function assertOutDir(context, outDir) {
       data: { results: relPath(context, context.paths.results), given: outDir },
     })
   }
-  if (context.group?.dir) {
+  if (context.layout !== 'v2' && context.group?.dir) {
     const groupRoot = path.join(results, context.group.dir)
     if (abs === results) abs = groupRoot
   }
   return abs
 }
 
-function atomicWriteFile(fileAbs, content) {
-  fs.mkdirSync(path.dirname(fileAbs), { recursive: true })
-  const tmp = `${fileAbs}.tmp-${process.pid}`
-  fs.writeFileSync(tmp, content, 'utf8')
-  fs.renameSync(tmp, fileAbs)
-  return fileAbs
-}
-
-/**
- * 把**本组**的索引库单独落一份到产出目录（2026-11-25 用户的设计裁决）。
- *
- * 为什么要它：运行期是一条工作区一个库（`entries.group_id` 区分），
- * 但"同一个工作区里两个组各有一个同名设定"在**产出物**层面是真会撞车的 ——
- * 交出去的那份库必须只含本组，否则外部按名字取设定会拿到另一组的内容。
- *
- * 做法刻意保守：
- *   ① 先对活动库 `wal_checkpoint(TRUNCATE)`（否则 -wal 里的最后一批事务不在主文件里）；
- *   ② 复制到临时文件，在**副本**上删掉其它组的行（绝不动活动库）；
- *   ③ `VACUUM` + `integrity_check`，过了才 rename 到位。
- * @returns {{path:string, file:string, bytes:number, entries:number, group:string}|null}
- */
-export function exportGroupStore(context, dirAbs) {
+function exportGroupStore(context, dirAbs) {
   const gid = context.groupId ?? '00'
   const srcFile = context.paths?.store
   if (!srcFile || !fs.existsSync(srcFile)) return null
   const target = path.join(dirAbs, '_store', STORE_FILE_NAME)
   const tmp = `${target}.tmp-${process.pid}`
   try {
-    // target 现在在 _store/ 子目录里 -> 建的是它自己的父目录（不是成品根）
+
     fs.mkdirSync(path.dirname(target), { recursive: true })
     if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true })
-    /**
-     * I9（2026-12-03）：快照必须与主库**同一时刻**。
-     *
-     * 旧实现是 `wal_checkpoint(TRUNCATE)` + `copyFileSync`：checkpoint 一旦失败（库被别的连接占着、
-     * 或非 WAL），就会**静默退化成裸拷主文件** —— WAL 里刚提交的几笔不在副本里，而 `integrity_check`
-     * 照样是 `ok`，于是一份"看着正常、其实少最后几次写"的库被交出去。
-     *
-     * `VACUUM INTO` 由 SQLite 在**一个读事务里**写出一致快照（含 WAL），失败才退回复制。
-     */
+
     let snapshot = false
     if (context.db && typeof context.db.exec === 'function') {
       try {
@@ -104,18 +70,17 @@ export function exportGroupStore(context, dirAbs) {
       }
     }
     if (!snapshot) {
-      // 退路：先 checkpoint（失败也认），再拷贝。至少不让"没做成快照"变成静默成功。
+
       try {
         context.db?.exec?.('PRAGMA wal_checkpoint(TRUNCATE)')
       } catch {
-        /* 非 WAL / 拿不到锁：只能裸拷，回执里会有 warning（见下） */
+
       }
       fs.copyFileSync(srcFile, tmp)
     }
     const db = new DatabaseSync(tmp)
     try {
-      // 裁剪 + 自检 + 计数都收在 dao.purgeOtherGroups（2026-12-01）：这里原来有 8 条裸 SQL，
-      // 其中「先删 entries 再删 groups」的 FK 顺序是隐性契约，藏在导出的 try 里没人看得见。
+
       const integrity = dao.purgeOtherGroups(db, { groupId: gid })
       const verdict = String(Object.values(integrity ?? {})[0] ?? 'unknown')
       if (verdict !== 'ok') throw new Error(`integrity_check=${verdict}`)
@@ -134,7 +99,7 @@ export function exportGroupStore(context, dirAbs) {
       try {
         db.close()
       } catch {
-        /* ignore */
+
       }
       throw error
     }
@@ -142,15 +107,14 @@ export function exportGroupStore(context, dirAbs) {
     try {
       if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true })
     } catch {
-      /* ignore */
+
     }
     return { error: String(error?.message ?? error) }
   }
 }
 
-/** 构建一次世界书对象；校验不过就抛（此时一个字节都没写）。 */
 export function buildForExport(context, { title = null, exclude = [], prepareLevel = 'write' } = {}) {
-  // 面板 GET 快照传 'read'：只报漂移、不动库（2026-12-03，C2）
+
   prepareForRead(context, { level: prepareLevel })
   const scan = scanShortdocs({ docsDir: context.dirs.docs, resolver: roleResolverFor(context) })
   if (scan.errors.length > 0) {
@@ -169,7 +133,6 @@ export function buildForExport(context, { title = null, exclude = [], prepareLev
   const built = buildWorldbookFromDocs({ docs: scan.docs, scan }, { title: title ?? context.config.title ?? '世界观设定书', aliases, mentionIndex })
   const validation = validateEntriesDocument(built.worldbook)
 
-  // exclude：按条目名或分类 id 过滤掉
   const excluded = new Set(exclude ?? [])
   if (excluded.size > 0) {
     for (const section of built.worldbook.sections ?? []) {
@@ -196,7 +159,7 @@ export function exportWorldbook(context, { format = 'html', outDir = null, exclu
 
   atomicWriteFile(fileAbs, content)
   const stat = fs.statSync(fileAbs)
-  // 2026-11-25：产出目录里同时落一份**只含本组**的索引库（分组产出各带各的库）
+
   const groupStore = exportGroupStore(context, dirAbs)
   return {
     path: relPath(context, fileAbs),
@@ -216,7 +179,7 @@ export function exportMindmap(context, { format = 'html', out = null, root = nul
   const { built } = buildForExport(context, { title })
   const worldbook = built.worldbook
   if (root) {
-    // root 限定只画某一支（按条目名或分类名）
+
     const sections = (worldbook.sections ?? []).filter((section) => section.category === root || section.name === root || (section.entries ?? []).some((entry) => entry.title === root || entry.key === root))
     worldbook.sections = sections
   }
@@ -277,11 +240,10 @@ function renderMermaid(worldbook) {
 }
 
 function renderFreemind(worldbook) {
-  const esc = (text) => String(text ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]))
   const node = (text, depth, children = []) => {
     const pad = '  '.repeat(depth)
     const inner = children.map((child) => node(child.text, depth + 1, child.children ?? [])).join('\n')
-    return `${pad}<node TEXT="${esc(text)}">${inner ? `\n${inner}\n${pad}` : ''}</node>`
+    return `${pad}<node TEXT="${escapeHtml(text)}">${inner ? `\n${inner}\n${pad}` : ''}</node>`
   }
   const sections = (worldbook.sections ?? []).map((section) => ({
     text: section.name,

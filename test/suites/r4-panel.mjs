@@ -456,7 +456,7 @@ export const suite = {
         t.eq(status.body.data.group.gid, '00', '默认组 00')
         t.ok(status.body.data.features.read === true, 'features 默认 read 开')
         t.ok(status.body.data.paths.docs.endsWith('设定条目'), '回执里给出 docs 路径')
-        t.ok(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '创作台')), 'status 顺手把工作区目录建好')
+        t.ok(fs.existsSync(path.join(ws.cwd, '大肥鱼工作室', '创作台')), '工作区目录齐备')
 
         // 写入走的是与工具同一个 core：带 reason / baseRev 规则、台账落库
         const created = await post({
@@ -687,7 +687,7 @@ export const suite = {
       run(windowStub, { querySelector: () => null }, () => { throw new Error('no fetch in test') }, windowStub.localStorage)
 
       t.ok(captured, 'client.js 通过 window.__ModuleLoader__.load 注册')
-      t.eq(captured.id, 'dsh-worldbook', '模块 id 与包名一致')
+      t.eq(captured.id, 'dsh-build-worldbook', '模块 id 与包名一致')
       const mod = captured.factory(requireStub)
       t.eq(mod.inject, ['slots', 'sidebarRightTabs', 'sidebarRight'], 'inject 声明了三个客户端服务')
       t.eq(typeof mod.apply, 'function', '有 apply')
@@ -726,10 +726,27 @@ export const suite = {
       t.eq(source.includes('cwdExplicit: true'), false, '客户端不再自报 cwdExplicit（工作区只由 Host 解析）')
       t.eq(source.includes('wb-headWrap'), false, '不再有工作区选择条（wb-headWrap 已删）')
       // 2026-11-26：面板设置改由 localStorage 存（用户裁决），但**工作区**绝不写进去
-      t.eq(/localStorage[\s\S]{0,80}workspace/i.test(source), false, '客户端不把工作区写进 localStorage（只存面板设置）')
-      t.includes(source, "'dsh-worldbook:settings'", '面板设置确实存在 localStorage（本地面板权威）')
+      t.eq(/localStorage[\s\S]{0,80}workspace/i.test(source), false, '客户端不把工作区写进 localStorage')
+      // 2026-12-05 用户裁决（推翻 11-26）：设置改由**服务侧统一保存**，浏览器不再存，避免与工作区 features 分叉
+      t.eq(source.includes("'dsh-worldbook:settings'"), false, '面板设置不再存 localStorage（服务侧权威）')
+      t.includes(source, "send('settings'", '设置写入走服务端 settings 动作')
+      /**
+       * 2026-12-04 用户实测：打开「智能导入」后拖文件，插件把宿主（DSH）的拖拽事件整条掐断
+       * （window capture + 无条件 preventDefault + 区域外 stopPropagation），宿主遮罩关不掉，
+       * 只能强制重启。契约改成：只在虚线框内接管，且 drop/离开/关闭时给宿主补复位事件。
+       */
+      t.includes(source, 'if (!zone) return', '区域外不拦截拖拽（宿主原生行为不受影响）')
+      t.includes(source, 'resetHostDrag()', 'drop / 拖出 / 弹窗关闭时补发复位')
+      t.includes(source, "['dragleave', 'dragend']", '复位同时补 dragleave 与 dragend')
+      t.ok(
+        source.indexOf('if (!zone) return') > 0 &&
+          source.indexOf('if (!zone) return') < source.indexOf('if (typeof ev.preventDefault === ', source.indexOf('if (!zone) return')),
+        'preventDefault 只在区域判定之后（不会误伤区域外）',
+      )
       // 2026-12-02：按钮文案走 tr()（先 Client locale 服务、缺席回退中文），断言跟着改
-      t.includes(source, "void refresh() }, tr('刷新', 'Refresh')", '「刷新」仍是重新对齐工作区的入口（2.0 手感）')
+      // 2026-12-04：刷新顺带做一次工作区体检（status{init:true}），缺目录就地建齐
+      t.includes(source, "void refresh({ check: true }) }, tr('刷新', 'Refresh')", '「刷新」仍是重新对齐工作区的入口（并顺带建齐缺的目录）')
+      t.eq(/void refresh\(\)/.test(source), true, '打开面板那一次只读体检（不建目录）')
     }
 
     /* ── 渲染烟雾：empty / populated × flow / settings / book / map ──

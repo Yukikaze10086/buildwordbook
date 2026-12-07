@@ -1,5 +1,7 @@
 // schema v4 —— 施工文件 §5 的 DDL，**原样**。这里不发明任何一张表。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-store-schema
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import { wbError, CODES } from '../core/envelope.mjs'
 
@@ -195,20 +197,6 @@ const META_SEED = [
   ['next_code_file', '0'],
 ]
 
-/**
- * 建表 + 灌初始值。**幂等**。
- *
- * 打开顺序是硬约定（2026-11-27 修）：
- *   1. **先判版本，再动笔**。旧库（2.0 的 v3 / 不认识的库）连 `PRAGMA journal_mode` 都不跑 ——
- *      否则用户在跑迁移脚本之前，旧库已经被切成 WAL、被灌了 meta/groups 行，
- *      而回执的 hint 还写着"旧库与 txt 全程只读"（自相矛盾）。
- *   2. v4 → v5 就地迁移：DDL → 迁移 → **再跑一次 DDL**。迁移的 `DROP TABLE revisions`
- *      会连带删掉 `trg_rev_reason_not_empty`，不补回来这个进程就丢了库级约束。
- *   3. 版本匹配时照旧跑一遍 DDL：索引/视图/触发器都是 `IF NOT EXISTS`，等于幂等补全。
- *
- * `INSERT OR IGNORE` 只用于 meta/默认组这类"没有身份"的行；
- * 条目永远不用 `INSERT OR REPLACE`（会让 sid 漂）。
- */
 export function ensureSchema(db, { now = () => new Date().toISOString() } = {}) {
   const tableCount = Number(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'").get()?.n ?? 0)
   const hasMeta = Boolean(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='meta'").get())
@@ -218,7 +206,7 @@ export function ensureSchema(db, { now = () => new Date().toISOString() } = {}) 
     return db
   }
   if (!hasMeta) {
-    // 有表但没有 meta：不是我们认识的结构，同样**一行都不写**
+
     throw wbError(CODES.SCHEMA_TOO_OLD, '这个库的结构不认识（没有 meta 表）。', {
       hint: '不要原地升级：先备份整个工作区，再运行 `node scripts/migrate-2.1.0.mjs --workspace <工作区>`。',
     })
@@ -233,14 +221,14 @@ export function ensureSchema(db, { now = () => new Date().toISOString() } = {}) 
     return db
   }
   if (version === 5) {
-    // v5 → v6：只加表（aliases），零数据迁移
+
     db.exec(DDL)
     db.prepare("UPDATE meta SET value=? WHERE key='schema_version'").run(String(SCHEMA_VERSION))
     seedRows(db, now)
     return db
   }
   if (version !== SCHEMA_VERSION) {
-    // 2.0 的 v3 / 未知版本 / 更新的版本：没有 DDL、没有种子、没有 WAL 切换
+
     throw wbError(
       version > SCHEMA_VERSION ? CODES.SCHEMA_TOO_NEW : CODES.SCHEMA_TOO_OLD,
       `库版本是 ${version || '未知'}，本版只认 ${SCHEMA_VERSION}。`,
@@ -258,31 +246,22 @@ export function ensureSchema(db, { now = () => new Date().toISOString() } = {}) 
   return db
 }
 
-/** meta 种子 + 默认组（幂等）。 */
 function seedRows(db, now) {
   const insertMeta = db.prepare('INSERT OR IGNORE INTO meta(key,value) VALUES (?,?)')
   for (const [key, value] of META_SEED) insertMeta.run(key, value)
   db.prepare('INSERT OR IGNORE INTO groups(gid,name,dir,created_at) VALUES (?,?,?,?)').run('00', '未分组', '', now())
 }
 
-/**
- * v4 → v5：把 revisions 的 rev 从"全库自增"重编成"每条目 1..N"。
- *
- * 顺序按旧的 rev 升序（它就是写入顺序），parent_rev 也一并映射；
- * 迁完把 entries.current_rev 对齐到该条目的最大 rev。
- * 整个过程一个事务，失败回滚 —— 库要么是 v4，要么是完整的 v5。
- */
 function migrateV4toV5(db, now) {
   const table = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='revisions'").get()
   if (!table) {
     db.prepare("UPDATE meta SET value=? WHERE key='schema_version'").run(String(SCHEMA_VERSION))
     return
   }
-  // IMMEDIATE：抢写锁在事务**开始**就发生（与 tx.mjs 的约定一致）。
-  // 用 DEFERRED 时两个进程会一路跑到 COMMIT 才撞车，回执就变成"版本太旧"而不是"有人在写"。
+
   db.exec('BEGIN IMMEDIATE')
   try {
-    // 上次崩在"COMMIT 前、回滚也失败"时可能残留半张表：先清掉，否则 CREATE 会永久失败
+
     db.exec('DROP TABLE IF EXISTS revisions_v5')
     db.exec(`CREATE TABLE revisions_v5 (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -299,7 +278,7 @@ function migrateV4toV5(db, now) {
       origin TEXT NOT NULL DEFAULT 'refine',
       UNIQUE(entry_key, rev)
     )`)
-    // 旧 → 新 rev 映射（parent_rev 要跟着改）
+
     db.exec('CREATE TEMP TABLE rev_map(old_rev INTEGER PRIMARY KEY, new_rev INTEGER)')
     db.exec(`INSERT INTO rev_map(old_rev, new_rev)
       SELECT old_rev, ROW_NUMBER() OVER (PARTITION BY entry_key ORDER BY old_rev)
@@ -324,10 +303,9 @@ function migrateV4toV5(db, now) {
     try {
       db.exec('ROLLBACK')
     } catch {
-      /* 回滚失败就让它抛原错误 */
+
     }
-    // 迁移失败不等于"版本太旧"：磁盘满 / 另一个进程持锁 都会走到这里。
-    // node:sqlite 把 SQLite 的错误放在 code/errcode/errstr/message 几处，统一拼起来判。
+
     const text = `${error?.code ?? ''} ${error?.errstr ?? ''} ${error?.errcode ?? ''} ${error?.message ?? ''}`
     const locked = /BUSY|LOCKED/i.test(text)
     const io = /FULL|IOERR|READONLY|CORRUPT|DISK/i.test(text)
@@ -344,7 +322,6 @@ function migrateV4toV5(db, now) {
   void now
 }
 
-/** 只读地用一下：库存在且版本对。 */
 export function schemaVersionOf(db) {
   try {
     const row = db.prepare("SELECT value FROM meta WHERE key='schema_version'").get()

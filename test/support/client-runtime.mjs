@@ -8,7 +8,7 @@
 //   ① createRuntime()：最小 React（useState/useRef/useMemo/useEffect/useCallback + Component）
 //   ② expand()：把元素树里的函数/类组件展开成宿主元素
 //   ③ extractFactoryBody()：花括号配平地取出 client.js 的 factory 体
-export function sameDeps(a, b) {
+function sameDeps(a, b) {
   if (!a || !b) return false
   if (a.length !== b.length) return false
   return a.every((item, index) => Object.is(item, b[index]))
@@ -206,7 +206,7 @@ export function extractFactoryBody(source) {
 }
 
 /** 渲染若干轮（effect 里的 refresh 会 setState，需要再渲染才看得到结果）。 */
-export function renderPasses(component, runtime, { passes = 6, props = {} } = {}) {
+function renderPasses(component, runtime, { passes = 6, props = {} } = {}) {
   let tree = null
   for (let pass = 0; pass < passes; pass += 1) {
     runtime.resetCounters()

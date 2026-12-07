@@ -9,10 +9,10 @@ export const REPO_DIR_NAME = '大肥鱼仓库'
 export const REPO_INBOX_NAME = '投递'
 export const REPO_LINKS_DIR_NAME = '分享链接'
 export const LINKS_FILE_NAME = '链接清单.txt'
-export const README_FILE_NAME = '说明.md'
+const README_FILE_NAME = '说明.md'
 
 /* ------------------------------ 工作室（产物侧） ------------------------------ */
-export const STUDIO_DIR_NAME = '大肥鱼工作室'
+const STUDIO_DIR_NAME = '大肥鱼工作室'
 /**
  * 工作室下的三件套（2026-12-02 改名 + 补回收站）：
  *
@@ -25,30 +25,30 @@ export const STUDIO_DIR_NAME = '大肥鱼工作室'
  */
 export const WORKBENCH_DIR_NAME = '创作台'
 export const RESULTS_DIR_NAME = '成品库'
-export const TRASH_ROOT_DIR_NAME = '回收站'
+const TRASH_ROOT_DIR_NAME = '回收站'
 /** 2.2 及以前的目录名（只用于"盘上是哪个"的判定，不再作为新目录名写出）。 */
-export const LEGACY_WORKBENCH_DIR_NAME = '工作区'
+const LEGACY_WORKBENCH_DIR_NAME = '工作区'
 export const LEGACY_RESULTS_DIR_NAME = '成品'
-export const DOCS_DIR_NAME = '设定条目'
-export const TEMP_DOCS_DIR_NAME = '草稿'
+const DOCS_DIR_NAME = '设定条目'
+const TEMP_DOCS_DIR_NAME = '草稿'
 /** 拆解草稿的子目录（以前惰性建，现在布局里显式给出来）。 */
-export const SPLIT_DIR_NAME = '拆解'
-export const LOG_DIR_NAME = '工作日志'
-export const TASK_FILE_NAME = '任务书.md'
-export const USAGE_FILE_NAME = '使用说明.md'
+const SPLIT_DIR_NAME = '拆解'
+const LOG_DIR_NAME = '工作日志'
+const TASK_FILE_NAME = '任务书.md'
+const USAGE_FILE_NAME = '使用说明.md'
 
 /* ------------------------------ 库与日志 ------------------------------ */
 export const STORE_FILE_NAME = '设定条目.db'
 /** 迁移脚本的旁路库名（切换前它才是新库）。 */
-export const MIGRATED_STORE_FILE_NAME = '设定条目.v4.db'
-export const FEATURES_FILE_NAME = 'features.json'
-export const CODEBOOK_FILE_NAME = 'codebook.json'
-export const CONFLICT_DIR_NAME = '冲突'
-export const LEDGER_EXPORT_DIR_NAME = '台账导出'
+const MIGRATED_STORE_FILE_NAME = '设定条目.v4.db'
+const FEATURES_FILE_NAME = 'features.json'
+const CODEBOOK_FILE_NAME = 'codebook.json'
+const CONFLICT_DIR_NAME = '冲突'
+const LEDGER_EXPORT_DIR_NAME = '台账导出'
 
 /* ------------------------------ 草稿三件套 ------------------------------ */
-export const REJECT_DIR_NAME = '_拒收'
-export const TRUNCATE_DIR_NAME = '截断抢救'
+const REJECT_DIR_NAME = '_拒收'
+const TRUNCATE_DIR_NAME = '截断抢救'
 /**
  * 软删回收站。**必须在 `设定条目/` 之外**（施工 A-21）：
  * 放进 `设定条目/` 会被下次对账当成新条目复活。
@@ -56,8 +56,8 @@ export const TRUNCATE_DIR_NAME = '截断抢救'
  * 2026-12-02 起它是工作室下的顶层目录 `回收站/`（以前是 `草稿/.已删/`）；
  * `LEGACY_TRASH_DIR_NAME` 只用于把旧工作区认出来。
  */
-export const TRASH_DIR_NAME = TRASH_ROOT_DIR_NAME
-export const LEGACY_TRASH_DIR_NAME = '.已删'
+const TRASH_DIR_NAME = TRASH_ROOT_DIR_NAME
+const LEGACY_TRASH_DIR_NAME = '.已删'
 
 /* ------------------------------ 成品名 ------------------------------ */
 export const RESULTS_BOOK_HTML = '世界书.html'
@@ -67,8 +67,8 @@ export const RESULTS_MINDMAP_MD = '世界书思维导图.md'
 export const RESULTS_MINDMAP_JSON = '世界书思维导图.json'
 export const RESULTS_GRAPH_HTML = '知识图谱.html'
 export const RESULTS_EVOLUTION_MD = '演变时间线.md'
-export const EXPORT_FILES_DIR_NAME = '导出文件'
-export const AI_LIBRARY_DIR_NAME = 'AI文库'
+const EXPORT_FILES_DIR_NAME = '导出文件'
+const AI_LIBRARY_DIR_NAME = 'AI文库'
 /** 仓库里不参与采集的控制文件。 */
 export const CONTROL_FILES = new Set([
   LINKS_FILE_NAME,
@@ -79,14 +79,14 @@ export const CONTROL_FILES = new Set([
 ])
 
 /** 默认组的目录名：空串 = 各层根目录，**永不新建目录**（D-26）。 */
-export const DEFAULT_GROUP_DIR = ''
+const DEFAULT_GROUP_DIR = ''
 
-export function resolveRepoDir(cwd, repoDir) {
+function resolveRepoDir(cwd, repoDir) {
   const name = repoDir && String(repoDir).trim() ? repoDir : REPO_DIR_NAME
   return path.isAbsolute(name) ? name : path.resolve(cwd, name)
 }
 
-export function resolveStudioDir(cwd, studioDir) {
+function resolveStudioDir(cwd, studioDir) {
   const name = studioDir && String(studioDir).trim() ? studioDir : STUDIO_DIR_NAME
   return path.isAbsolute(name) ? name : path.resolve(cwd, name)
 }
@@ -229,7 +229,7 @@ export function ensureGroupDirs(paths, group) {
   return { ...target, created }
 }
 
-export const LINKS_TEMPLATE = [
+const LINKS_TEMPLATE = [
   '# 世界书助手 · 网页链接',
   '# 一行一个链接；以 # 开头的行会被忽略。',
   '# 示例（把 xxxxxxxx 换成你自己的分享 id，再删掉这一行前面的 # ）：',

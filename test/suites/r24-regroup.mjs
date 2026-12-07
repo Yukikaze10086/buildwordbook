@@ -201,7 +201,8 @@ export const suite = {
       t.ok(manifest3.sources.some((s) => String(s.path).endsWith('甲.txt')), '撤销不该动到别的来源')
 
       // ⑫ replace:true 才是整体替换（"我确实要清空历史"）
-      const afterReplace = pipeline.confirmSelection(ctx, { selected: freshRows.map((e) => e.id), replace: true })
+      // 2026-12-05：replace 会丢掉"正被条目引用"的来源时默认拒绝，要显式 force:true（见 r34）
+      const afterReplace = pipeline.confirmSelection(ctx, { selected: freshRows.map((e) => e.id), replace: true, force: true })
       const manifest4 = JSON.parse(fs.readFileSync(path.join(logs, '来源清单.json'), 'utf8'))
       t.eq(manifest4.sources.length, 2, 'replace:true 只留本次勾选（文件 + 链接）')
       t.eq(afterReplace.total, 2, 'replace 回执 total 应为本次条数')

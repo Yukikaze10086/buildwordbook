@@ -3,14 +3,17 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { escapeCell, fmtBytes } from '../util/index.mjs'
+import crypto from 'node:crypto'
+import { atomicWriteFile, escapeCell, fmtBytes } from '../util/index.mjs'
 import { VALID_ROLES, coercedRoleEntries, sourceKeyOf, sourcesFromEntries } from './manifest-sources.mjs'
 import { REPO_INBOX_NAME, relativeToWorkspace } from '../workspace-layout.mjs'
 import { discoverCorpus } from '../workspace-corpus.mjs'
 import { groupOptions, createGroup, groupDirsOf } from '../core/groups.mjs'
+import { listGroupRowsV2 } from '../core/groups-v2.mjs'
 import * as dao from '../store/dao.mjs'
 import { bindSession } from '../core/context.mjs'
 import { wbError, CODES } from '../core/envelope.mjs'
+import { FEATURE_ORDER, readFeatures } from '../core/features.mjs'
 import {
   HISTORY_FILE,
   HISTORY_MD_FILE,
@@ -36,19 +39,18 @@ import { estimateSources } from '../estimate.mjs'
 import { ingestShare } from '../adapters/index.mjs'
 import { SHARE_URL_RE, findSplitFiles, writeShareSession } from '../share-split.mjs'
 
-/** 状态文件名（都在 `工作日志/` 下）。 */
-export const INVENTORY_FILE = '清单.json'
+const INVENTORY_FILE = '清单.json'
 export const MANIFEST_FILE = '来源清单.json'
 export const GROUP_MAP_FILE = '来源分组.json'
-export const CHECKLIST_MD_FILE = '来源核对表.md'
-/** W-09：勾选状态（刷新/确认之间保留；确认成功后清空）。 */
-export const CHECKED_FILE = '清单勾选.json'
-/** 合法的投料角色（与 src/source-roles.mjs 同一张表；这里是"能不能写进来源清单"的白名单）。 */
-export { VALID_ROLES }
-/** 链接的自定义名称（url → 用户起的名）。链接清单里只有 URL，名字放这里。 */
-export const LINK_NAMES_FILE = '链接名称.json'
+const CHECKLIST_MD_FILE = '来源核对表.md'
 
-export function pipelinePaths(paths) {
+const CHECKED_FILE = '清单勾选.json'
+
+export { VALID_ROLES }
+
+const LINK_NAMES_FILE = '链接名称.json'
+
+function pipelinePaths(paths) {
   return {
     inventory: path.join(paths.logs, INVENTORY_FILE),
     manifest: path.join(paths.logs, MANIFEST_FILE),
@@ -63,7 +65,6 @@ export function pipelinePaths(paths) {
   }
 }
 
-/** 勾选的持久化键：文件用相对路径（改名后失配可以接受），链接用 URL。 */
 export function checkedKeyOf(entry) {
   if (!entry || typeof entry !== 'object') return null
   if (entry.kind === 'url') return `url:${entry.url ?? ''}`
@@ -71,7 +72,6 @@ export function checkedKeyOf(entry) {
   return entry.id ?? null
 }
 
-/** W-09：把勾选状态落盘（面板每次勾选变更都调一次）。 */
 export function saveChecked(context, { checked = [] } = {}) {
   const paths = pipelinePaths(context.paths)
   const map = {}
@@ -82,8 +82,6 @@ export function saveChecked(context, { checked = [] } = {}) {
   return { ok: true, saved: Object.keys(map).length, file: relativeToWorkspace(context.paths, paths.checked) }
 }
 
-/* ------------------------------ 小工具 ------------------------------ */
-
 function readJson(file) {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -92,38 +90,16 @@ function readJson(file) {
   }
 }
 
-/** 原子写：先写临时文件再 rename，避免半截 JSON 把面板打挂。 */
 function writeJson(file, value) {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  const tmp = `${file}.tmp-${process.pid}`
-  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
-  fs.renameSync(tmp, file)
-  return file
+  return atomicWriteFile(file, `${JSON.stringify(value, null, 2)}\n`)
 }
 
-function writeText(file, text) {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  const tmp = `${file}.tmp-${process.pid}`
-  fs.writeFileSync(tmp, text, 'utf8')
-  fs.renameSync(tmp, file)
-  return file
-}
-
-// 对外保持 export function fmtBytes 的老形状（面板/测试都在用），内部实现收在 util/index.mjs
 export { fmtBytes }
 
-/** 比路径用小写 + 正斜杠：Windows 大小写不敏感，两侧口径必须一致。 */
 function normKey(file) {
   return path.resolve(String(file ?? '')).replace(/\\/g, '/').toLowerCase()
 }
 
-/**
- * 把「映射文件里写的路径」统一成绝对再比。
- *
- * 为什么要这一步：映射文件里存的是**相对工作区**的路径（工作区可以整体搬走），
- * 而 `path.resolve()` 对相对路径用的是**宿主进程的 cwd**（profile / 插件目录），
- * 两边永远对不上 —— 症状就是"导入时分了组，生成清单却全落到默认组"。
- */
 function absKeyOf(cwd, file) {
   const raw = String(file ?? '')
   return path.isAbsolute(raw) ? normKey(raw) : normKey(path.join(cwd, raw))
@@ -133,36 +109,20 @@ function relOf(cwd, file) {
   return path.relative(cwd, file).split(path.sep).join('/')
 }
 
-/**
- * 「来源清单条目」的身份键：文件按**绝对路径**归一，链接按小写 URL。
- * 实现在 `manifest-sources.mjs`（与 检测工具/repair-manifest.mjs 共用一份，别在这里再写一遍）。
- */
 export { sourceKeyOf }
 
-/* --------------------------- 分组映射文件 --------------------------- */
-
-/**
- * `来源分组.json`：组名 ↔ 文件清单（用户 2026-11-25 的裁决）。
- *
- * 为什么要它：语料**扁平**放（不再按组分子目录），但一个工作区可能有多个任务批次（组）。
- * 于是「这份原料属于哪个组」必须有一份显式记录 —— 它就是生成待执行文件时的分组依据。
- *
- * 向后兼容：老工作区里已经存在的 `投递/<组目录>/` 仍然认（扫描时按所在子目录推组），
- * 读到就补进映射文件；用户手改映射文件也生效。
- */
 export function loadGroupMap(file) {
   const parsed = readJson(file)
   const groups = parsed && typeof parsed.groups === 'object' && parsed.groups ? parsed.groups : {}
   return { version: 1, updatedAt: parsed?.updatedAt ?? null, groups }
 }
 
-export function saveGroupMap(file, map) {
+function saveGroupMap(file, map) {
   const next = { ...map, version: 1, updatedAt: new Date().toISOString() }
   writeJson(file, next)
   return next
 }
 
-/** 按「老式组子目录 → 映射文件 → 当前组」三级判定这份文件属于哪个组。 */
 function groupOfFile(context, file, groupMap) {
   const rel = relOf(context.cwd, file).split('/')
   const inboxAt = rel.indexOf(REPO_INBOX_NAME)
@@ -178,13 +138,6 @@ function groupOfFile(context, file, groupMap) {
   return context.groupId
 }
 
-/**
- * 链接属于哪个组（2026-11-25 用户指出的设计缺口）。
- *
- * 原先链接一律 `entry.gid = context.groupId`，而 `来源分组.json` 只记文件 ——
- * 于是"导入链接时选的分组"根本不存在，勾选时也看不出这条链接算进哪个组。
- * 现在与文件同一套口径：先查各组的 `urls`，查不到才归当前组；新链接在扫描时落盘。
- */
 function groupOfUrl(context, url, groupMap) {
   const needle = String(url ?? '').trim()
   if (!needle) return context.groupId
@@ -194,16 +147,6 @@ function groupOfUrl(context, url, groupMap) {
   return context.groupId
 }
 
-/* ------------------------------ 扫描 ------------------------------ */
-
-/**
- * 扫描语料 → 清单。
- *
- * 每条同时给两个「引用」数字（用户裁决：两个都显示）：
- *   · `times`      —— 台账累计次数（每次提交确认 +1；改名/移动靠内容指纹认亲，不重复计）
- *   · `refEntries` —— 现有 `设定条目/*.txt` 里「用户原文」定位符命中它的**篇数**
- *   · `refLocators`—— 命中次数（同一篇里出现两次算 2）
- */
 export function scanSources(context, input = {}) {
   const paths = pipelinePaths(context.paths)
   const discovery = discoverCorpus(context.cwd)
@@ -211,6 +154,27 @@ export function scanSources(context, input = {}) {
   const history = loadHistory(paths.history)
   const groups = groupOptions(context.db)
 
+  /**
+   * 文件属于哪个组（2026-12-04）：**按目录归属**，不再一律归到会话绑定的组。
+   *
+   * 智能导入会把文件写进 `大肥鱼仓库/<组目录>/投递/`；扫描时如果只认 `context.groupId`，
+   * 第二组导进去的文件也会被记成组 00 —— 于是「提交确认里选的分组」和执行区的待执行组对不上，
+   * 而且任务书的来源清单全是 00。
+   */
+  const inboxRel = relOf(context.cwd, context.paths.repoInbox).replace(/\\/g, '/').toLowerCase()
+  const dirToGid = new Map()
+  for (const g of groups) {
+    const dir = String(g.dir ?? '').trim().toLowerCase()
+    if (dir) dirToGid.set(dir, g.gid)
+  }
+  const gidOfFile = (abs) => {
+    const rel = relOf(context.cwd, abs).replace(/\\/g, '/')
+    const lower = rel.toLowerCase()
+    if (!lower.startsWith(inboxRel + '/')) return context.groupId
+    const rest = lower.slice(inboxRel.length + 1).split('/')
+    if (rest.length < 2) return context.groupId // 直接丢在 投递/ 根下 = 当前组
+    return dirToGid.get(rest[0]) ?? context.groupId
+  }
   const warnings = []
   const entries = []
 
@@ -229,6 +193,7 @@ export function scanSources(context, input = {}) {
       label: profile.name,
       path: file,
       relPath: relOf(context.cwd, file),
+      gid: gidOfFile(file),
       bytes: profile.bytes,
       size: fmtBytes(profile.bytes),
       fingerprint: profile.fingerprint,
@@ -236,9 +201,9 @@ export function scanSources(context, input = {}) {
       confidence: profile.confidence,
       reasons: profile.reasons ?? [],
       warnings: profile.warnings ?? [],
-      /** 台账：历史 / 新增 */
+
       status: previous.entry ? 'history' : 'new',
-      /** 靠哪一级认出来的：key（同路径）/ fingerprint（改过名）/ label（同名兜底） */
+
       matchedBy: previous.by,
       times: previous.entry?.times ?? 0,
       renamedFrom: previous.by === 'fingerprint' ? previous.entry?.path ?? null : null,
@@ -248,6 +213,19 @@ export function scanSources(context, input = {}) {
   }
 
   const linkNames = readJson(paths.linkNames) ?? {}
+  /**
+   * 链接的归属组（2026-12-05 用户裁决：**链接与文件同组**）。
+   *
+   * 以前 url 条目没有 `gid`，确认时落到"当时会话绑定的组"—— 第一次确认在 00 就永远钉在 00，
+   * 后面在第三组确认也改不回来，于是 agent 读清单看到"4 条链接在 00/01"。
+   * 现在按「智能导入时把它放进哪个组」定：查 来源分组.json 的 urls 列表，找不到才回落当前组。
+   */
+  const urlOwnerGid = (url) => {
+    for (const [gid, bucket] of Object.entries(groupMap.groups ?? {})) {
+      if (Array.isArray(bucket?.urls) && bucket.urls.includes(url)) return gid
+    }
+    return context.groupId
+  }
   for (const url of discovery.links.urls) {
     const displayName = typeof linkNames[url] === 'string' && linkNames[url].trim() ? linkNames[url].trim() : url
     const previous = findHistoryMatch(history, { kind: 'url', url, label: displayName })
@@ -256,6 +234,7 @@ export function scanSources(context, input = {}) {
       kind: 'url',
       label: displayName,
       url,
+      gid: urlOwnerGid(url),
       relPath: null,
       bytes: null,
       size: '（未抓取）',
@@ -295,11 +274,10 @@ export function scanSources(context, input = {}) {
     })
   }
 
-  // 被现有条目引用了几篇（用户裁决：与台账次数并列显示）
   const refs = countEntryRefs({ docsDir: context.dirs.docs, files: discovery.corpus.files })
   warnings.push(...(refs.warnings ?? []))
   for (const entry of entries) {
-    // 链接/无效行也要有这两个字段（面板统一渲染时不会出现 undefined）
+
     entry.refEntries = entry.refEntries ?? 0
     entry.refLocators = entry.refLocators ?? 0
     if (entry.kind !== 'file') continue
@@ -308,17 +286,9 @@ export function scanSources(context, input = {}) {
     entry.refLocators = hit?.locators ?? 0
   }
 
-  // W-09：勾选状态从盘上回灌（刷新不丢；「提交确认」成功后清空）
   const checkedMap = readJson(paths.checked) ?? {}
   for (const entry of entries) entry.checked = checkedMap[checkedKeyOf(entry)] === true
 
-  // 归组 + 把新发现的**文件与链接**补进映射文件（老的 per-group 子目录也在这条路里被吸收）
-  // 链接从这一版起也有组：否则用户在清单里根本看不出它算进哪个组（2026-11-25 反馈）。
-  /**
-   * 同一条链接可以同时属于多个组（2026-11-28 用户裁决：各组的资料各存各的文件夹）。
-   * 所以链接不写单一 `gid`，而是 `gids: []` —— 清单里它会出现在每一个组下面，
-   * 但**仍然是一条记录、一个勾选状态**（它是同一个来源，不是两份）。
-   */
   const gidsByUrl = new Map()
   for (const [gid, group] of Object.entries(groupMap.groups ?? {})) {
     for (const item of Array.isArray(group?.urls) ? group.urls : []) {
@@ -380,16 +350,14 @@ export function scanSources(context, input = {}) {
     skipped: discovery.corpus.skipped.map((f) => relOf(context.cwd, f)),
     groups: sections,
     entries,
-    /** 建过但还空着的组：下次生成清单仍要列出来（否则用户建的组会凭空消失） */
+
     extraGids: previousExtraGids.filter((gid) => groups.some((g) => g.gid === gid)),
   }
   writeJson(paths.inventory, inventory)
 
-  // 区域2 要的四组数：组 / 时段 / 价格 / 体量 · 文件状态。
-  // 全部在「生成清单」这一步算好（用户要求：点生成清单就自动出数，不再单独点估算）。
   const settings = loadPanelSettings(context.paths).settings
   const windows = effectiveWindows(settings)
-  // 整份清单（跨组）才是"待处理语料"：提交确认时可以一次勾多个组。
+
   const counted = entries.filter((e) => e.kind !== 'invalid')
   const allFiles = counted.filter((e) => e.kind === 'file').map((e) => e.path)
   const allUrls = counted.filter((e) => e.kind === 'url').map((e) => e.url)
@@ -409,7 +377,7 @@ export function scanSources(context, input = {}) {
     historical: counted.filter((e) => e.status === 'history').length,
     files: allFiles.length,
     urls: allUrls.length,
-    /** 当前组的条目数（面板拿它和总数并列显示） */
+
     currentGroupTotal: counted.filter((e) => e.gid === context.groupId).length,
     byGroup,
   }
@@ -419,17 +387,9 @@ export function scanSources(context, input = {}) {
     estimate: { ...estimate, scope: 'all-groups' },
     offpeak,
     fileStatus,
-    /**
-     * 回**全量**设置（2026-11-27 修）。
-     *
-     * 以前这里只挑 `{ warnings, logs, autoOpen }` 三个键，而客户端的 `mergeResult()` 是
-     * **按顶层键整键替换**（缺失键才继承旧值）：于是「生成清单」这一回包会把面板上已经
-     * 生效的提示词 / 引用开关 / 高级功能全冲回默认，并与首屏 status 抢着写同一份 settings。
-     * 这个函数上面已经 `loadPanelSettings()` 读过一次，直接复用那一份即可，不再二次读盘。
-     */
+
     settings,
-    // 面板按 2.0 的 `p.inventory.entries` 读（read 点不需要再改），
-    // `groups` 是这一轮新加的「按组分节 + 可折叠」数据。
+
     inventory,
     inventoryPath: relativeToWorkspace(context.paths, paths.inventory),
     warnings,
@@ -444,18 +404,17 @@ function groupNameOf(groups, gid) {
   return groups.find((g) => g.gid === gid)?.name ?? (gid === '00' ? '未分组' : gid)
 }
 
-/** 分组分节：**有文件的组 + 当前组**（当前组即使空也列出来，否则用户以为界面坏了）。 */
 function buildGroupSections(entries, groups, currentGid, extraGids = []) {
   const byGid = new Map()
   for (const entry of entries) {
-    // 链接可以同时挂在多个组（entry.gids）；文件与其它条目仍是单一 gid
+
     const owners = Array.isArray(entry.gids) && entry.gids.length > 0 ? entry.gids : [entry.gid]
     for (const gid of owners) {
       if (!byGid.has(gid)) byGid.set(gid, [])
       byGid.get(gid).push(entry)
     }
   }
-  // extraGids：新建但还空着的组 —— 不列出来就没有拖拽落点（用户 2026-11-29）
+
   const gids = [...new Set([currentGid, ...extraGids, ...byGid.keys()])]
   const ordered = gids.sort((a, b) => (a === currentGid ? -1 : b === currentGid ? 1 : String(a).localeCompare(String(b))))
   return ordered.map((gid) => ({
@@ -466,28 +425,12 @@ function buildGroupSections(entries, groups, currentGid, extraGids = []) {
   }))
 }
 
-/* ------------------------------ 提交确认 ------------------------------ */
-
-/**
- * 逐条勾选 → 写四份东西：
- *   `来源清单.json`（判层唯一依据，`shortdoc.buildRoleResolver` 读它）
- *   `引用历史.json`（累计次数与首次/最近引用时间）
- *   `来源核对表.md`（人可读、可手改）
- *   `来源分组.json`（组 ↔ 文件，供待执行文件用）
- *
- * **2026-12-02 语义修正（P1）**：这份清单是「**已确认来源的登记簿**」，不是「本轮任务的来源」。
- * 旧实现按"本次勾选 = 全部"覆盖写，增量运行时用户只勾新增 → 39 条历史来源被抹掉 →
- * 168 处 V9 → 导出被拒（见 交接-世界书插件2.3.md §10.3）。现在：
- *   · 默认**并集**：本次勾选 upsert 进旧清单，旧条目原样保留；
- *   · `replace: true` 才是整体替换（"我确实要撤销全部历史"）；
- *   · `revoke: [id]` 显式撤销 —— 有它才能让"取消勾选"不是空操作。
- */
-export function confirmSelection(context, { selected = null, roles = {}, entries: incoming = null, replace = false, revoke = [] } = {}) {
+export function confirmSelection(context, { selected = null, roles = {}, entries: incoming = null, replace = false, revoke = [], force = false } = {}) {
   const paths = pipelinePaths(context.paths)
   const inventory = readJson(paths.inventory)
   if (!inventory || !Array.isArray(inventory.entries)) {
     throw wbError(CODES.INVALID_CONTENT, '还没有清单，先点「生成清单」。', {
-      hint: '清单在 工作区/工作日志/清单.json；没有它就没得确认。',
+      hint: '清单在 <组>/工作区/清单.json；没有它就没得确认。',
     })
   }
 
@@ -496,7 +439,7 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
   const chosen = (useIncoming ?? inventory.entries).filter((entry) => {
     if (entry.selectable === false) return false
     if (wanted) return wanted.has(entry.id)
-    // 面板没传 selected 时，看清单里自己记的勾选状态
+
     const fromInventory = inventory.entries.find((e) => e.id === entry.id)
     return entry.checked === true || fromInventory?.checked === true
   })
@@ -509,10 +452,9 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
   }
 
   const selectedSources = sourcesFromEntries(chosen, { roles, groupId: context.groupId })
-  // §7.2：角色兜底要能被说出口（unknown / share 兜底成 user-material = 权威层）。
+
   const coercedRoles = coercedRoleEntries(chosen, roles)
 
-  // 撤销集：id → 身份键（只认本轮清单里出现过的 id；面板只会发它显示过的行）
   const revokedKeys = new Set(
     (useIncoming ?? inventory.entries)
       .filter((entry) => revokeIds.has(String(entry.id)))
@@ -520,7 +462,6 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
       .filter(Boolean),
   )
 
-  // 并集：旧的铺底 → 本次覆盖（角色/分组可更新）→ 撤销的剔掉
   const previousManifest = replace === true ? null : readJson(paths.manifest)
   const previousSources = Array.isArray(previousManifest?.sources) ? previousManifest.sources : []
   const previousKeys = new Set(previousSources.map((source) => sourceKeyOf(context.cwd, source)).filter(Boolean))
@@ -544,29 +485,59 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
   const added = sources.filter((source) => !previousKeys.has(sourceKeyOf(context.cwd, source))).length
   const removed = previousSources.filter((source) => !byKey.has(sourceKeyOf(context.cwd, source))).length
 
+  /**
+   * 清单收缩保护（2026-12-05 用户裁决）。
+   *
+   * 起因：一次「替换」把 28 条已被条目引用的来源从清单里抹掉，于是那些条目的定位符全部变成 V9
+   * 「匹配不到任何已确认来源」，导出被 63 个错误堵死。默认并集（不 replace）不会掉来源，
+   * 只有显式 replace 才会 —— 所以这里挡的就是"用 replace 把正在被引用的来源一起清掉"。
+   * 真要清空传 `force:true`；只想撤几条用 `revoke`。
+   */
+  if (replace === true) {
+    const ledgerNow = loadHistory(paths.history)
+    // replace 时 previousSources 被刻意清空（这是它的语义），所以要单独读盘上那份做对比
+    const onDiskSources = readJson(paths.manifest)?.sources ?? []
+    const normKey = (key) => {
+      const text = String(key ?? '')
+      if (!text) return ''
+      if (text.startsWith('url:')) return text.toLowerCase()
+      if (text.startsWith('file:')) return `file:${text.slice(5).replace(/\\/g, '/').toLowerCase()}`
+      return text.toLowerCase()
+    }
+    const referenced = new Set(
+      (ledgerNow.entries ?? []).filter((entry) => Number(entry?.times ?? 0) > 0).map((entry) => normKey(entry.key)),
+    )
+    const dropped = onDiskSources.filter((source) => {
+      const key = sourceKeyOf(context.cwd, source)
+      if (!key || byKey.has(key)) return false
+      return referenced.has(normKey(key))
+    })
+    if (dropped.length > 0 && force !== true) {
+      const labels = dropped.slice(0, 5).map((source) => source.path ?? source.url ?? '(未知)')
+      throw wbError(CODES.INVALID_CONTENT, `这次替换会丢掉 ${dropped.length} 条「已被条目引用」的来源，已拒绝。`, {
+        hint: `确认要清空就传 force:true；只想撤几条请用 revoke。会被丢掉的：${labels.join('、')}${dropped.length > 5 ? ' 等' : ''}`,
+        data: { dropped: dropped.map((source) => source.path ?? source.url ?? null) },
+      })
+    }
+  }
+
   const manifest = { version: 1, generatedAt: new Date().toISOString(), cwd: context.cwd, sources }
   writeJson(paths.manifest, manifest)
-  // 确认过的清单不再"待确认"：面板据此把下拉按钮置灰（清单本身留在盘上做审计）
+
   writeJson(paths.inventory, { ...inventory, confirmedAt: manifest.generatedAt })
 
-  // 台账：classifySelection 要的是"带勾选的 inventory"，这里造一份最小的
   const history = loadHistory(paths.history)
-  // 回执与核对表看的是"本轮勾选了什么"（历史/新增按台账判）
+
   const classified = classifySelection({ entries: chosen.map((e) => ({ ...e, checked: true })) }, history)
-  // 但**写台账只认这次真正新进清单的**：并集之后重复确认不该把 times 一路推高
+
   const ledgerClassified = classifySelection(
     { entries: chosen.filter((e) => !previousKeys.has(sourceKeyOf(context.cwd, e))).map((e) => ({ ...e, checked: true })) },
     history,
   )
   const merged = mergeIntoHistory(history, ledgerClassified)
   saveHistory(paths.history, merged)
-  writeText(paths.historyMd, renderHistoryMarkdown({ classified, history: merged, title: '世界书助手' }))
+  atomicWriteFile(paths.historyMd, renderHistoryMarkdown({ classified, history: merged, title: '世界书助手' }))
 
-  /**
-   * 分组映射：**在旧映射上 sync**，不是"用本次重建"。
-   * 只记录本次确认的文件曾让 39 条历史文件从映射里消失（同一个"本次=全部"的误判），
-   * 而完全重建又会把 `regroup` 建出来的空组抹掉 —— 所以保留所有已有组，只重填内容。
-   */
   const groupMap = loadGroupMap(paths.groupMap)
   const nextGroups = {}
   for (const [gid, group] of Object.entries(groupMap.groups ?? {})) {
@@ -584,7 +555,7 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
   }
   saveGroupMap(paths.groupMap, { ...groupMap, groups: nextGroups })
 
-  writeText(
+  atomicWriteFile(
     paths.checklist,
     renderChecklist(manifest, context, {
       coercedKeys: new Set(
@@ -597,11 +568,7 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
       ),
     }),
   )
-  /**
-   * W-09 反转（2026-12-02）：确认成功后**不再清空**勾选快照，而是写回"已确认集合"。
-   * 旧行为让下一次扫描把 39 项历史全显示成未勾 —— 用户于是只勾新增，正好踩中 P1。
-   * 现在"勾 = 已确认"：下次扫描历史项仍是勾着的，观感与登记簿语义一致。
-   */
+
   const checkedMap = {}
   for (const source of sources) {
     const key = checkedKeyOf(source)
@@ -619,7 +586,7 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
     fresh: classified.fresh.map((i) => i.label),
     historical: classified.historical.map((i) => i.label),
     renamed: classified.renamed,
-    /** 角色被兜底成 user-material 的来源（§7.2：让"角色未定"可见，不阻塞） */
+
     coercedRoles,
     confirmedGroups: Object.entries(nextGroups).map(([gid, g]) => ({ gid, name: g.name, files: g.files.length })),
     manifestPath: relativeToWorkspace(context.paths, paths.manifest),
@@ -629,22 +596,14 @@ export function confirmSelection(context, { selected = null, roles = {}, entries
   }
 }
 
-/* ------------------------------ 初次安装引导 ------------------------------ */
-
-/**
- * 新手引导的"看过没有"（2026-11-29）。
- *
- * 落在 **profile 级**（`dataDir/onboarding.json`）而不是工作区：引导讲的是"这个插件怎么用"，
- * 换个工作区不该再讲一遍；同一台机器上换人/换浏览器则由客户端 localStorage 兜底。
- */
-export const ONBOARDING_FILE = 'onboarding.json'
+const ONBOARDING_FILE = 'onboarding.json'
 
 function onboardingFile(context) {
   const dataDir = context.config?.dataDir
   return dataDir ? path.join(path.resolve(dataDir), ONBOARDING_FILE) : path.join(context.paths.logs, ONBOARDING_FILE)
 }
 
-export function readOnboarding(context) {
+function readOnboarding(context) {
   try {
     const parsed = JSON.parse(fs.readFileSync(onboardingFile(context), 'utf8'))
     return parsed && typeof parsed === 'object' ? parsed : { seen: false }
@@ -653,7 +612,6 @@ export function readOnboarding(context) {
   }
 }
 
-/** 标记已看过（`seen:false` 可以把引导放回来，便于重看/测试）。 */
 export function saveOnboarding(context, { seen = true } = {}) {
   const file = onboardingFile(context)
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -662,26 +620,12 @@ export function saveOnboarding(context, { seen = true } = {}) {
   return { ...next, file: relativeToWorkspace(context.paths, file) }
 }
 
-/* ------------------------------ 清单内重组 ------------------------------ */
-
-/**
- * 清单内重组（2026-11-29）：在「待确认清单」里建组 + 把来源挪进组。
- *
- * 只动三份**工作日志**，不动仓库里的文件：
- *   `清单.json`（待确认清单里每条的 gid）
- *   `来源清单.json`（已确认来源的 group —— 判层 / 任务书都按它）
- *   `来源分组.json`（组 ↔ 文件，任务书按它分节）
- *
- * 为什么允许在"待确认"阶段就改：语料一多，用户在生成清单之前根本记不住哪份该进哪个组；
- * 等到「提交确认」再排序已经太晚（确认完清单就锁了）。建一个空组、再把条目拖进去，
- * 是这一步最自然的动作。
- */
 export function regroupSources(context, { createGroup: createName = null, moves = [] } = {}) {
   const paths = pipelinePaths(context.paths)
   const inventory = readJson(paths.inventory)
   if (!inventory || !Array.isArray(inventory.entries)) {
     throw wbError(CODES.INVALID_CONTENT, '还没有待确认清单，先点「生成清单」。', {
-      hint: '清单在 工作区/工作日志/清单.json；没有它就没有可重组的条目。',
+      hint: '清单在 <组>/工作区/清单.json；没有它就没有可重组的条目。',
     })
   }
 
@@ -704,7 +648,7 @@ export function regroupSources(context, { createGroup: createName = null, moves 
     const gid = wanted.get(String(entry.id))
     if (!gid || gid === entry.gid) return entry
     moved += 1
-    // 链接可以同时挂多个组（entry.gids）；被拖进某个组时按"单一归属"处理，避免两份账
+
     return { ...entry, gid, ...(Array.isArray(entry.gids) ? { gids: [gid] } : {}) }
   })
 
@@ -730,7 +674,6 @@ export function regroupSources(context, { createGroup: createName = null, moves 
   }
   writeJson(paths.inventory, nextInventory)
 
-  // 已确认过的来源清单：把 group 同步过去（判层与任务书都读这一份）
   const manifest = readJson(paths.manifest)
   if (manifest && Array.isArray(manifest.sources) && manifest.sources.length > 0) {
     const gidByKey = new Map()
@@ -749,7 +692,7 @@ export function regroupSources(context, { createGroup: createName = null, moves 
       return gid ? { ...source, group: gid } : source
     })
     writeJson(paths.manifest, { ...manifest, sources: nextSources })
-    // 分组映射跟着重建：只记录这次清单里还有的来源
+
     const groupMap = loadGroupMap(paths.groupMap)
     const nextGroups = {}
     for (const source of nextSources) {
@@ -793,7 +736,7 @@ function renderChecklist(manifest, context, { coercedKeys = new Set() } = {}) {
     '|---|---|---|---|---|',
   ]
   manifest.sources.forEach((source, i) => {
-    // ⚠ = 角色是兜底出来的（unknown / share / web-page → user-material）：不是人定的，别当既成事实
+
     const mark = coercedKeys.has(sourceKeyOf(context.cwd, source)) ? ' ⚠' : ''
     lines.push(`| ${i + 1} | ${escapeCell(source.path)} | ${source.group ?? context.groupId} | ${source.role}${mark} | ${source.fingerprint ? '有' : '—'} |`)
   })
@@ -808,30 +751,15 @@ function renderChecklist(manifest, context, { coercedKeys = new Set() } = {}) {
   return lines.join('\n')
 }
 
-/* --------------------------- 三种运行模式 --------------------------- */
+const RUN_MODES = Object.freeze(['light', 'full', 'incremental'])
 
-export const RUN_MODES = Object.freeze(['light', 'full', 'incremental'])
-
-export const MODE_LABEL = Object.freeze({
+const MODE_LABEL = Object.freeze({
   light: '轻量运行',
   full: '全量运行',
   incremental: '增量运行',
 })
 
-/**
- * 生成待执行文件 + 可复制指令（用户裁决的三种模式）。
- *
- * 面板**唤不醒 agent**（2.0/2.1 一致），所以这里的产出是：一份写进工作区的任务书 + 一段指令。
- *
- * - 轻量：不生成来源归纳（不溯源分层），不承诺可靠性 —— 最省 token
- * - 全量：按设计意图走完全部步骤（含已开启的高级功能：图谱 / 演变时间线）
- * - 增量：只更新受影响条目；**本地没有对应产物时自动按全量执行**（当场判定并在回执里写明）
- */
-/**
- * 面板设置**以浏览器为准**（2026-11-26 用户裁决）：面板把 localStorage 里那份随请求带上来，
- * 这里把它叠加在服务端默认值之上。只认字面量类型，坏数据一律忽略（不让面板把它搞崩）。
- */
-export function applySettingsOverride(base, override) {
+function applySettingsOverride(base, override) {
   if (!override || typeof override !== 'object') return base
   const out = { ...base }
   for (const [key, value] of Object.entries(override)) {
@@ -840,8 +768,17 @@ export function applySettingsOverride(base, override) {
   return out
 }
 
-export function buildTask(context, { mode = 'full', group = null, settingsOverride = null } = {}) {
-  const normalized = String(mode ?? 'full')
+/**
+ * 任务书按组落盘：`任务书-<gid>-<组目录>.md`（2026-12-05 用户裁决）。
+ * 以前所有组都写同一个 `任务书.md`，给 A 组生成完再给 B 组生成，A 组那份就被覆盖了。
+ */
+function groupTaskFile(context, paths, gid) {
+  const g = groupOptions(context.db).find((row) => row.gid === gid) ?? null
+  const safe = String(g?.dir ?? g?.name ?? gid).replace(/[\\/:*?"<>|]/g, '_').trim()
+  return path.join(path.dirname(paths.task), `任务书-${gid}-${safe || gid}.md`)
+}
+
+export function buildTask(context, { mode = 'full', group = null, settingsOverride = null } = {}) {  const normalized = String(mode ?? 'full')
   if (!RUN_MODES.includes(normalized)) {
     throw wbError(CODES.INVALID_CONTENT, `mode 只能是 light / full / incremental，收到：${normalized}`, {
       hint: '轻量=light，全量=full，增量=incremental。',
@@ -856,12 +793,6 @@ export function buildTask(context, { mode = 'full', group = null, settingsOverri
     })
   }
 
-  /**
-   * **目标组**（用户 2026-11-25 第 4 条）：
-   *   如果确认的来源都属于某一个组，就按那个组出任务书 —— 并且把**会话绑到该组**，
-   *   这样 agent 后续 wb_write 写出来的条目才会落进 `设定条目/<组目录>/`、成品落进 `成品/<组目录>/`。
-   *   否则（跨组或多组）退回显式传入的 group，再退回当前组。
-   */
   const groupIds = [...new Set((manifest.sources ?? []).map((s) => s.group).filter(Boolean))]
   const requested = typeof group === 'string' && group ? group : null
   const targetGid = requested ?? (groupIds.length === 1 ? groupIds[0] : context.groupId)
@@ -870,9 +801,11 @@ export function buildTask(context, { mode = 'full', group = null, settingsOverri
       hint: `已确认的来源属于：${groupIds.join('、')}。先在 ① 里切到那个组，或重新勾选。`,
     })
   }
-  const targetGroup = groupOptions(context.db).find((g) => g.gid === targetGid) ?? context.group
+  const targetGroup = context.layout === 'v2'
+    ? (listGroupRowsV2(context, { includeArchived: false }).find((g) => g.gid === targetGid) ?? context.group)
+    : (groupOptions(context.db).find((g) => g.gid === targetGid) ?? context.group)
   const targetDirs = groupDirsOf(context.paths, targetGroup)
-  // 绑组：产物落点由组决定（D-25 面板是唯一写绑定表的地方）
+
   if (context.sessionId && context.sessionId !== null && targetGid !== context.groupId) {
     bindSession(context.config.dataDir, context.sessionId, targetGid)
   }
@@ -884,24 +817,35 @@ export function buildTask(context, { mode = 'full', group = null, settingsOverri
 
   const groupSources = (manifest.sources ?? []).filter((s) => !s.group || s.group === targetGid)
   const scopedManifest = { ...manifest, sources: groupSources }
+  /**
+   * 任务书文件名带组前缀（2026-12-05 用户裁决）：不同组各写各的，谁也不覆盖谁。
+   * 例：任务书-02-第三组.md
+   */
+  const taskFile = context.layout === 'v2' ? targetDirs.task : groupTaskFile(context, paths, targetGid)
+  const manifestDigest = crypto.createHash('sha256').update(JSON.stringify(groupSources.map((s) => s.path ?? s.url ?? ''))).digest('hex').slice(0, 8)
+
   const instruction = renderInstruction({
     context,
     mode: effectiveMode,
     manifest: scopedManifest,
     groupMap,
+    inventory: readJson(paths.inventory),
     entries,
     hasProducts,
     degraded,
     group: targetGroup,
     dirs: targetDirs,
     settings: panelSettings,
+    features: readFeatures(context.paths.features).features,
+    manifestDigest,
+    taskFile,
   })
-  // W-10：草稿台账最小版 —— 有草稿就把「总量 / 分批建议 / 超 50KB 的」写进任务书
+
   const drafts = scanDrafts(context)
   const draftLine = draftAdviceLine(drafts)
   const taskBook = draftLine ? `${instruction}\n\n## 草稿与分批\n${draftLine}\n` : instruction
-  writeText(paths.task, taskBook)
-  const taskRel = relativeToWorkspace(context.paths, paths.task)
+  atomicWriteFile(taskFile, taskBook)
+  const taskRel = relativeToWorkspace(context.paths, taskFile)
 
   return {
     ok: true,
@@ -916,13 +860,7 @@ export function buildTask(context, { mode = 'full', group = null, settingsOverri
     modeLabel: MODE_LABEL[normalized],
     effectiveLabel: MODE_LABEL[effectiveMode],
     taskPath: taskRel,
-    /**
-     * 给用户复制的**那一小段**：只说"读哪份任务书、按它做"。
-     *
-     * 为什么不再整份回传：任务书里有 39 项来源清单、口径、诚实纪律、执行步骤——那是给
-     * agent 读的文件，不是给人复制的对话框文本。全塞进 instruction 的结果是用户每次都要
-     * 复制几百行，而且一旦断章取义就只剩半套规则。
-     */
+
     instruction: clipboardInstruction({ taskRel, label: MODE_LABEL[effectiveMode] }),
     taskChars: taskBook.length,
     drafts: {
@@ -938,10 +876,6 @@ export function buildTask(context, { mode = 'full', group = null, settingsOverri
   }
 }
 
-/**
- * 用户复制到对话里的指令（保持清爽）。
- * 只做三件事：指路、压一句纪律、给一条退路。所有细节都在任务书文件里。
- */
 export function clipboardInstruction({ taskRel = '', label = '' } = {}) {
   const path = String(taskRel || '').trim()
   const mode = String(label || '').trim()
@@ -949,7 +883,6 @@ export function clipboardInstruction({ taskRel = '', label = '' } = {}) {
   return [head, '先读任务书：来源清单、本次口径、诚实纪律都在里面。处理不了就停下说明原因，不要改写用户原文。'].join('\n')
 }
 
-/** 顶层条目数。库可能没打开（面板首次进入），所以这里容错回 0 —— 计数口径本身在 dao。 */
 function countEntries(db, gid) {
   if (!db) return 0
   try {
@@ -959,42 +892,75 @@ function countEntries(db, gid) {
   }
 }
 
-function renderInstruction({ context, mode, manifest, groupMap, entries, hasProducts, degraded, group = null, dirs = null, settings = {} }) {
+function renderInstruction({ context, mode, manifest, groupMap, inventory = null, entries, hasProducts, degraded, group = null, dirs = null, settings = {}, features = null, manifestDigest = '', taskFile = null }) {
   const groupLines = Object.entries(groupMap.groups ?? {}).map(
     ([gid, group]) => `- 组 ${gid}（${group.name ?? ''}）：${(group.files ?? []).length} 份来源`,
   )
+
   /**
-   * 「全量」第 5 步只写**真正开着**的高级能力（2026-11-26）。
-   * 以前这里是一句无条件的"高级功能开着的话…"，于是关了图谱/演变史，任务书里照样出现
-   * wb_graph —— 面板上关了、agent 照做，口径自相矛盾。
+   * 来源在最近一次「生成清单」里的状态（新增 / 历史）。
+   *
+   * 增量任务书原来让 agent "把标「新增」的来源找出来"，但清单里**从来没印过这个标**——
+   * 它只存在 `工作日志/清单.json` 里，agent 得自己去翻另一份文件才对得上。
+   * 现在直接印在来源清单行尾，口径与 `wb_status.pipeline.fresh/historical` 同源。
    */
+  const statusByPath = new Map()
+  for (const item of Array.isArray(inventory?.entries) ? inventory.entries : []) {
+    const key = item?.relPath ?? item?.path ?? item?.url
+    if (key) statusByPath.set(String(key), item?.status ?? null)
+  }
+  const markOf = (sourcePath) => {
+    const status = statusByPath.get(String(sourcePath ?? ''))
+    if (status === 'new') return '**【新增】**'
+    if (status === 'history') return '历史'
+    return '未入库'
+  }
+  const freshCount = (manifest.sources ?? []).filter((s) => statusByPath.get(String(s.path ?? '')) === 'new').length
+
   const advancedSteps = []
-  // 工具在 2.1 拆成了两件：建边归 `wb_graph_link`，出图归 `wb_export_graph`。
-  // 任务书是给 agent 照着敲的，写旧名 `wb_graph{...}` 等于让它先撞一次 INVALID_CONTENT。
+
   if (settings.graph === true) advancedSteps.push('建关系并出图谱（`wb_graph_link{action:"link"}` → `wb_export_graph{action:"export"}`）')
   if (settings.evolution === true) advancedSteps.push('出演变时间线（`wb_lineage{sid}`）')
   if (settings.strictValidate === true) advancedSteps.push('严格校验并按工单修到 0 错（`wb_validate{scope:"chapter"}`）')
   const doneLine = advancedSteps.length
     ? `5. 本次开启的高级能力：${advancedSteps.join('；')}。`
     : '5. 本次没有开启任何高级功能（图谱 / 演变史 / 精确校验都关着），做完第 4 步就结束。'
+  // 面板口径 vs 生效能力：两者不一致时必须在任务书里喊出来（2026-12-05 的误解就出在这）
+  const capGap = ['mindmap', 'graph', 'evolution']
+    .filter((key) => settings?.[key] === true && features?.[key] !== true)
+    .concat(settings?.strictValidate === true && features?.validate !== true ? ['strictValidate'] : [])
+  const capWarn = capGap.length
+    ? `⚠ 面板口径里 ${capGap.join(' / ')} 是开的，但**生效能力是关的**（features.json 没同步）——先在面板设置里保存一次，再重新生成任务书。`
+    : ''
 
   const head = [
     `# 世界书任务书 · ${MODE_LABEL[mode]}`,
     '',
     `生成时间：${new Date().toISOString()}`,
     `工作区：${context.cwd}`,
-    `已确认来源：${manifest.sources.length} 项（清单：工作区/工作日志/来源清单.json）`,
+    `已确认来源：${manifest.sources.length} 项（清单：<组>/工作区/来源清单.json）`,
+    `来源状态：新增 ${freshCount} 项 / 历史 ${manifest.sources.length - freshCount} 项（来自最近一次「生成清单」，增量只处理【新增】那几条）`,
     `现有条目：${entries} 篇`,
     group ? `目标组：${group.gid} · ${group.name ?? ''}` : '',
     dirs ? `条目写入：${relativeToWorkspace(context.paths, dirs.docs)}/` : '',
     dirs ? `成品输出：${relativeToWorkspace(context.paths, dirs.results)}/` : '',
+    /**
+     * 2026-12-05：把**生效能力**和**清单指纹**印进任务书。
+     * 起因：agent 读数据目录里陈旧的 panel-settings.json，认定"功能全关"，
+     * 于是把该做的导图/图谱/校验都跳过了；而面板其实是开的。
+     * 现在任务书自己说清"这一轮到底能调什么"，以及"按哪一版清单生成"。
+     */
+    features ? `生效能力：${FEATURE_ORDER.map((key) => `${key}=${features[key] === true ? '开' : '关'}`).join(' · ')}` : '',
+    manifestDigest ? `清单指纹：${manifestDigest}（本任务书按这一版清单生成；清单被别人重写后，指纹对不上就以任务书里的来源为准）` : '',
+    taskFile ? `任务书：${relativeToWorkspace(context.paths, taskFile)}` : '',
+    capWarn,
     degraded ? '⚠ 本地没有可增量的产物（条目为 0 或成品不存在）→ **本次按全量执行**。' : '',
     '',
     '## 分组',
     ...(groupLines.length ? groupLines : ['- （无）']),
     '',
     '## 来源清单',
-    ...manifest.sources.map((s) => `- [${s.role}] ${s.path}${s.group ? `（组 ${s.group}）` : ''}`),
+    ...manifest.sources.map((s) => `- [${s.role}] ${markOf(s.path)} ${s.path}${s.group ? `（组 ${s.group}）` : ''}`),
     '',
     '## 本次口径（用户在面板设置里选的）',
     ...settingsContract(settings).map((line) => `- ${line}`),
@@ -1028,10 +994,13 @@ function renderInstruction({ context, mode, manifest, groupMap, entries, hasProd
     )
   } else {
     head.push(
-      '1. 先比对：把上面清单里标「新增」的来源，与现有条目一一对照，找出**没被任何条目覆盖**的部分。',
+      '1. 先比对：只看上面来源清单里标 **【新增】** 的那几条，与现有条目一一对照，找出**没被任何条目覆盖**的部分。',
       '2. 只改受影响的条目：`wb_write{action:"update", baseRev, markdown, reason:"增量：<哪个来源的哪一段>"}`；',
-      '3. 不要重写已经写好的条目正文，除非来源变了（来源没变就跳过）。',
+      '3. 不要重写已经写好的条目正文，除非来源变了（标「历史」且内容没变就跳过）。',
       '4. 收尾同全量：`wb_validate` → `wb_export_book`（导图 / 图谱要不要出，看「本次口径」）。',
+      '5. **导图 / 图谱必须跟着重生**：成品目录里已经有 `世界书思维导图.html` 或 `知识图谱.html` 的，',
+      '   增量结束前各跑一次 `wb_export_mindmap{format:"html"}` / `wb_export_graph{action:"export"}`；',
+      '   不重生就会留下"世界书是新的、导图是旧的"这种不一致（面板不会再替你重建）。',
       '',
       '> 增量只改**当前组**的世界书与设定文件；不要动别的组。',
     )
@@ -1040,17 +1009,15 @@ function renderInstruction({ context, mode, manifest, groupMap, entries, hasProd
   head.push(
     '',
     '## 边界',
-    '- 不要用写文件的方式绕过工具改 `设定条目/`（会缺台账）。',
+    '- 不要用写文件的方式绕过工具改 `设定/`（会缺台账）。',
     '- 不要读成品 HTML/JSON（十万级 token，读了等于抄自己）。',
-    // `wb_write` 明确拒绝 move（它只写内容）：改名/换分类/合并归 `wb_move`。
-    // 任务书里指错工具，agent 会先吃一个 INVALID_CONTENT 再自己猜。
+
     '- 改名/换分类用 `wb_move{action:"move"}`，不要 create 重写一遍。',
     '',
   )
   return head.join('\n')
 }
 
-/** 面板区域 2 的「信息栏」：一次给全，省得面板连打几个请求。 */
 export function pipelineStatus(context) {
   const paths = pipelinePaths(context.paths)
   const manifest = readJson(paths.manifest)
@@ -1080,7 +1047,7 @@ export function pipelineStatus(context) {
     historical,
     ledger: (history.entries ?? []).length,
     hasInventory: Boolean(inventory) && !inventory?.confirmedAt,
-    /** 新手引导：profile 级标记；面板据此在首次安装时弹出引导页 */
+
     onboarding: { seen: Boolean(readOnboarding(context).seen) },
     inventory: inventory ?? null,
     hasManifest: confirmed > 0,
@@ -1095,19 +1062,16 @@ export function pipelineStatus(context) {
       inventory: relativeToWorkspace(context.paths, paths.inventory),
       manifest: relativeToWorkspace(context.paths, paths.manifest),
       history: relativeToWorkspace(context.paths, paths.history),
-      task: relativeToWorkspace(context.paths, paths.task),
+      task: relativeToWorkspace(context.paths, groupTaskFile(context, paths, context.groupId)),
     },
   }
 }
 
 export { normKey, relOf }
 
-/* --------------------------- 导入（拖文件 / 填链接） --------------------------- */
-
 const MAX_IMPORT_BYTES = 12 * 1024 * 1024
 
-/** 收一个用户给的文件名：只留安全字符，保留扩展名，超长截断。 */
-export function safeImportName(raw, fallback = '语料.txt') {
+function safeImportName(raw, fallback = '语料.txt') {
   const base = String(raw ?? '').split(/[\\/]/).pop() ?? ''
   const cleaned = base
     .replace(/[\u0000-\u001f:<>"|?*]/g, '')
@@ -1121,7 +1085,6 @@ export function safeImportName(raw, fallback = '语料.txt') {
   return name.slice(0, Math.max(1, 120 - ext.length)) + ext
 }
 
-/** 同名不覆盖：`稿子.txt` → `稿子-2.txt`。 */
 function uniqueName(dir, name) {
   const ext = path.extname(name)
   const stem = ext ? name.slice(0, -ext.length) : name
@@ -1135,14 +1098,6 @@ function uniqueName(dir, name) {
   return candidate
 }
 
-/**
- * 面板的「智能导入」：把用户拖进来的语料与链接落到工作区。
- *
- * 用户裁决（2026-11-25）：语料**扁平**放 `大肥鱼仓库/投递/`，分组只体现在
- * `工作日志/来源分组.json` 里 —— 所以这里不做"按组分子目录"。
- *
- * @param {{files?: Array<{name?: string, data?: string, group?: string|null}>, links?: Array<{url?: string, name?: string, group?: string|null}>, createGroup?: string|null}} input
- */
 export async function importSources(context, input = {}) {
   const paths = pipelinePaths(context.paths)
   const inbox = context.paths.repoInbox
@@ -1150,17 +1105,67 @@ export async function importSources(context, input = {}) {
 
   const imported = []
   const skipped = []
+  const fileDuplicates = []
   const importedLinks = []
   const createdGroups = []
   const groupMap = loadGroupMap(paths.groupMap)
 
-  /** 组名（或 gid）→ gid（同名复用，不重复建）。 */
+  /**
+   * 内容指纹索引（2026-12-04，v2：**按组**去重）。
+   *
+   * v1 曾经在整个投递区建一张全局 hash 表 —— 结果"同一份语料导入第二组"被当成重复挡掉，
+   * 用户看到的现象是"第二组/第三组只有链接进得去，文件全归了默认组"。
+   *
+   * 正确的边界是：**同一组里不许有内容重复的副本**（那是误操作），
+   * 但同一份语料放进另一个组是合法用法（两批任务用同一份底稿）。
+   * 所以索引键是 `gid|hash`，只在目标组自己的目录里查重。
+   */
+  const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex')
+  const groupsNow = groupOptions(context.db)
+  const dirToGid = new Map()
+  for (const g of groupsNow) {
+    const dir = String(g.dir ?? '').trim().toLowerCase()
+    dirToGid.set(dir || '(root)', g.gid)
+  }
+  const gidOfInboxPath = (abs) => {
+    const rel = relOf(context.cwd, abs).replace(/\\/g, '/')
+    const inboxRel = relOf(context.cwd, inbox).replace(/\\/g, '/')
+    if (!rel.toLowerCase().startsWith(inboxRel.toLowerCase() + '/')) return context.groupId
+    const rest = rel.slice(inboxRel.length + 1).split('/')
+    if (rest.length < 2) return context.groupId
+    return dirToGid.get(rest[0].toLowerCase()) ?? context.groupId
+  }
+  const hashKey = (gid, hash) => `${gid}|${hash}`
+  const inboxHashes = new Map()
+  const indexInbox = (dir) => {
+    let list = []
+    try {
+      list = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of list) {
+      const abs = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        indexInbox(abs)
+        continue
+      }
+      try {
+        const stat = fs.statSync(abs)
+        if (!stat.isFile() || stat.size === 0 || stat.size > MAX_IMPORT_BYTES) continue
+        inboxHashes.set(hashKey(gidOfInboxPath(abs), sha256(fs.readFileSync(abs))), relOf(context.cwd, abs))
+      } catch {
+        /* 读不了就不进索引 */
+      }
+    }
+  }
+  indexInbox(inbox)
+
   const gidForGroup = (name) => {
     const clean = String(name ?? '').trim()
     if (!clean) return context.groupId
     const options = groupOptions(context.db)
-    // 面板 2026-11-28 起传的是**组名**（组块就是个容器，没有组下拉了）；
-    // 老口径的 gid 也照收，两种都认。
+
     const byGid = options.find((g) => g.gid === clean)
     if (byGid) return byGid.gid
     const existing = options.find((g) => g.name === clean)
@@ -1170,14 +1175,6 @@ export async function importSources(context, input = {}) {
     return created.gid
   }
 
-  /**
-   * 一份文件落盘 + 记进分组映射。
-   *
-   * **按组落到各自的投递子目录**（2026-11-28 用户裁决）：组是容器，组之间互不影响，
-   * 所以同一个文件名在两个组里可以各存一份（`大肥鱼仓库/投递/<组目录>/`），
-   * 不再靠"全库重命名去重"（那会让第二组拿到 `x-2.txt`，用户看着像被改过）。
-   * 组 00（dir 为空）仍然落在 `投递/` 根下，与老工作区兼容。
-   */
   const writeOne = (file, gid) => {
     const rawData = String(file?.data ?? '')
     if (!rawData) {
@@ -1193,12 +1190,21 @@ export async function importSources(context, input = {}) {
       skipped.push({ name: file?.name ?? '（未命名）', reason: `超过 ${Math.round(MAX_IMPORT_BYTES / 1024 / 1024)}MB 上限` })
       return
     }
+    // 同一个组里内容重复就跳过（跨组允许：那是另一批任务用同一份底稿）
+    const hash = sha256(bytes)
+    const existing = inboxHashes.get(hashKey(gid, hash))
+    if (existing) {
+      fileDuplicates.push({ name: file?.name ?? '（未命名）', alreadyAt: existing, gid })
+      skipped.push({ name: file?.name ?? '（未命名）', reason: `本组里已有内容完全相同的文件：${existing}` })
+      return
+    }
     const groupRow = groupOptions(context.db).find((g) => g.gid === gid) ?? null
     const targetDir = groupDirsOf(context.paths, groupRow ?? { gid, dir: '' }).inbox
     fs.mkdirSync(targetDir, { recursive: true })
     const name = uniqueName(targetDir, safeImportName(file?.name))
     const abs = path.join(targetDir, name)
     fs.writeFileSync(abs, bytes)
+    inboxHashes.set(hashKey(gid, hash), relOf(context.cwd, abs))
     imported.push({ name, relPath: relOf(context.cwd, abs), bytes: bytes.length, gid })
     const bucket = groupMap.groups[gid] ?? { name: groupNameOf(groupOptions(context.db), gid), files: [] }
     bucket.files = Array.isArray(bucket.files) ? bucket.files : []
@@ -1206,16 +1212,9 @@ export async function importSources(context, input = {}) {
     groupMap.groups[gid] = bucket
   }
 
-  // 1) 分组导入（面板每个组块：组名 + 文件；链接在下面第 3 步按同一个组名归组）
   const groups = Array.isArray(input.groups) ? input.groups : []
   for (const group of groups) {
-    /**
-     * 一个组块失败**不能拖垮整批**（2026-11-28）：
-     * 最典型的是"同名组已归档" —— `groupOptions` 默认不含归档组，于是这里会去 `createGroup`，
-     * 而 `createGroup` 只按 name 查重（不看 archived_at）→ 抛 DUPLICATE_NAME。
-     * 以前这个异常会冒到最外层，整批文件一条都落不了地、面板只显示"未知原因"。
-     * 现在按块降级：出问题的块记一条 skipped（带真原因），其余块照常导入。
-     */
+
     let gid
     try {
       gid = gidForGroup(group?.name)
@@ -1225,11 +1224,10 @@ export async function importSources(context, input = {}) {
     }
     for (const file of Array.isArray(group?.files) ? group.files : []) writeOne(file, gid)
   }
-  // 2) 不分组（或直接给 group gid）的文件
+
   const flatGid = typeof input.group === 'string' && input.group ? input.group : context.groupId
   for (const file of Array.isArray(input.files) ? input.files : []) writeOne(file, flatGid)
 
-  // 3) 链接：写进 链接清单.txt（去重）+ 名字进 链接名称.json
   const linksFile = context.paths.linksFile
   const existingText = fs.existsSync(linksFile) ? fs.readFileSync(linksFile, 'utf8') : ''
   const existingUrls = new Set(
@@ -1248,37 +1246,38 @@ export async function importSources(context, input = {}) {
       continue
     }
     const display = String(link?.name ?? '').trim()
-    // W-19(26e)：名称里的 `|` 会和文件名分隔符混在一起，直接拒收并说清原因
+
     if (display.includes('|') || display.includes('｜')) {
       skipped.push({ name: display, reason: '名称里不能有竖线 | / ｜（会和条目文件名的分隔符混在一起）' })
       continue
     }
     if (display) linkNames[url] = display
-    // 链接也能选组（与文件同一套：组名 → gid；没给就落到当前组）
+
     let linkGid = flatGid
     if (link?.group) {
       try {
         linkGid = gidForGroup(link.group)
       } catch (error) {
-        // 同"组块失败不拖垮整批"：这条链接记 skipped，其余照常
+
         skipped.push({ name: display || url, reason: `归组失败（${link.group}）：${error?.message ?? error}` })
         continue
       }
     }
-    /**
-     * 重复判定按**组**算（2026-11-28 用户裁决）：组是容器、各存各的文件夹，
-     * 所以同一条链接出现在 A 组与 B 组是合法的两件事，不该互相拦。
-     * 只有"这一组里已经有它"才算重复。
-     *
-     * `链接清单.txt` 仍是**全局唯一**的一张清单（它只是给人看的链接表），
-     * 重复的 URL 不会再追加第二行；归属关系记在各组的 `urls` 里。
-     */
+
     const linkBucket = groupMap.groups[linkGid] ?? { name: groupNameOf(groupOptions(context.db), linkGid), files: [], urls: [] }
     linkBucket.urls = Array.isArray(linkBucket.urls) ? linkBucket.urls : []
     const inThisGroup = linkBucket.urls.includes(url)
     if (!inThisGroup) {
       linkBucket.urls.push(url)
       groupMap.groups[linkGid] = linkBucket
+      /**
+       * 同一个链接**只属于一个组**（2026-12-05）：导入到新组时，把它从别的组的 urls 里摘掉。
+       * 否则一条链接在三份分组表里各出现一次，agent 会以为"这四条链接同时属于 00/01/02"。
+       */
+      for (const [otherGid, other] of Object.entries(groupMap.groups ?? {})) {
+        if (otherGid === linkGid) continue
+        if (Array.isArray(other?.urls) && other.urls.includes(url)) other.urls = other.urls.filter((item) => item !== url)
+      }
       importedLinks.push({ url, name: display || url, gid: linkGid })
       if (!existingUrls.has(url)) {
         appended.push(url)
@@ -1295,12 +1294,10 @@ export async function importSources(context, input = {}) {
   if (Object.keys(linkNames).length > 0) writeJson(paths.linkNames, linkNames)
   saveGroupMap(paths.groupMap, groupMap)
 
-  // 4) W-05：分享链接 → 两个 txt（用户轮 / -附件）。
-  //    抓取失败**不阻断**：URL 仍然登记着，回执里写明"未生成文件"。
   const split = { created: [], existing: [], failed: [], skipped: false }
   const shareLinks = importedLinks.filter((link) => SHARE_URL_RE.test(link.url))
   if (shareLinks.length > 0) {
-    // 面板本地设置优先（用户裁决：设置以浏览器为准）；服务端文件只作兜底
+
     const panelSettings = applySettingsOverride(loadPanelSettings(context.paths).settings, input?.settingsOverride)
     const splitLinks = panelSettings?.splitLinks
     if (splitLinks === false) {
@@ -1310,7 +1307,7 @@ export async function importSources(context, input = {}) {
         const url = link.url
         const targetGid = link.gid ?? flatGid
         try {
-          // findSplitFiles 回的是 { user, ai }（两张文件的绝对路径），不是数组
+
           const found = splitLinks === 'force' ? null : findSplitFiles({ outDir: inbox, url })
           const already = found ? Object.values(found).filter(Boolean) : []
           if (already.length > 0) {
@@ -1325,7 +1322,7 @@ export async function importSources(context, input = {}) {
             gid: targetGid,
             files: (written.written ?? []).map((item) => relOf(context.cwd, item.path)),
           })
-          // 拆出来的文件进**链接所在的那个组**，否则生成清单时会落到别的组
+
           for (const item of written.written ?? []) {
             const bucket = groupMap.groups[targetGid] ?? { name: groupNameOf(groupOptions(context.db), targetGid), files: [] }
             bucket.files = Array.isArray(bucket.files) ? bucket.files : []
@@ -1346,6 +1343,7 @@ export async function importSources(context, input = {}) {
     imported,
     links: importedLinks,
     duplicates: duplicateLinks,
+    duplicateFiles: fileDuplicates,
     split,
     skipped,
     createdGroups,
@@ -1354,6 +1352,7 @@ export async function importSources(context, input = {}) {
       links: importedLinks.length,
       added: appended.length,
       duplicates: duplicateLinks.length,
+      duplicateFiles: fileDuplicates.length,
       skipped: skipped.length,
       groups: createdGroups.length,
     },
@@ -1364,9 +1363,6 @@ export async function importSources(context, input = {}) {
   }
 }
 
-/* --------------------------- 进度（区域2 的状态区） --------------------------- */
-
-/** agent 可以主动上报进度：把事件写进 `工作日志/进度.json`（面板只读，不依赖它）。 */
 function countRevisions(db, gid) {
   if (!db) return { total: 0, lastAt: null }
   try {
@@ -1385,18 +1381,6 @@ function mtimeOf(file) {
   }
 }
 
-/**
- * 区域2 的「执行概览」要的那份状态。
- *
- * 两路来源：
- *   ① **推断**（零配合，永远有）：清单有没有、来源确认了没、台账里最近一次写入、
- *      成品 mtime —— 足以说清"现在卡在哪一步、agent 是不是正在写"；
- *   ② **上报**（可选）：agent 把 `{at,label,detail}` 事件写进 `工作日志/进度.json`，
- *      面板原样显示。没有这份文件也不影响推断。
- *
- * 注意：这里**不猜时间之外的东西**。超过 90 秒没有写入就不再显示"正在写条目"，
- * 免得用户盯着一个早就停了的进度条。
- */
 export function progressOf(context) {
   const paths = pipelinePaths(context.paths)
   const inventory = readJson(paths.inventory)
@@ -1414,18 +1398,14 @@ export function progressOf(context) {
   const FRESH_MS = 90_000
   const writing = Number.isFinite(lastWriteAt) && now - lastWriteAt < FRESH_MS
 
-  // 同一份进度文件读一次就够了：这行以前把 `readJson(paths.progress)` 写了两遍，
-  // 而 progressOf() 是每 3 秒被面板拉一次的心跳 —— 白多一次同步读盘 + JSON.parse。
   const progressFile = readJson(paths.progress)
   const reported = Array.isArray(progressFile?.events) ? progressFile.events.slice(-8) : []
   const confirmed = Array.isArray(manifest?.sources) ? manifest.sources.length : 0
-  // 时段必须"随北京时间实时"：面板每 3 秒拉一次这里，拿到 nowMs 与下一次变价时刻，
-  // 中间的秒数由面板用本地时钟倒数；跨过 changeAt 时面板会立刻再拉一次。
+
   const settings = loadPanelSettings(context.paths).settings
   const windows = effectiveWindows(settings)
   const offpeak = statusForPanel({ peakWindows: windows.peakWindows, holidays: windows.holidays })
 
-  /** 里程碑：state 只三种 —— done / active / pending */
   const milestones = []
   milestones.push({ key: 'workspace', label: '工作区就绪', state: 'done' })
   milestones.push({
@@ -1453,7 +1433,6 @@ export function progressOf(context) {
     state: productAt && (!lastWriteAt || productAt >= lastWriteAt) ? 'done' : 'pending',
   })
 
-  /** 一句状态：面板自己的 busy 由客户端补在最前面 */
   let headline = '等待生成清单'
   if (writing) headline = 'agent 正在写条目'
   else if (entries > 0 && productAt && productAt >= (lastWriteAt ?? 0)) headline = '成品已导出，可继续增量或收工'
@@ -1474,15 +1453,12 @@ export function progressOf(context) {
     writing,
     confirmed,
     hasInventory: Boolean(inventory) && !inventory?.confirmedAt,
-    /** 新手引导：profile 级标记；面板据此在首次安装时弹出引导页 */
+
     onboarding: { seen: Boolean(readOnboarding(context).seen) },
     inventory: inventory ?? null,
-    /** agent 主动上报的事件（没有就是空数组；面板不该因为它缺而报错） */
+
     reported,
     progressPath: relativeToWorkspace(context.paths, paths.progress),
   }
 }
-
-
-
 

@@ -101,6 +101,7 @@ const required = [
   'locale/en.json',
   'docs/DETAIL.md',
   'docs/DETAIL.zh.md',
+  'test/run.mjs',
 ]
 for (const file of required) {
   if (!kept.includes(file)) fail(`发布包缺必需文件：${file}`)
@@ -113,7 +114,7 @@ if (srcModules < 50) fail(`src/ 只打进了 ${srcModules} 个 .mjs（合并后�
 /* ── ③ 禁入项 ───────────────────────────────────────────────────── */
 
 const forbidden = [
-  { test: (f) => f.startsWith('test/'), why: 'test/ 不进包（r16 有断言）' },
+  { test: (f) => f.startsWith('test/.tmp-'), why: '测试临时目录不能进包' },
   { test: (f) => f.startsWith('node_modules/'), why: 'node_modules 不能进包' },
   { test: (f) => f.startsWith('_tmp/') || f.startsWith('_backup/'), why: '临时/备份目录不能进包' },
   { test: (f) => f.startsWith('.git/'), why: '.git 不能进包' },

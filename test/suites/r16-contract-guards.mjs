@@ -69,7 +69,7 @@ export const suite = {
     t.eq(missing.length, 0, missing.length === 0 ? `${reachable.length} 个可达文件都在 files 里` : `files 漏了：${missing.slice(0, 8).join(', ')}${missing.length > 8 ? ` 等 ${missing.length} 个` : ''}`)
     t.ok(reachable.length >= 20, `入口可达文件数看起来是真的（${reachable.length}）`)
     t.ok(coveredByFiles(filesList, 'src/index.js') || coveredByFiles(filesList, 'src'), 'files 里有 src（2.1.0 曾漏掉，npm 装上直接 ERR_MODULE_NOT_FOUND）')
-    t.eq(filesList.includes('test'), false, '测试目录不进发布包')
+    t.eq(filesList.includes('test'), true, '测试目录随包发布（用户机器上可自证：node test/run.mjs）')
     t.eq(filesList.includes('tools'), false, '禁止 tools/ 进发布包')
 
     /* ── ② engines 与 node:sqlite 的实际门槛对齐 ───────────────────── */
@@ -82,10 +82,12 @@ export const suite = {
      * 文档漂移没有任何守卫，全靠人记得改。这里把它钉住：目录块只认新名，engines 对得上。 */
     for (const readme of ['README.md', 'README.zh.md']) {
       const text = fs.readFileSync(path.join(ROOT, readme), 'utf8')
-      const layoutBlock = (text.match(/```[\s\S]*?```/g) ?? []).find((block) => block.includes('设定条目')) ?? ''
-      t.ok(layoutBlock.includes('创作台'), `${readme} 的目录块用新名「创作台」`)
-      t.ok(layoutBlock.includes('成品库'), `${readme} 的目录块用新名「成品库」`)
-      t.eq(/工作区\/设定条目|\/成品\/\s/.test(layoutBlock), false, `${readme} 的目录块不再出现旧名`)
+      const layoutBlock = (text.match(/```[\s\S]*?```/g) ?? []).find((block) => block.includes('未分组') && block.includes('设定')) ?? ''
+      t.ok(layoutBlock.includes('未分组'), `${readme} 的目录块有默认组「未分组」`)
+      t.ok(layoutBlock.includes('设定'), `${readme} 的目录块用新名「设定」`)
+      t.ok(layoutBlock.includes('成品'), `${readme} 的目录块用新名「成品」`)
+      t.ok(layoutBlock.includes('工作区'), `${readme} 的目录块有「工作区」`)
+      t.eq(/创作台|成品库/.test(layoutBlock), false, `${readme} 的目录块不再出现旧名（创作台/成品库）`)
 
       const nodeRow = (text.match(/^\|\s*Node\s*\|.*$/m) ?? [''])[0]
       const floor = (String(pkg.engines?.node ?? '').match(/(\d+)\.(\d+)/) ?? []).slice(1).join('.')

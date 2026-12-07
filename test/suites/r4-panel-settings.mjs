@@ -1,4 +1,4 @@
-﻿// R4-5：面板设置（七项语义开关 + 提示词注入任务书）
+// R4-5：面板设置（七项语义开关 + 提示词注入任务书）
 //
 // 用户 2026-11-25 第 2 条：基础 = 引用用户原文 / 引用AI拓展 / 先拆解再生成 / 生成思维导图；
 // 高级 = 生成知识图谱 / 设定演变史 / 精确性校验。**不暴露 wb_* 能力名**，
@@ -94,7 +94,9 @@ export const suite = {
         // 提示词落盘
         const saved = (await post({ action: 'settings', patch: { prompt: '面向跑团主持人。', promptTags: ['source'] } })).body.result
         t.includes(saved.changed, 'prompt', '提示词保存')
-        t.eq(fs.existsSync(path.join(ws.paths.logs, 'settings.json')), false, '设置**不再**写进工作区（工作区只放语料与台账）')
+        // 本套件显式 setSettingsStore(...) 到工作区外：配置了外部 store 时不再往工作区写第二份
+        // （默认部署没有 store → 写工作区 settings.json + 数据目录镜像，见 r33）
+        t.eq(fs.existsSync(path.join(ws.paths.logs, 'settings.json')), false, '配置外部 settingsStore 时不重复写工作区')
         const onDisk = JSON.parse(fs.readFileSync(settingsStore, 'utf8'))
         t.eq(onDisk.prompt, '面向跑团主持人。', '盘上存了提示词')
         t.eq(onDisk.promptTags.join(','), 'source', '盘上存了快速选项')
@@ -107,7 +109,7 @@ export const suite = {
         await post({ action: 'confirm', selected: ids })
         const task = await post({ action: 'task', mode: 'full' })
         t.eq(task.body.result?.ok, true, '任务书生成成功')
-        const md = fs.readFileSync(ws.paths.task, 'utf8')
+        const md = fs.readFileSync(path.join(ws.cwd, task.body.result?.taskPath ?? ws.paths.task), 'utf8')
         t.includes(md, '## 本次口径', '任务书里有「本次口径」')
         t.includes(md, '## 用户对这本书的要求（提示词）', '任务书里有提示词段')
         t.includes(md, '面向跑团主持人。', '注入了用户提示词')
@@ -117,8 +119,8 @@ export const suite = {
 
         // 关掉"引用用户原文" → 口径改成不要求溯源
         await post({ action: 'settings', patch: { useUserSource: false } })
-        await post({ action: 'task', mode: 'full' })
-        const md2 = fs.readFileSync(ws.paths.task, 'utf8')
+        const task2 = await post({ action: 'task', mode: 'full' })
+        const md2 = fs.readFileSync(path.join(ws.cwd, task2.body.result?.taskPath ?? ws.paths.task), 'utf8')
         t.includes(md2, '不要求**溯源', '关掉「引用用户原文」后口径随之改变')
 
         /**
@@ -133,15 +135,15 @@ export const suite = {
           settingsOverride: { mindmap: true, graph: false, useUserSource: false },
         })
         t.eq(withOverride.body.result?.ok, true, '带 settingsOverride 也能生成任务书')
-        const mdOverride = fs.readFileSync(ws.paths.task, 'utf8')
+        const mdOverride = fs.readFileSync(path.join(ws.cwd, withOverride.body.result?.taskPath ?? ws.paths.task), 'utf8')
         t.includes(mdOverride, 'wb_export_mindmap', '面板说开导图 → 任务书里有导图步骤（覆盖服务端设置）')
         t.ok(!mdOverride.includes('wb_graph'), '面板说关图谱 → 任务书里没有图谱步骤')
         t.includes(mdOverride, '不要求**溯源', '面板说关溯源 → 任务书口径跟着改')
 
         // 提示词清空 → 回默认提示词
         await post({ action: 'settings', patch: { prompt: '', promptTags: [] } })
-        await post({ action: 'task', mode: 'full' })
-        const md3 = fs.readFileSync(ws.paths.task, 'utf8')
+        const task3 = await post({ action: 'task', mode: 'full' })
+        const md3 = fs.readFileSync(path.join(ws.cwd, task3.body.result?.taskPath ?? ws.paths.task), 'utf8')
         t.includes(md3, DEFAULT_TASK_PROMPT.split('\n')[0], '提示词清空后注入默认提示词')
 
         // 客户端静态守卫：默认提示词要**回填**进输入框（不是只挂在 placeholder 上）
@@ -203,12 +205,13 @@ export const suite = {
         const bad = await post({ action: 'settings', patch: { prompts: [{ id: '', name: '坏的', text: 'x' }] } })
         t.includes(bad.body.result.rejected, 'prompts', '非法提示词条目被拒并如实回执')
 
-        // ④ 提示词会真的进任务书（选中的那份文本 → 任务书）
-        t.includes(
-          fs.readFileSync(path.join(ROOT, 'src/panel-settings.mjs'), 'utf8'),
-          'settings.prompt',
-          '任务书注入口径读的是 settings.prompt（选中即写入）',
-        )
+        /**
+         * ④ 提示词会真的进任务书（选中的那份文本 → 任务书）。
+         *
+         * 2026-12-04：这条原来断言 `src/panel-settings.mjs` 里出现 `settings.prompt`
+         * —— 那是个**注释**里的子串，注释迁出后恒假，等于一条假断言。改成真行为：
+         * 先确认来源（任务书要 phase 到 confirmed），再生成任务书，看选中的提示词有没有落进去。
+         */
         t.ok(fs.existsSync(store), '设置落在独立配置文件里（不是工作区）')
 
         /* ⑤ 工作区里**只**留语料与台账：确认一次来源后，台账落在工作区，设置不落 */
@@ -219,6 +222,15 @@ export const suite = {
         await post({ action: 'confirm', selected: ids })
         t.ok(fs.existsSync(path.join(ws.paths.logs, '引用历史.json')), '台账（引用历史）落在工作区')
         t.eq(fs.existsSync(path.join(ws.paths.logs, 'settings.json')), false, '设置不落在工作区（只留语料与台账）')
+
+        // ④' 真行为：选中的提示词文本要进任务书（替代原来那条读注释的假断言）
+        const task = await post({ action: 'task', mode: 'full' })
+        t.eq(task.body.result?.ok, true, '确认来源后能生成任务书')
+        t.includes(
+          fs.readFileSync(path.join(ws.cwd, task.body.result?.taskPath ?? ws.paths.task), 'utf8'),
+          '机制、代价、例外都写清。',
+          '选中的提示词真的写进了任务书',
+        )
       } finally {
         ws.cleanup()
       }

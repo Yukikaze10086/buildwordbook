@@ -116,6 +116,42 @@ export const suite = {
         targets: [{ sid: c.data.sid, baseRev: c.data.rev, category: 'world' }],
         reason: '批量改分类',
       })
+      /**
+       * 2026-12-07 P0：文档/schema 一直写 newCategory，实现曾只读 category，
+       * 传旧名会 `NO_CHANGE + ok:true`（文件不动）。这里钉住"旧名真的能换分类 + 有 LEGACY_ARG 警告"。
+       */
+      const legacyOne = await ok('建一条待旧名换分类', 'wb_write', {
+        action: 'create',
+        target: { category: 'artifact', name: '矩阵戊' },
+        markdown: docText({ title: '矩阵戊', detail: '戊。' }),
+        reason: '建戊',
+      })
+      const legacyOneBrief = await call('wb_read', { detail: 'brief', sid: legacyOne.data.sid })
+      const legacyMoved = await ok('wb_move{move + newCategory}', 'wb_move', {
+        action: 'move',
+        sid: legacyOne.data.sid,
+        baseRev: legacyOneBrief.data.rev,
+        newCategory: 'world',
+        reason: '旧名换分类',
+      })
+      t.eq(legacyMoved.data.file.includes('世界观'), true, `newCategory 真的换到世界观分类（file=${legacyMoved.data.file}）`)
+      t.eq(
+        (legacyMoved.data.warnings ?? []).some((warning) => warning.code === 'LEGACY_ARG'),
+        true,
+        'newCategory 给出 LEGACY_ARG 警告（不再静默）',
+      )
+      const legacyBatch = await ok('建一条待批量旧名', 'wb_write', {
+        action: 'create',
+        target: { category: 'artifact', name: '矩阵己' },
+        markdown: docText({ title: '矩阵己', detail: '己。' }),
+        reason: '建己',
+      })
+      const legacyBatchBrief = await call('wb_read', { detail: 'brief', sid: legacyBatch.data.sid })
+      await ok('wb_move{move-batch + newCategory}', 'wb_move', {
+        action: 'move-batch',
+        targets: [{ sid: legacyBatch.data.sid, baseRev: legacyBatchBrief.data.rev, newCategory: 'history' }],
+        reason: '批量旧名换分类',
+      })
       const dup = await ok('建一条待合并', 'wb_write', {
         action: 'create',
         target: { category: 'species', name: '矩阵丁' },

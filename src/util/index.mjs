@@ -1,9 +1,10 @@
 // 面板与语料层共用的小工具（2026-12-03 由 util/{format,zip,zstd-jsonl}.mjs 合并）。
-//
-// 为什么合成一个：三份都是 20–100 行、都被 1–3 个文件引用，拆着放只增加 import 跳数。
 // 设计说明见 docs/代码解析.md#src-util-format / #src-util-zip / #src-util-zstd-jsonl。
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import fs from 'node:fs'
+import path from 'node:path'
 import zlib from 'node:zlib'
 /* ══════════ src/util/format.mjs ══════════ */
 // 面板里到处要用的两个小格式化函数（2026-11-30 合并）。
@@ -21,22 +22,51 @@ export function fmtBytes(n) {
   return `${(value / 1024 / 1024).toFixed(2)} MB`
 }
 
-/** Markdown 表格单元格转义：竖线会把列切断。 */
 export function escapeCell(value) {
   return String(value ?? '').replace(/\|/g, '\\|')
+}
+
+/* ══════════ src/util/escape.mjs（2026-12-04 合并） ══════════ */
+/**
+ * HTML 文本转义（`& < > "` 四个字符）。
+ *
+ * 为什么要收到这里：`core/export.mjs`、`mindmap.mjs`、`render/html.mjs` 各有一份实现，
+ * 其中两处逐字相同、一处是箭头链 —— 三份转义规则一旦改一处就会让某个产物少转义一个字符
+ * （四个产物模板共用同一条契约）。这里跟 `fmtBytes` 一样：只留一份，其余 import。
+ */
+export function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+/* ══════════ src/util/atomic-write.mjs（2026-12-04 合并） ══════════ */
+/**
+ * 原子写：先写同目录临时文件再 `rename`，避免"半截文件"被读到。
+ *
+ * 为什么要收到这里：`core/export.mjs` 的 `atomicWriteFile` 与 `panel/pipeline.mjs` 的
+ * `writeText`/`writeJson` 是**同一段实现抄了三份**（mkdir → `.tmp-<pid>` → write → rename）。
+ * 以后要加 `fsync`、失败清理或权限修复，改三处必然漏一处。这里是唯一实现。
+ */
+export function atomicWriteFile(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = `${file}.tmp-${process.pid}`
+  fs.writeFileSync(tmp, content, 'utf8')
+  fs.renameSync(tmp, file)
+  return file
 }
 
 /* ══════════ src/util/zip.mjs ══════════ */
 // * 极简 ZIP 读取器（只读，不写）。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-util-zip
 
-
 const EOCD_SIG = 0x06054b50
 const CD_SIG = 0x02014b50
 const LFH_SIG = 0x04034b50
 const ZIP64_MARK = 0xffffffff
 
-/** 找到并解析 End of Central Directory。 */
 function findEndOfCentralDirectory(buf) {
   const minLen = 22
   if (buf.length < minLen) throw new Error('不是有效的 ZIP：文件过短')
@@ -55,10 +85,6 @@ function findEndOfCentralDirectory(buf) {
   throw new Error('不是有效的 ZIP：找不到中央目录结尾记录')
 }
 
-/**
- * 读取一个 ZIP 缓冲区，返回条目列表。
- * @returns {Array<{ name: string, size: number, compressedSize: number, method: number, read: () => Buffer }>}
- */
 export function readZip(buf) {
   const eocd = findEndOfCentralDirectory(buf)
   if (eocd.cdOffset === ZIP64_MARK || eocd.cdSize === ZIP64_MARK || eocd.totalEntries === 0xffff) {
@@ -79,7 +105,7 @@ export function readZip(buf) {
     const commentLen = buf.readUInt16LE(p + 32)
     const localOffset = buf.readUInt32LE(p + 42)
     const rawName = buf.subarray(p + 46, p + 46 + nameLen).toString('utf8')
-    // 规范要求正斜杠，但 Windows 工具（如 Compress-Archive）会写反斜杠，这里统一
+
     const name = rawName.replace(/\\/g, '/')
     p += 46 + nameLen + extraLen + commentLen
 
@@ -117,7 +143,6 @@ function readEntry(buf, localOffset, compressedSize, size, method, name) {
   throw new Error(`ZIP 条目使用了不支持的压缩方法 ${method}：${name}`)
 }
 
-/** 按名取一个条目（支持精确匹配与后缀匹配） */
 export function zipEntry(readZipResult, name) {
   return readZipResult.find((e) => e.name === name) ?? readZipResult.find((e) => e.name.endsWith(`/${name}`))
 }
@@ -126,14 +151,9 @@ export function zipEntry(readZipResult, name) {
 // * 多帧 zstd + JSONL 读取器。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-util-zstd-jsonl
 
-
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
 
-/**
- * 逐帧解压一个（可能是多帧的）zstd 缓冲区。
- * 帧魔数也可能出现在压缩载荷内部，这类候选帧解压会失败，按失败计数跳过。
- */
-export function decodeZstdFrames(buf) {
+function decodeZstdFrames(buf) {
   const starts = []
   let cursor = 0
   for (;;) {
@@ -160,7 +180,6 @@ export function decodeZstdFrames(buf) {
   return { text: Buffer.concat(parts).toString('utf8'), frames, skipped }
 }
 
-/** 读取 .zstd 或纯文本 JSONL，统一返回 { text, frames, skipped } */
 export function readTextAuto(path) {
   const buf = fs.readFileSync(path)
   if (buf.length >= 4 && buf.subarray(0, 4).equals(ZSTD_MAGIC)) {

@@ -196,7 +196,7 @@ export const suite = {
       return { ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) }
     }
 
-    const bodyComponent = registered.find((item) => item.key === 'dsh-worldbook/pane')?.component ?? registered[0]?.component
+    const bodyComponent = registered.find((item) => item.key === 'dsh-build-worldbook/pane')?.component ?? registered[0]?.component
     t.ok(Boolean(bodyComponent), '拿到页签正文组件')
 
     // 渲染若干轮：effect 里的 refresh() 走桩 → setState → 下一轮把数据画出来
@@ -252,40 +252,67 @@ export const suite = {
       t.ok(textOf(tree).includes('面板介绍'), '点「下一步」应走到「面板介绍」')
     }
 
-    // ── 开屏（2026-12-03）：首次打开的一层幕；纯 CSS、零图片资源 ──
-    //    设计取自 session-5ce80b2f（首次启动开屏方案）：中文两行 + 英文回声 + 落款。
+    // ── 开屏（2026-12-07 静态版式）：中文 14 列网格 / 英文替换页 / 左下角品牌名切换 ──
     const splashOf = (root) => findAll(root, (node) => String(node?.props?.className ?? '').split(' ').includes('wb-splash'))
     t.eq(splashOf(tree).length, 1, '首次打开应出现开屏')
     /**
-     * 退出只有一条路（2026-12-03 用户裁决）：整层与内层都**不接点击**，
-     * 只有「开始吧 →」能进。以前整层可点、还写着"点任意处也可以"，手一抖就跳过了。
+     * 退出只有一条路（2026-12-03 用户裁决，2026-12-07 保留）：
+     * 整层与内层都**不接点击**，只有「让我们开始吧——」能进。
      */
     t.eq(typeof splashOf(tree)[0]?.props?.onClick, 'undefined', '开屏整层不接点击（不是点任意处就进）')
     const splashBody = findAll(tree, (node) => String(node?.props?.className ?? '') === 'wb-splashBody')[0]
     t.eq(typeof splashBody?.props?.onClick, 'undefined', '开屏正文层也不接点击（不再 stopPropagation 兜底）')
     const splashText = textOf(splashOf(tree)[0] ?? {})
     t.eq(splashText.includes('点这块幕'), false, '开屏不再提示「点任意处」')
-    t.ok(splashText.includes('那我也会是你的画布么'), '开屏带设计稿的第二行')
-    t.ok(splashText.includes('Your inspiration will sprout'), '开屏带英文回声')
+
+    const poem = findAll(tree, (node) => String(node?.props?.className ?? '') === 'wb-poem')[0]
+    t.ok(Boolean(poem), '中文页用 14 列网格（wb-poem）')
+    const poemCells = poem ? poem.props.children : []
+    t.eq(poemCells.length, 5, '中文页五行（不再与英文并排）')
+    t.eq(
+      poemCells.map((cell) => textOf(cell)).join('|'),
+      '你的灵感也会|萌发|交织|填满我|那我也会是你的画布么？',
+      '五行文字与设计稿逐字一致（无逗号）',
+    )
+    t.eq(
+      poemCells.map((cell) => String(cell?.props?.className ?? '')).join(','),
+      'wb-l1,wb-l2,wb-l3,wb-l4,wb-l5',
+      '五行各带列位类名（对齐靠 .wb-lN 的 grid-column）',
+    )
     /**
-     * 2026-12-03 布局定稿：英文打头 → 中文拆两行（第二行缩进）→ 第二段中文 → 英文缩进收尾。
-     * 顺序与拆行都钉住，免得下次改字体时把段落拼回一行。
+     * 版式守卫（2026-12-07）：把"对齐"从目测变成可回归的断言 ——
+     * 从 CSS 里取出五行的起始列，再按字符序号算出每个字落在第几列，
+     * 断言 萌↔也、交↔发、织↔填、填满我↔会是你。改字或改列号而不同步，这里就红。
      */
-    const order = ['Your inspiration', '你的灵感也会', '萌发、交织、填满我', '那我也会是你的画布么', 'Will I also be your canvas']
-    const positions = order.map((piece) => splashText.indexOf(piece))
-    t.eq(positions.every((pos) => pos >= 0), true, '开屏五行都在')
-    t.eq(positions.every((pos, i) => i === 0 || pos > positions[i - 1]), true, '开屏顺序：英文 → 中文两行 → 中文 → 英文')
-    const zhLines = findAll(tree, (node) => String(node?.props?.className ?? '').split(' ').includes('wb-splashZh')).map(textOf)
-    t.eq(zhLines.length, 3, '中文是三行独立段落')
-    t.includes(zhLines, '你的灵感也会', '第一行只到「你的灵感也会」')
-    const zhIndent = findAll(tree, (node) => String(node?.props?.className ?? '').includes('wb-splashZhIndent'))
-    t.eq(zhIndent.length, 1, '中文第二行带缩进类')
-    const enIndent = findAll(tree, (node) => String(node?.props?.className ?? '').includes('wb-splashEnIndent'))
-    t.eq(enIndent.length, 0, '英文收尾行不缩进（2026-12-03 定稿）')
-    const splashGo = findAll(tree, (node) => node.type === 'button' && textOf(node) === '开始吧 →')[0]
-    t.ok(Boolean(splashGo), '开屏有「开始吧」按钮')
-    if (splashGo?.props?.onClick) {
-      splashGo.props.onClick()
+    const splashCss = source.slice(source.indexOf('.wb-poem{'), source.indexOf('/* 英文替换页'))
+    const gridOf = (index) => {
+      const hit = splashCss.match(new RegExp(`\\.wb-l${index}\\s*\\{[^}]*grid-column\\s*:\\s*(\\d+)\\s*/\\s*span\\s*(\\d+)`))
+      return hit ? { start: Number(hit[1]), span: Number(hit[2]) } : null
+    }
+    const grid = [1, 2, 3, 4, 5].map(gridOf)
+    t.eq(grid.map((item) => item?.start).join(','), '1,5,6,7,4', '五行起始列 = 设计稿 1 / 5 / 6 / 7 / 4')
+    const poemLines = ['你的灵感也会', '萌发', '交织', '填满我', '那我也会是你的画布么？']
+    const colAt = (lineNo, ch) => {
+      const offset = poemLines[lineNo - 1].indexOf(ch)
+      return offset < 0 || !grid[lineNo - 1] ? null : grid[lineNo - 1].start + offset
+    }
+    t.eq(colAt(1, '也'), colAt(2, '萌'), '也 ↔ 萌 同列')
+    t.eq(colAt(2, '发'), colAt(3, '交'), '发 ↔ 交 同列')
+    t.eq(colAt(3, '织'), colAt(4, '填'), '织 ↔ 填 同列')
+    t.eq(colAt(4, '填'), colAt(5, '会'), '填 ↔ 会 同列')
+    t.eq(colAt(4, '满'), colAt(5, '是'), '满 ↔ 是 同列')
+    t.eq(colAt(4, '我'), colAt(5, '你'), '我 ↔ 你 同列')
+    t.eq(
+      grid.every((item) => item && item.start + item.span - 1 <= 14),
+      true,
+      '五行都不超出 14 列（不会裁字）',
+    )
+    t.eq(splashText.includes('Your inspiration'), false, '中文页不混排英文回声')
+
+    // 左下角品牌名 = 语言开关；不是第二个按钮，也不新增元素（顶栏也有同名按钮，必须按类名限定在开屏内）
+    const brand = findAll(splashOf(tree)[0], (node) => String(node?.props?.className ?? '').includes('wb-splashBrand'))[0]
+    t.ok(Boolean(brand), '左下角「世界书助手」可点（切换语言）')
+    const repaintSplash = () => {
       for (let pass = 0; pass < 3; pass += 1) {
         runtime.resetCounters()
         runtime.effects.length = 0
@@ -298,24 +325,31 @@ export const suite = {
           }
         }
       }
-      t.eq(splashOf(tree).length, 0, '点「开始吧」后开屏消失')
+    }
+    if (brand?.props?.onClick) {
+      brand.props.onClick()
+      repaintSplash()
+      t.ok(textOf(splashOf(tree)[0] ?? {}).includes('Your inspiration will sprout'), '点品牌名切到英文页')
+      t.eq(findAll(tree, (node) => String(node?.props?.className ?? '') === 'wb-poem').length, 0, '英文页不显示中文网格')
+      t.ok(textOf(splashOf(tree)[0] ?? {}).includes('Will I also be your canvas'), '英文页带第二行')
+      const brandEn = findAll(splashOf(tree)[0], (node) => String(node?.props?.className ?? '').includes('wb-splashBrand'))[0]
+      brandEn?.props?.onClick?.()
+      repaintSplash()
+      t.ok(textOf(splashOf(tree)[0] ?? {}).includes('你的灵感也会'), '再点一次切回中文页')
+    }
+
+    const splashGo = findAll(tree, (node) => node.type === 'button' && textOf(node) === '让我们开始吧——')[0]
+    t.ok(Boolean(splashGo), '开屏有「让我们开始吧——」按钮')
+    if (splashGo?.props?.onClick) {
+      splashGo.props.onClick()
+      repaintSplash()
+      t.eq(splashOf(tree).length, 0, '点「让我们开始吧」后开屏消失')
       // 本机重看入口：双击顶栏 build 号（只在浏览器里生效；测试里 localStorage 是桩，但状态要能复位）
       const buildSpan = findAll(tree, (node) => String(node?.props?.className ?? '') === 'wb-meta' && /^(v|\d{4}-)/.test(textOf(node)))[0]
       t.ok(Boolean(buildSpan?.props?.onDoubleClick), '顶栏「版本 · 构建号」可双击重看开屏')
       if (buildSpan?.props?.onDoubleClick) {
         buildSpan.props.onDoubleClick()
-        for (let pass = 0; pass < 3; pass += 1) {
-          runtime.resetCounters()
-          runtime.effects.length = 0
-          tree = expand({ type: bodyComponent, props: { sessionId: 'render-smoke' } }, runtime)
-          for (const effect of runtime.effects) {
-            try {
-              effect()
-            } catch {
-              /* ignore */
-            }
-          }
-        }
+        repaintSplash()
         t.eq(splashOf(tree).length, 1, '双击版本号后开屏可重看')
       }
     }
@@ -335,6 +369,23 @@ export const suite = {
         }
       }
     }
+    /**
+     * ③ 产出区（2026-12-04 用户要求）：顺序跟「世界书」页四格一致，
+     * 每行标题后面必须带**文件数**（`N 个文件` / `无`），数字跟当前组走。
+     */
+    const outTitles = findAll(tree, (n) => String(n?.props?.className ?? '') === 'wb-outTitle').map((n) => textOf(n))
+    t.ok(outTitles.length >= 4, `产出区至少四行（实际 ${outTitles.length}）`)
+    t.eq(
+      outTitles.slice(0, 4).map((text) => text.replace(/：.*$/, '')).join('|'),
+      '世界书|设定文档|思维导图|知识图谱',
+      '产出区顺序 = 世界书页四格顺序',
+    )
+    t.eq(
+      outTitles.slice(0, 4).every((text) => /(：\s*\d+ 个文件|：\s*无)$/.test(text)),
+      true,
+      '产出区每行都带文件数（N 个文件 / 无）',
+    )
+
     const titleBtn = findAll(tree, (node) => node.type === 'button' && String(node?.props?.className ?? '').includes('wb-title'))[0]
     t.ok(Boolean(titleBtn), '顶部标题是按钮（点它可以回首页）')
     t.eq(titleBtn?.props?.['aria-label'], '回到首页', '标题带「回到首页」无障碍标签')
@@ -343,6 +394,24 @@ export const suite = {
       settingsBtn.props.onClick()
       repaint()
       t.includes(textOf(tree), '版本迁移', '「设置」页已打开（有版本迁移）')
+      /**
+       * P13：设置卡顺序。
+       *
+       * 客户端原来有一个运行时守卫 `sortCards()`（对不上就 warn），它零调用、已被删除；
+       * 现在顺序由 `settingsCards` 数组字面量决定（DOM 顺序 = 数组顺序），所以把顺序断言放到这里：
+       * 谁改了数组顺序、或谁给卡片加了 CSS `order` 覆盖，这条会红。
+       */
+      const cardNodes = findAll(tree, (n) => String(n?.props?.className ?? '') === 'wb-dd card')
+      const cardTitles = cardNodes.map((card) => {
+        const value = findAll(card, (n) => String(n?.props?.className ?? '') === 'wb-ddValue')[0]
+        return value ? textOf(value) : ''
+      })
+      t.eq(cardTitles.join('|'), '提示词|基础设置|高级设置|面板设置', '设置卡按声明顺序渲染（4 张，顺序与数组一致）')
+      t.eq(
+        cardNodes.filter((n) => n?.props?.style && n.props.style.order !== undefined).length,
+        0,
+        '设置卡不再用 CSS order 排序（DOM 顺序即数组顺序）',
+      )
       titleBtn.props.onClick()
       repaint()
       t.eq(textOf(tree).includes('版本迁移'), false, '点标题回到首页（设置页已离开）')

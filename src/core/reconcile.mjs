@@ -13,7 +13,8 @@ import { wbError, CODES, warn, nowIso } from './envelope.mjs'
 
 const DOC_EXT = /\.(txt|md|markdown)$/i
 
-export function fileRelFor(context, fileName) {
+function fileRelFor(context, fileName) {
+  if (context.layout === 'v2') return String(fileName).replace(/\\/g, '/')
   return context.group.dir ? `${context.group.dir}/${fileName}`.replace(/\\/g, '/') : fileName
 }
 
@@ -328,7 +329,7 @@ export function reconcile(context, { level = 'read', maxFiles = 400 } = {}) {
         warn(
           'STRUCTURE_LOST',
           '索引库是新建的：正文已从 txt 重建，但**别名 / 关系 / 时间线 / 台账已随旧库丢失**。' +
-            '有结构快照时可从 成品库/_store 恢复；没有就只能重建结构。',
+            '有结构快照时可从 大肥鱼工作室/<组>/成品/_store 恢复；没有就只能重建结构。',
         ),
       )
     }

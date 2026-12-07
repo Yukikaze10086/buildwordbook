@@ -1,5 +1,7 @@
 // 分片追加（施工 §9.4）：每片 ≤2000 字，抗反代截断。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-append
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import { outlineOf, sliceLines } from './outline.mjs'
 import { resolveOrThrow } from './resolve.mjs'
@@ -8,12 +10,8 @@ import { assertInside } from './identity.mjs'
 import { wbError, CODES, warn } from './envelope.mjs'
 import fs from 'node:fs'
 
-/**
- * @returns {{sid, rev, lines, resumeFrom?}}
- */
 export function appendText(context, { sid = null, name = null, category = null, subPath = null, markdown_text, markdown, anchor = null, baseRev = null, reason, actor = null } = {}) {
-  // `markdown_text` 是 2.0/wb_append 的旧名；`markdown` 是 2.1 主名（wb_write{action:"append"} 的 schema 只声明了它）。
-  // 两个都收：schema 声明的那个必须能跑通，否则"照 schema 调用必失败"。
+
   const body = String(markdown_text ?? markdown ?? '')
   if (!body.trim()) {
     throw wbError(CODES.INVALID_CONTENT, 'append 没有内容：要带 markdown（追加的正文）。', {
@@ -45,7 +43,6 @@ export function appendText(context, { sid = null, name = null, category = null, 
   const outline = outlineOf(text)
   if (!outline.ok) throw wbError(CODES.UNPARSABLE_TXT, `「${row.file}」解析失败，不能追加。`, { hint: '先修好第一行「# 条目名」。' })
 
-  // anchor 指向子条目时，追加到那个子条目的末尾；否则追加到顶层条目块末尾
   let target = outline.head
   if (anchor) {
     const child = outline.children.find((c) => c.title === String(anchor).trim())
@@ -56,7 +53,7 @@ export function appendText(context, { sid = null, name = null, category = null, 
   }
 
   const lines = text.split('\n')
-  const insertAt = target.endLine // 0-based 插入位置 = 目标块最后一行之后
+  const insertAt = target.endLine
   const addition = body.replace(/\r\n/g, '\n').split('\n')
   const nextText = [...lines.slice(0, insertAt), ...addition, ...lines.slice(insertAt)].join('\n')
 
@@ -75,7 +72,6 @@ export function appendText(context, { sid = null, name = null, category = null, 
   return { ...result, appendedAt: insertAt + 1, anchor: target.title }
 }
 
-/** 长文本切成若干片（按行，尽量不切断段落）。 */
 function suggestSplit(text, size) {
   const lines = String(text).split('\n')
   const points = []

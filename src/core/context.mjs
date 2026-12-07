@@ -4,6 +4,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { layoutPaths } from '../workspace-layout.mjs'
+import { layoutBase, groupDirsV2 } from '../workspace-layout-v2.mjs'
+import { emptyRegistry, ensureRegistry, registryFileOf, registryGet } from './groups-registry.mjs'
 import { openStoreCached } from '../store/index.mjs'
 import { resolveGroup, groupDirsOf, DEFAULT_GROUP } from './groups.mjs'
 import { readFeatures } from './features.mjs'
@@ -11,11 +13,38 @@ import { wbError, CODES } from './envelope.mjs'
 import { assertDataDirSafe } from './control-plane.mjs'
 
 /** 宿主可信的会话信息。工具侧来自 `exec.agent.session.header`（2.0 实测过）。 */
-export function sessionInfoOf(exec) {
+function sessionInfoOf(exec) {
   const header = exec?.agent?.session?.header ?? exec?.session?.header ?? null
   const id = header?.id ?? header?.sessionId ?? exec?.agent?.session?.id ?? null
   const cwd = header?.cwd ?? exec?.agent?.session?.cwd ?? null
   return { id: id ? String(id) : null, cwd: cwd ? String(cwd) : null }
+}
+
+/**
+ * 布局 v2 判定：
+ *   · `config.layout === 'v2'` 强制；
+ *   · `legacy`/`v1` 强制旧布局；
+ *   · auto：有 `大肥鱼工作室/.wb/layout.json` 就是 v2，否则旧布局（存量工作区不迁移不误读）。
+ */
+function isV2Layout(cwd, config = {}) {
+  if (config.layout === 'v2') return true
+  if (config.layout === 'legacy' || config.layout === 'v1') return false
+  try {
+    const studio = path.join(path.resolve(cwd), config.studioDir || '大肥鱼工作室')
+    if (fs.existsSync(path.join(studio, '.wb', 'layout.json'))) return true
+    // 旧布局的指纹：任一旧目录存在就按旧布局读，绝不误判成空工作区。
+    for (const legacy of ['创作台', '成品库', '设定条目', '工作区']) {
+      if (fs.existsSync(path.join(studio, legacy))) return false
+    }
+    // 空工作区：按 v2 初始化。
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function layoutModeOf(cwd, config = {}) {
+  return isV2Layout(cwd, config) ? 'v2' : 'legacy'
 }
 
 /**
@@ -25,6 +54,104 @@ export function createContext({ cwd, config = {}, subject = null, group = null, 
   if (!cwd) {
     throw wbError(CODES.WORKSPACE_UNRESOLVED, '拿不到会话工作区目录。', { hint: '先让会话在一个工作区里打开（面板顶部可切换）。' })
   }
+  if (isV2Layout(cwd, config)) {
+    return createContextV2({ cwd, config, subject, group, mode, now })
+  }
+  return createContextV1({ cwd, config, subject, group, mode, now })
+}
+
+/** 布局 v2：组优先、每组件一个库。 */
+function createContextV2({ cwd, config = {}, subject = null, group = null, mode = 'rw', now } = {}) {
+  const base = layoutBase({ cwd, repoDir: config.repoDir, studioDir: config.studioDir })
+  const registry =
+    mode === 'ro' && !fs.existsSync(registryFileOf(base))
+      ? emptyRegistry()
+      : ensureRegistry(base)
+
+  const explicit = group === null || group === undefined || String(group).trim() === '' ? null : String(group).trim()
+  const bound = subject?.boundGid ?? null
+  if (explicit && bound && explicit !== bound) {
+    throw wbError(CODES.GROUP_FORBIDDEN, `本会话绑定的是组 ${bound}，不能访问组 ${explicit}。`, {
+      hint: '换绑（面板「切换组」）或让另一个会话去处理那个组。',
+      data: { bound, target: explicit },
+    })
+  }
+  const gid = explicit ?? bound ?? '00'
+  const row = registryGet(registry, gid)
+  if (!row) {
+    throw wbError(CODES.GROUP_REQUIRED, `组 ${gid} 不在注册表里。`, {
+      hint: '在面板里选一个组（或建一个）；绑定是每个会话一次的动作。',
+      data: { options: Object.values(registry.groups) },
+    })
+  }
+  if (row.archivedAt) {
+    throw wbError(CODES.GROUP_FORBIDDEN, `组 ${gid} 已归档，不能再读写。`, {
+      hint: '换绑到一个没归档的组。',
+      data: { gid },
+    })
+  }
+
+  const dirs = groupDirsV2(base, row)
+  const storeExists = fs.existsSync(dirs.store)
+  const db = storeExists || mode === 'rw' ? openStoreCached({ file: dirs.store, now }) : null
+  if (db) {
+    try {
+      db.prepare('UPDATE groups SET dir = ?, name = ? WHERE gid = ?').run(row.dir, row.name, row.gid)
+    } catch {
+      /* 老库没有 groups 表时由 ensureSchema 负责 */
+    }
+  }
+
+  const { features, exists: featuresExists, broken: featuresBroken } = readFeatures(base.features)
+  const paths = {
+    ...base,
+    ...dirs,
+    // 兼容旧字段名
+    repoInbox: dirs.inbox,
+    linksDir: dirs.links,
+    workbench: dirs.studioRoot,
+    exportFiles: path.join(dirs.results, '导出文件'),
+    aiLibrary: path.join(dirs.results, '导出文件', 'AI文库'),
+    resultsBookHtml: path.join(dirs.results, '世界书.html'),
+    resultsBookJson: path.join(dirs.results, '世界书.json'),
+    resultsMindmapHtml: path.join(dirs.results, '世界书思维导图.html'),
+    resultsMindmapMd: path.join(dirs.results, '世界书思维导图.md'),
+    resultsMindmapJson: path.join(dirs.results, '世界书思维导图.json'),
+    resultsGraphHtml: path.join(dirs.results, '知识图谱.html'),
+    resultsEvolutionMd: path.join(dirs.results, '演变时间线.md'),
+    usage: path.join(base.cwd, '使用说明.md'),
+    features: base.features,
+    codebook: base.codebook,
+    layout: 'v2',
+  }
+
+  const context = {
+    cwd: base.cwd,
+    config,
+    paths,
+    dirs,
+    group: { gid: row.gid, name: row.name, dir: row.dir, row, autoBound: false },
+    groupId: row.gid,
+    sessionId: subject?.sessionId ?? null,
+    db,
+    storeExists,
+    features,
+    featuresExists,
+    featuresBroken,
+    mode,
+    now,
+    layout: 'v2',
+    groupWarnings() {
+      const warnings = []
+      if (featuresBroken) warnings.push({ code: 'FEATURES_BROKEN', message: 'features.json 解析失败，已按默认开关运行。' })
+      return warnings
+    },
+  }
+  return context
+}
+
+/** 旧布局（单库 + 根/子目录特判）。保留到迁移完成。 */
+function createContextV1({ cwd, config = {}, subject = null, group = null, mode = 'rw', now } = {}) {
   const paths = layoutPaths({ cwd, repoDir: config.repoDir, studioDir: config.studioDir })
   const storeExists = fs.existsSync(paths.store)
   const db = storeExists || mode === 'rw' ? openStoreCached({ file: paths.store, now }) : null
@@ -92,11 +219,11 @@ export function relPath(context, file) {
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-subject
 
 
-export const BINDINGS_FILE = 'bindings.json'
+const BINDINGS_FILE = 'bindings.json'
 
 const CACHE = new Map()
 
-export function bindingsFileOf(dataDir) {
+function bindingsFileOf(dataDir) {
   if (!dataDir) throw wbError(CODES.INTERNAL_ERROR, '缺少插件数据目录（ctx.dataDir）')
   return path.join(dataDir, BINDINGS_FILE)
 }
@@ -137,7 +264,7 @@ export function bindSession(dataDir, sessionId, gid) {
   return map[sessionId]
 }
 
-export function unbindSession(dataDir, sessionId) {
+function unbindSession(dataDir, sessionId) {
   const map = { ...loadRaw(dataDir) }
   delete map[sessionId]
   saveRaw(dataDir, map)

@@ -17,13 +17,21 @@ export const suite = {
   kind: 'new',
   batch: 'R5',
   async run(t) {
-    // ① 现场构建（构建器纯 fs，不 spawn，沙箱里也能跑）
-    const summary = buildDist({ quiet: true })
-    t.ok(summary.modules >= 40, `打包覆盖 ${summary.modules} 个模块`)
-    t.ok(summary.bytes > 100 * 1024, `产物 ${(summary.bytes / 1024).toFixed(0)} KB`)
-
+    /**
+     * ① 现场构建（构建器纯 fs，不 spawn，沙箱里也能跑）。
+     * 支持 `--no-build` / `WB_SKIP_BUILD=1`：只读安装的环境（用户机器上 dist 已就绪、
+     * 但包目录只读或不想每次跑测试都重写 600KB）跳过重建，直接验现成的 dist。
+     */
+    const skipBuild = process.argv.includes('--no-build') || process.env.WB_SKIP_BUILD === '1'
     const outFile = path.join(ROOT, 'dist', 'index.mjs')
-    t.eq(fs.existsSync(outFile), true, 'dist/index.mjs 已生成')
+    if (skipBuild) {
+      t.eq(fs.existsSync(outFile), true, '跳过构建：dist/index.mjs 已存在（--no-build）')
+    } else {
+      const summary = buildDist({ quiet: true })
+      t.ok(summary.modules >= 40, `打包覆盖 ${summary.modules} 个模块`)
+      t.ok(summary.bytes > 100 * 1024, `产物 ${(summary.bytes / 1024).toFixed(0)} KB`)
+      t.eq(fs.existsSync(outFile), true, 'dist/index.mjs 已生成')
+    }
     const text = fs.readFileSync(outFile, 'utf8')
     t.ok(!/^import\s+[\s\S]*?from\s+'\.\//m.test(text), '产物里没有残留的相对路径 import')
     t.includes(text, 'const __PLUGIN_URL', 'import.meta.url 已替换为 __PLUGIN_URL')

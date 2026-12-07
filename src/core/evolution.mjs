@@ -1,5 +1,7 @@
 // 演变时间线（施工 §9.8）：revisions + variants + source_events 三表。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-evolution
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -18,9 +20,6 @@ function stageOf(index, total) {
   return '扩充'
 }
 
-/**
- * @returns {{timeline: Array<{at, stage, source, text, confidence, rev?}>, basis}}
- */
 export function evolutionTimeline(context, { sid = null, name = null, category = null, subPath = null, all = false } = {}) {
   const db = context.db
   if (!db) throw wbError(CODES.NOT_FOUND, '还没有索引：先写一条条目（或跑一次对账）再来。')
@@ -38,10 +37,6 @@ export function evolutionTimeline(context, { sid = null, name = null, category =
   }
   if (entryKeys.length === 0) throw wbError(CODES.NOT_FOUND, '这些条目还没有 entry_key（不在索引里）。')
 
-  /**
-   * 事件归属（2026-11-27）：全库时间线（all:true）以前只有 at / source / text，
-   * 多个条目混在一起时分不清"这件事是谁的" —— 等于不能用。现在每条事件都带 entry。
-   */
   const entryOf = new Map()
   for (const row of rows) if (row.entry_key) entryOf.set(row.entry_key, { sid: row.sid, name: row.name })
 
@@ -82,7 +77,7 @@ export function evolutionTimeline(context, { sid = null, name = null, category =
 
   const exact = events.filter((event) => event.confidence === 'exact' && event.at)
   const inferred = events.filter((event) => event.confidence !== 'exact' && event.at)
-  // W-15：只有「精确时间戳与 mtime 推断都没有」才拒绝 —— 有 inferred 就出时间线并标明置信
+
   if (exact.length === 0 && inferred.length === 0) {
     throw wbError(CODES.NO_TIMESTAMP_SOURCE, '没有任何可用的精确时间戳，拒绝生成假时间线。', {
       hint: '三条出路：① 在「用户原文」行里加 @ts=2026-01-02（JS 会当成精确时间）；② 让这个条目再被写一次（台账会记 at）；③ 只导出「无时间戳的变化清单」（all:false + 不要求时间排序的做法见文档）。',
@@ -111,7 +106,6 @@ export function evolutionTimeline(context, { sid = null, name = null, category =
   }
 }
 
-/** W-08：某条目的修订清单（2.0 `history_of` 的入口）。 */
 export function revisionHistory(context, { sid = null, name = null, category = null, subPath = null, limit = 200 } = {}) {
   const db = context.db
   if (!db) throw wbError(CODES.NOT_FOUND, '还没有索引：先写一条条目（或跑一次对账）再来。')
@@ -135,7 +129,6 @@ export function revisionHistory(context, { sid = null, name = null, category = n
   }
 }
 
-/** W-08：某一版的 before/after 全文（2.0 `revision` 的入口）。 */
 export function revisionDetail(context, { sid = null, name = null, category = null, subPath = null, rev = null } = {}) {
   const db = context.db
   if (!db) throw wbError(CODES.NOT_FOUND, '还没有索引：先写一条条目（或跑一次对账）再来。')
@@ -164,7 +157,6 @@ export function revisionDetail(context, { sid = null, name = null, category = nu
   }
 }
 
-/** 写成一页 markdown（排序与切片全在这里做完）。 */
 export function exportEvolutionMarkdown(context, { out = null, ...rest } = {}) {
   const { timeline, basis } = evolutionTimeline(context, rest)
   const lines = ['# 演变时间线', '', `- 条目数：${basis.entries}`, `- 事件数：${timeline.length}（台账 ${basis.revisions} / 来源 ${basis.sourceEvents} / 变体 ${basis.variants}）`, '']

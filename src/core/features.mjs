@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { wbError, CODES } from './envelope.mjs'
 
-export const DEFAULT_FEATURES = Object.freeze({
+const DEFAULT_FEATURES = Object.freeze({
   // 基础功能：默认开
   read: true,
   search: true,

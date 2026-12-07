@@ -24,7 +24,13 @@ export const suite = {
     const client = read('client.js')
     t.eq(/run\('merge_docs'\)|produce\('merge_docs'\)|produce\('export_docs'\)/.test(client), false, 'C1 客户端不再发 2.0 的 merge_docs / export_docs')
     t.ok(client.includes("run('export', { kind: 'book'"), 'C1「刷新世界书」走 2.1 的 export(book)')
-    t.ok(client.includes("produce('export', { kind: 'mindmap'"), 'C1「重新生成思维导图」走 export(mindmap)')
+    /**
+     * 2026-12-04 用户裁决：产出区只留「世界书」的重生成按钮；思维导图 / 知识图谱两行
+     * 简化成「打开 + 一句说明」，面板里不再放重建入口（要重建就让 agent 跑 wb_export_*）。
+     * 这条把「别再悄悄把按钮加回去」钉住；真要加，先改这条断言并说清理由。
+     */
+    t.eq(client.includes("produce('export', { kind: 'mindmap'"), false, 'C1 产出区不再有「重新生成思维导图」按钮（2026-12-04 简化）')
+    t.eq(client.includes("produce('export', { kind: 'graph'"), false, 'C1 产出区不再有「重新生成知识图谱」按钮（2026-12-04 简化）')
 
     /* ── C2：GET 快照只读（只报漂移，不动库）─────────────────────────── */
     const exportSrc = read('src/core/export.mjs')

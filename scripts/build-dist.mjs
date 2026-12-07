@@ -109,6 +109,20 @@ export function buildDist({ quiet = false } = {}) {
       return ''
     })
     if (/^export\s+\*|^export\s*\{[^}]*\}\s*from/m.test(body)) throw new Error(`${rel}: 含 re-export，打包器不支持`)
+    /**
+     * 终检（2026-12-04）：包装器只吃「静态 ESM」。
+     *
+     * 上面几条替换都是**按行模式**匹配的：只要有一行没被匹配掉（import 行尾加注释、`export default`、
+     * 带注释的 import 子句、将来出现的 `export * as ns` 等），它就会原样落进包装函数体里，
+     * 变成**只有装包后才暴露的 SyntaxError** —— 这个坑不会在 `npm run build` 时报，只有 r5/用户现场能看到。
+     * 所以在这里直接失败：宁可构建红，不带病发布。
+     */
+    const leftover = /^\s*(import|export)\s[^\n]*$/m.exec(body)
+    if (leftover) {
+      throw new Error(
+        `${rel}: 有未处理的 ${leftover[1]} 行（打包器不支持这种形状，且会产出坏包）：${leftover[0].trim().slice(0, 120)}`,
+      )
+    }
 
     // 按模块重放"原 URL"（保留目录层级），见文件头注释
     body = body.replace(/import\.meta\.url/g, `__moduleUrl(${JSON.stringify(rel)})`)

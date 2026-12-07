@@ -1,6 +1,7 @@
 // panel-settings.mjs —— 由以下模块合并而成（2026-11-27 结构收敛）：
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-panel-settings
-
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import { fileURLToPath } from 'node:url'
 import { writeFeatures } from './core/features.mjs'
@@ -28,41 +29,24 @@ import { BEIJING_OFFSET_HOURS, DEFAULT_HOLIDAYS, DEFAULT_OFFPEAK_WINDOW, DEFAULT
 
 const SETTINGS_FILE = 'settings.json'
 
-/**
- * **基础设置，默认全开**（用户 2026-11-25 的裁决）。
- *
- * `peakWindows` / `holidays` 留空 = 用内置的北京时间表（不是"没有高峰"）。
- */
 const DEFAULT_PANEL_SETTINGS = Object.freeze({
   /* ── 面板行为 ── */
   /** 启用警告：高峰期提示 + 校验告警 + 升级提示 */
   warnings: true,
-  /**
-   * 生成工作日志（引用历史.md / 来源核对表.md / 任务书.md）
-   *
-   * ⚠️ **预留，未接线**（2026-11-27 核对全仓）：这个键存得下、也回得出去，但没有任何
-   * 消费者 —— 那三份文件是投料流水线（`confirmSelection` / `buildTask`）**无条件**写出的
-   * 审计与交付物，不是"可关的日志"；面板里也还没有一块「工作日志」渲染区可供它开关。
-   * 所以在接上之前，用户改它不会看到任何效果（不是 bug，是还没接）。
-   * 保留键本身仍有意义：2.0 的面板配置整份搬过来时，丢掉键等于把用户的设置清空。
-   */
+
   logs: true,
-  /**
-   * 成品生成后自动打开所在文件夹（2.0 是固定 3 秒后打开，这里做成可关）
-   *
-   * 消费者：`client.js` 的 `openFolderSoon()` —— 关掉时只提示"已生成"，不弹资源管理器。
-   */
+
   autoOpen: true,
-  /** 高峰窗口，形如 ['09:00-12:00', '14:00-18:00']；空数组 = 用内置表 */
+
   peakWindows: [],
-  /** 法定节假日（该日整天低价），形如 ['2026-01-01']；空数组 = 用内置表 */
+
   holidays: [],
 
   /* ── 世界书提示词（注入任务书；空 = 用默认提示词 + 契约） ── */
   prompt: '',
-  /** 用户保存的多份提示词：[{ id, name, text }]（2026-11-26：允许同时保存多份） */
+
   prompts: [],
-  /** 当前选中的那份（空 = 正在编辑"临时"内容，未归属任何保存项） */
+
   activePromptId: '',
   promptTags: [],
 
@@ -71,23 +55,23 @@ const DEFAULT_PANEL_SETTINGS = Object.freeze({
   /** 引用总闸：关掉后「引用原文 / 引用拓展」两个子项整体失效（子项各自的选择保留） */
   citeEnabled: true,
   useUserSource: true,
-  /** 引用 AI 拓展：要不要写「AI 补充：」 */
+
   useAiSupplement: true,
-  /** 先拆解再生成：两段式（先草稿再融合）还是直接成文 */
+
   twoPhase: true,
-  /** 链接拆解：true=识别到 AI 分享链接就自动拆成用户端/AI端；false=只本地保存 */
+
   splitLinks: true,
-  /** 生成思维导图（同时开 features.mindmap，否则 agent 调不到） */
+
   mindmap: false,
 
   /* ── 高级设置 ── */
   /** 生成知识图谱（同时开 features.graph） */
   graph: false,
-  /** 设定演变史（同时开 features.evolution） */
+
   evolution: false,
-  /** 精确性校验（同时开 features.validate） */
+
   strictValidate: false,
-  /** 放开限制：允许 agent 以任意形式操作工具与本地文件（风险项，勾选时面板会弹警告） */
+
   unrestricted: false,
 })
 
@@ -133,7 +117,6 @@ const VALIDATORS = {
   unrestricted: isBool,
 }
 
-/** 这四项语义开关同时也是"能力开关"：任务书写了，工具那边也得开着。 */
 const FEATURE_COUPLING = Object.freeze({
   mindmap: 'mindmap',
   graph: 'graph',
@@ -142,26 +125,15 @@ const FEATURE_COUPLING = Object.freeze({
   unrestricted: 'unrestricted',
 })
 
-/**
- * 面板设置**存哪**（2026-11-26 用户裁决：不再存进工作区）。
- *
- * 为什么改：设置是"这个面板怎么用"的偏好，不是"这本文书"的内容；放进工作区会带来
- * 两个真问题 —— ① 工作区还没建/指错目录时，改设置永远存不上（面板看起来"全无反应"）；
- * ② 换工作区就丢偏好，还得每个工作区各配一遍。
- *
- * 现在默认落在 <dataDir>/panel-settings.json（profile 级，一份）。旧的工作区
- * settings.json 会在第一次读取时**一次性搬过来**（见 adoptLegacySettings）。
- */
 let SETTINGS_STORE = null
 
-/** 由宿主在启动时指定落盘位置（dataDir）。传 null 回到"工作区里"的老行为（测试用）。 */
 function setSettingsStore(file) {
   SETTINGS_STORE = file || null
 }
 
 function settingsPath(paths) {
   if (SETTINGS_STORE) {
-    // C7（2026-12-03）：设置文件同样不能落在工作区 —— 里面有开关，还会联动写 features.json
+
     if (paths?.cwd) {
       assertDataDirSafe({ dataDir: path.dirname(SETTINGS_STORE), roots: [paths.cwd], label: '面板设置（panel-settings.json）' })
     }
@@ -170,30 +142,21 @@ function settingsPath(paths) {
   return path.join(paths.logs, SETTINGS_FILE)
 }
 
-/**
- * 把老位置（工作区/工作日志/settings.json）的设置**一次性搬到新位置**。
- * 只在"新位置还没有文件、老位置有"时发生；搬完保留老文件不动（不删用户东西）。
- */
 function adoptLegacySettings(paths) {
   if (!SETTINGS_STORE) return null
   try {
     if (fs.existsSync(SETTINGS_STORE)) return null
-    /**
-     * 老位置按优先级试三个：
-     *   1. 插件代码同层（上一版把配置写在这儿）；
-     *   2. 工作区/工作日志/settings.json（更早的做法）；
-     *   3. 都没有 → 不搬。
-     */
+
     const candidates = [
-      // ① 插件代码同层（上一版的落点）：本文件在 <插件>/src/panel/ 下，往上两级就是插件根
+
       path.join(path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url)))), SETTINGS_FILE),
-      // ② 工作区/工作日志/settings.json（更早的做法）
+
       paths?.logs ? path.join(paths.logs, SETTINGS_FILE) : null,
     ].filter(Boolean)
     const legacy = candidates.find((file) => fs.existsSync(file))
     if (!legacy) return null
     const text = fs.readFileSync(legacy, 'utf8')
-    JSON.parse(text) // 坏文件不搬
+    JSON.parse(text)
     fs.mkdirSync(path.dirname(SETTINGS_STORE), { recursive: true })
     const tmp = `${SETTINGS_STORE}.tmp-${process.pid}`
     fs.writeFileSync(tmp, text, 'utf8')
@@ -204,7 +167,6 @@ function adoptLegacySettings(paths) {
   }
 }
 
-/** 读设置：永远回字段齐全的对象（缺省即默认），坏文件当默认。 */
 function loadPanelSettings(paths) {
   adoptLegacySettings(paths)
   const base = { ...DEFAULT_PANEL_SETTINGS }
@@ -221,11 +183,6 @@ function loadPanelSettings(paths) {
   return { settings: base, exists: true, broken: false }
 }
 
-/**
- * 写设置（整包 patch）：只收认识的键与合法类型，不合法的进 `rejected`。
- *
- * 回执照实分三份（面板据此显示"改了哪些 / 哪些没生效"），不合并成一句"已保存"。
- */
 function savePanelSettings(paths, patch = {}) {
   const before = loadPanelSettings(paths).settings
   const next = { ...before }
@@ -254,10 +211,6 @@ function savePanelSettings(paths, patch = {}) {
   return { settings: next, changed, rejected, features, file }
 }
 
-/**
- * 面板判时段用的窗口表：设置的覆盖优先，留空回落内置表。
- * @returns {{peakWindows: Array<[number,number]>, holidays: string[], fromSettings: boolean}}
- */
 function effectiveWindows(settings) {
   const fromSettings = Array.isArray(settings?.peakWindows) && settings.peakWindows.length > 0
   const peakWindows = fromSettings ? parseWindows(settings.peakWindows, DEFAULT_PEAK_WINDOWS) : DEFAULT_PEAK_WINDOWS
@@ -280,12 +233,6 @@ const DEFAULT_TASK_PROMPT = [
   '按任务书的流程与口径执行；实在无法如实处理就停下说明原因，不要改写用户原文。',
 ].join('\n')
 
-/**
- * 「诚实与工具纪律」——任务书里的一节，**不**进用户复制的那段指令。
- *
- * 为什么分开：用户要复制到对话里的那段执行指令必须清爽（能被一眼看懂、能念出来）；
- * 这些是插件侧的硬约束，属于任务书（工作区里的文件），agent 照着敲就行，用户不需要记住。
- */
 function honestyContract() {
   return [
     '**改写或省略必须可见**：删/改了原文就在条目里加一行 `未收录：…`，写清删了什么。回执与 `wb_validate` 会按被引用区间的数值 / 引语 / 感官词核对（`FIDELITY_GAP`、`NO_OMISSION_NOTE`）；强制档下覆盖率低于 60% 又不申报，`wb_write` 直接拒写（`FIDELITY_LOSS`）。',
@@ -295,10 +242,6 @@ function honestyContract() {
   ]
 }
 
-/**
- * 四个快速选项：点一下就把对应那句话并进提示词（可叠加）。
- * key 会存进 settings.promptTags，任务书里按选中的顺序展开成句子。
- */
 const PROMPT_TAGS = Object.freeze({
   detail: { label: '强调详细', text: '尽量写细：机制怎么运转、触发条件、代价与例外都要交代，宁可长一点。' },
   relation: { label: '强调关系', text: '多写条目之间的关系（从属、因果、对立、同源），让人能在设定之间走动。' },
@@ -308,7 +251,6 @@ const PROMPT_TAGS = Object.freeze({
 
 const PROMPT_TAG_ORDER = Object.freeze(Object.keys(PROMPT_TAGS))
 
-/** 面板要的"提示词库"：默认值与四个选项的文案都从这里取。 */
 function promptLibrary() {
   return {
     defaultPrompt: DEFAULT_TASK_PROMPT,
@@ -316,11 +258,6 @@ function promptLibrary() {
   }
 }
 
-/**
- * 合成最终注入的提示词：
- *   用户文本（可空）+ 选中的四个句子里**用户文本没写过**的那些。
- * 两条都空 → 回默认提示词。
- */
 function composePrompt({ prompt = '', promptTags = [] } = {}) {
   const user = String(prompt ?? '').trim()
   const tags = Array.isArray(promptTags) ? promptTags.filter((key) => PROMPT_TAGS[key]) : []
@@ -329,10 +266,9 @@ function composePrompt({ prompt = '', promptTags = [] } = {}) {
   return { text: [user, ...lines].filter(Boolean).join('\n'), source: user === '' ? 'tags' : 'user' }
 }
 
-/** 任务书里那段「本次口径」：七个语义开关 → 一句句能照做的事。 */
 function settingsContract(settings = {}) {
   const lines = []
-  // 引用总闸关掉 → 两条引用要求一起失效（子项各自的开关保留，重新打开即恢复）
+
   const citing = settings.citeEnabled !== false
   lines.push(
     !citing || settings.useUserSource === false
@@ -378,14 +314,9 @@ function settingsContract(settings = {}) {
 
 /** 台账文件名（机器可读）。 */
 const HISTORY_FILE = '引用历史.json'
-/** 台账文件名（人/agent 可读）。 */
+
 const HISTORY_MD_FILE = '引用历史.md'
 
-/**
- * 读取台账；缺失或损坏时返回空台账（不抛错，保证面板可用）。
- *
- * @param {string} file 台账文件的**绝对路径**（如 `<cwd>/大肥鱼工作室/工作区/工作日志/引用历史.json`）
- */
 function loadHistory(file) {
   if (!file || !fs.existsSync(file)) return { version: 1, updatedAt: null, entries: [] }
   try {
@@ -397,25 +328,17 @@ function loadHistory(file) {
       entries: Array.isArray(parsed.entries) ? parsed.entries : [],
     }
   } catch {
-    // 损坏就当作全新台账：备份一份便于排障
+
     try {
-      // 只备份**文件**：传错成目录时不能把它 rename 走
+
       if (fs.statSync(file).isFile()) fs.renameSync(file, `${file}.bad`)
     } catch {
-      /* 备份失败不影响主流程 */
+
     }
     return { version: 1, updatedAt: null, entries: [] }
   }
 }
 
-/**
- * 写台账（原子写：tmp + rename）。**一律写进 `大肥鱼工作室/工作区/工作日志/`**，
- * 但路径由调用方给足——这里是「文件落在哪」，不是「状态目录怎么找」。
- *
- * @param {string} file 台账文件的**绝对路径**
- * @param {object} history 台账对象
- * @returns {{path: string, history: object}}
- */
 function saveHistory(file, history) {
   if (!file) throw new Error('saveHistory 需要台账文件的绝对路径（2.1 不再接收 outDir 目录）')
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -426,29 +349,10 @@ function saveHistory(file, history) {
   return { path: file, history: next }
 }
 
-/**
- * 条目的稳定身份：文件用绝对路径，链接用 URL 本身。
- *  导出是给 Host 侧复用的：面板要在清单里逐条标「已有 / 新增」，
- *  比对口径必须与这里**完全一致**，不能在别处重写一份。
- *
- * 但**绝对路径不是可靠身份**：用户把 `资料/` 改成 `大肥鱼仓库/`（本插件自己的「归位」
- * 就会这么干）之后，所有历史 key 立刻失效。所以真实匹配走 `findHistoryMatch()`
- * 的三级兜底（key → 内容指纹 → 文件名），`keyOf` 只负责第一级。
- */
 function keyOf(item) {
   return item.kind === 'url' ? `url:${item.url}` : `file:${path.resolve(item.path ?? item.label)}`
 }
 
-/**
- * 在台账里找这个来源的历史记录。三级匹配，从最可靠到最宽松：
- *   1. `key` —— 同一路径（也是唯一能用 `keyOf` 复算的一级）；
- *   2. `fingerprint` —— **路径变了、内容没变**（改名 / 移动 / 归位迁移）；
- *   3. `label` —— 同名同类型（链接或文件名），兜底认亲。
- *
- * 第 2 级是这条链路的重点：没有它，一次「检查工作区」就把全部历史引用变成「新增」。
- *
- * @returns {{entry: object|null, by: 'key'|'fingerprint'|'label'|null}}
- */
 function findHistoryMatch(history, item) {
   const entries = history?.entries ?? []
   const key = keyOf(item)
@@ -469,11 +373,6 @@ function findHistoryMatch(history, item) {
   return { entry: null, by: null }
 }
 
-/**
- * 对比当前勾选与台账，标出历史/新增。
- * @param {{ entries: Array<{id:string,kind:string,label:string,path?:string,url?:string}> }} inventory
- * @param {{ entries: Array<{key:string, label:string, kind:string, firstSeenAt:string, lastSeenAt:string, times:number}> }} history
- */
 function classifySelection(inventory, history) {
   const selected = (inventory?.entries ?? []).filter((e) => e.checked === true || e.selected === true)
 
@@ -488,11 +387,11 @@ function classifySelection(inventory, history) {
       path: e.path ?? null,
       url: e.url ?? null,
       fingerprint: e.fingerprint ?? null,
-      /** 历史引用 = 台账里已有；新增引用 = 第一次出现 */
+
       status: previous ? 'history' : 'new',
-      /** 靠哪一级认出来的：key（同路径）/ fingerprint（改了名）/ label（同名兜底） */
+
       matchedBy: by,
-      /** 路径变了但内容一致 → 疑似改名，值得提示用户 */
+
       renamed: by === 'fingerprint' && previous?.path && e.path && previous.path !== e.path ? { from: previous.path, to: e.path } : null,
       firstSeenAt: previous?.firstSeenAt ?? null,
       lastSeenAt: previous?.lastSeenAt ?? null,
@@ -516,21 +415,10 @@ function classifySelection(inventory, history) {
   }
 }
 
-/**
- * 把本次勾选合并进台账（含时间戳与累计次数）。
- *
- * 关键：**匹配走 `findHistoryMatch` 的三级兜底**，所以文件改了名/被移动之后，
- * 累计次数与首次引用时间都能**接着算**，而不是从零开始。
- * 记下 `fingerprint`，供下一次改名时继续认亲。
- *
- * @param {{ entries: Array }} history
- * @param {ReturnType<typeof classifySelection>} classified
- */
 function mergeIntoHistory(history, classified) {
   const now = new Date().toISOString()
   const byKey = new Map((history.entries ?? []).map((e) => [e.key, { ...e }]))
 
-  // 先按「旧 key → 新 key」把改名前的记录合并掉，避免留一条孤儿
   for (const item of classified.items) {
     if (!item.renamed) continue
     const oldKey = `file:${item.renamed.from}`
@@ -549,12 +437,12 @@ function mergeIntoHistory(history, classified) {
       label: item.label,
       path: item.path,
       url: item.url,
-      /** 路径无关的身份：下一次改名靠它认亲 */
+
       fingerprint: item.fingerprint ?? previous?.fingerprint ?? null,
       firstSeenAt: previous?.firstSeenAt ?? now,
       lastSeenAt: now,
       times: (previous?.times ?? 0) + 1,
-      /** 若这次是靠指纹认出来的，留一条痕迹便于事后核对 */
+
       ...(item.renamed ? { renamedFrom: item.renamed.from, renamedAt: now } : {}),
     })
   }
@@ -564,7 +452,6 @@ function mergeIntoHistory(history, classified) {
   }
 }
 
-/** 渲染给 agent 读的 `引用历史.md`。 */
 function renderHistoryMarkdown({ classified, history, title = '世界书助手' }) {
   const lines = [
     `# ${title} · 引用历史`,
@@ -596,8 +483,6 @@ function renderHistoryMarkdown({ classified, history, title = '世界书助手' 
   section('新增引用（本次第一次出现）', classified.fresh)
   section('历史引用（以前已经用过）', classified.historical)
 
-  // 改名/移动过的来源：内容没变，只是换了位置。**必须写出来**——
-  // 否则 agent 会以为是新料，或者把同一份东西当成两份引用。
   const renamed = classified.renamed ?? []
   if (renamed.length > 0) {
     lines.push(`## 改名 / 移动过的来源（${renamed.length}）`, '')
@@ -646,30 +531,24 @@ function renderHistoryMarkdown({ classified, history, title = '世界书助手' 
 
 /** 仓库目录名：定位符里的相对路径通常以它开头。 */
 const REPO_SEGMENT = '大肥鱼仓库'
-/** 工作室目录名：`docsDir` 一定落在它下面。 */
+
 const STUDIO_SEGMENT = '大肥鱼工作室'
 
-/** 归一化后的路径身份：绝对路径、正斜杠、小写（Windows 大小写不敏感）。 */
 function normKey(p) {
   return path.resolve(String(p ?? '')).replace(/\\/g, '/').toLowerCase()
 }
 
-/**
- * 在某个路径的**祖先**里找一个固定名字的目录，返回它的**父目录**（即工作区根）。
- * 找不到返回 null。
- */
 function workspaceRootOf(target, segment) {
   const segs = path.resolve(String(target ?? '')).replace(/\\/g, '/').split('/')
   for (let i = segs.length - 1; i >= 0; i -= 1) {
     if (segs[i] !== segment) continue
     const parent = segs.slice(0, i).join('/')
-    if (parent === '' || /^[A-Za-z]:$/.test(parent)) return null // 根目录：没有「工作区」可言
+    if (parent === '' || /^[A-Za-z]:$/.test(parent)) return null
     return path.resolve(parent)
   }
   return null
 }
 
-/** 递归列出目录下所有 `.txt`（跳过点文件与 Office 锁文件）。 */
 function listTxt(dir) {
   const out = []
   const walk = (current) => {
@@ -693,7 +572,6 @@ function listTxt(dir) {
   return out.sort()
 }
 
-/** 一条定位符 → 可能对应的绝对路径 key（按可信度排）。 */
 function candidateKeys(baseDir, locatorPath) {
   const raw = String(locatorPath ?? '')
     .trim()
@@ -701,25 +579,11 @@ function candidateKeys(baseDir, locatorPath) {
   if (raw === '') return []
   if (path.isAbsolute(raw)) return [normKey(raw)]
   const keys = [normKey(path.resolve(baseDir, raw))]
-  // 写法省略仓库名的（`投递/稿子.txt`）再按仓库根试一次；只在目标是已知语料文件时才算命中
+
   if (!raw.startsWith(`${REPO_SEGMENT}/`)) keys.push(normKey(path.resolve(baseDir, REPO_SEGMENT, raw)))
   return keys
 }
 
-/**
- * 数「这些语料文件被 `docsDir` 下的设定条目引用了多少篇」。
- *
- * @param {{docsDir: string, files: string[], cwd?: string}} args
- *   docsDir = 设定条目目录（绝对路径）；files = 语料文件的绝对路径数组；
- *   cwd = 可选，工作区根（定位符相对路径的基准）。省略时按模块头注释的顺序推断。
- * @returns {{byPath: Map<string, {entries: number, locators: number}>, scanned: number, warnings: string[]}}
- *   byPath 的 key = 归一化后的**绝对路径小写**（正斜杠），例如
- *   `d:/ws/大肥鱼仓库/投递/稿子.txt`。`entries` = 命中的条目文件数（同一篇里出现两次只算 1），
- *   `locators` = 命中次数。传进来的每个文件都会有一条（没被引用就是 0）——
- *   这样面板拿 `byPath.get(key)` 永远拿得到数，不用区分「没这个词」和「0 次」。
- *   `scanned` = **解析成功并参与统计**的条目文档数（UNPARSABLE 的不算）；`warnings` 永远有这几类：
- *   目录缺失、条目读不出来 / UNPARSABLE、拿不到基准目录 —— 都是**非致命**的，计数照常返回。
- */
 function countEntryRefs({ docsDir, files, cwd } = {}) {
   const warnings = []
   const targetFiles = (Array.isArray(files) ? files : []).filter(Boolean)
@@ -774,12 +638,11 @@ function countEntryRefs({ docsDir, files, cwd } = {}) {
     }
     result.scanned += 1
 
-    // 先按「这一篇命中了几次」聚合：同一篇里出现两次，entries 仍只算 1 篇
     const hits = new Map()
     for (const block of [body.head, ...(body.head.children ?? [])]) {
       for (const rawLine of String(block.sourceBlock ?? '').split(/\r?\n/)) {
         const line = rawLine.trim()
-        if (line === '' || /^>\s?/.test(line)) continue // `> ` 是引用原文，不是定位符
+        if (line === '' || /^>\s?/.test(line)) continue
         if (!looksLikeLocator(line)) continue
         let locator
         try {
@@ -787,7 +650,7 @@ function countEntryRefs({ docsDir, files, cwd } = {}) {
         } catch {
           continue
         }
-        if (!locator?.ok || !locator.path) continue // 链接不算「语料文件被引用」
+        if (!locator?.ok || !locator.path) continue
         if (!baseDir) continue
         const key = candidateKeys(baseDir, locator.path).find((k) => byPath.has(k))
         if (!key) continue
@@ -827,7 +690,6 @@ const DRAFT_ADVICE_LABEL = Object.freeze({
 
 const DRAFT_RE = /\.(txt|md|markdown)$/i
 
-/** 实体名：正文首行 `# 标题` 优先，否则退回去掉扩展名的文件名。 */
 function entityOf(fileName, text) {
   const first = String(text ?? '')
     .split(/\r?\n/)
@@ -837,10 +699,6 @@ function entityOf(fileName, text) {
   return fileName.replace(DRAFT_RE, '')
 }
 
-/**
- * 扫 `草稿/`（只看顶层；`.已删/`/`拒收/`/`截断/` 这些子目录是证据，不参与分批）。
- * @returns {{generatedAt, dir, total, totalBytes, totalTokens, advice, adviceLabel, oversized, files, entities, warnings}}
- */
 function scanDrafts(context) {
   const dir = context?.paths?.tempDocs ?? null
   const warnings = []
@@ -911,7 +769,6 @@ function scanDrafts(context) {
   return ledger
 }
 
-/** 一行摘要（写进任务书用）。没有草稿时返回空串。 */
 function draftAdviceLine(ledger) {
   if (!ledger || ledger.total === 0) return ''
   const parts = [
@@ -940,27 +797,16 @@ function draftAdviceLine(ledger) {
 
 /** 疑似角色 */
 const SUSPECT = Object.freeze({
-  USER_MATERIAL: 'user-material', // 用户手写/提供的资料 → 基准层
-  ASSISTANT_RESTATE: 'assistant-restate', // AI 扩写/整理 → 基准候选层
-  CONVERSATION: 'conversation', // 已是对话记录 → 走对话分离
-  REFERENCE_PRODUCT: 'reference-product', // 疑似历史产物（如已生成的世界观网页）
+  USER_MATERIAL: 'user-material',
+  ASSISTANT_RESTATE: 'assistant-restate',
+  CONVERSATION: 'conversation',
+  REFERENCE_PRODUCT: 'reference-product',
   UNKNOWN: 'unknown',
 })
 
 const TEXT_EXT = new Set(['.txt', '.md', '.markdown', '.html', '.htm', '.log'])
 const SESSION_EXT = new Set(['.zstd', '.jsonl'])
 
-/**
- * 内容指纹：**与路径无关的身份**。
- *
- * 为什么需要它：引用台账原先只用绝对路径做 key。用户一旦把资料改名或移动
- * （本插件的「归位」自己就会把 `资料/` 改名成 `大肥鱼仓库/`），
- * 所有历史 key 立刻失效，面板会把老材料全标成「新增引用」，累计次数也断档。
- * 有了指纹，路径变了而内容没变的东西仍然认得出是同一个人。
- *
- * 大文件只取前 `FINGERPRINT_LIMIT` 字节再拼上文件大小 ——
- * 台账不是做完整性校验，够用来认「这是同一份东西」即可，不能为了它把 2MB 的文件整个读进内存。
- */
 const FINGERPRINT_LIMIT = 64 * 1024 * 1024
 
 function fingerprintOf(filePath) {
@@ -987,7 +833,6 @@ function fingerprintOf(filePath) {
   }
 }
 
-/** 采集一个候选文件的画像 */
 function profileFile(filePath) {
   const abs = path.resolve(filePath)
   const stat = fs.statSync(abs)
@@ -1000,7 +845,7 @@ function profileFile(filePath) {
     path: abs,
     name,
     bytes: stat.size,
-    /** 路径无关的身份，供引用台账在改名/移动后仍能认出同一个来源 */
+
     fingerprint: fingerprintOf(abs),
     ext,
     lines: null,
@@ -1081,7 +926,6 @@ function profileFile(filePath) {
   const mode = detectMode(body)
   base.mode = mode
 
-  // 判据一：角色标记（确定性）
   if (mode === 'marked') {
     base.suspected = SUSPECT.CONVERSATION
     base.confidence = 'high'
@@ -1089,16 +933,6 @@ function profileFile(filePath) {
     return base
   }
 
-  /**
-   * 判据一之二：**本插件自己的分享拆解产物**（2026-11-27 修）。
-   *
-   * 拆解器会把每一轮写成 `## #turn N [用户]` / `[AI]`，并在首行写
-   * `# 分享链接（用户轮）` / `# 分享链接附件（AI 正文与推理）`。
-   * 这些结构是**我们生成的**，不是"AI 写作风格"——旧判据三只看 Markdown 密度，
-   * 于是把用户轮文件（15 个标题、0 个列表，密度 3.7）判成了 assistant-restate（AI 侧），
-   * 用户确认后导出被权威性门禁挡住（真机上就是这么暴露的）。
-   * 现在先认这两个标记，命中即 high 置信度返回，不再走密度推断。
-   */
   if (/^#\s*分享链接（用户轮）/m.test(body) || /^##\s*#turn\s+\d+\s*\[用户\]/m.test(body)) {
     base.suspected = SUSPECT.USER_MATERIAL
     base.confidence = 'high'
@@ -1112,15 +946,12 @@ function profileFile(filePath) {
     return base
   }
 
-  // 判据二：命名约定（待用户确认）
   if (/-附件(\.|$)/.test(name)) {
     base.suspected = SUSPECT.ASSISTANT_RESTATE
     base.confidence = 'medium'
     reasons.push('文件名以「-附件」结尾，按命名约定疑似 AI 扩写产物')
   }
 
-  // 判据三：Markdown 结构密度（AI 生成文本的弱特征）。
-  // 阈值从 3 提到 8：3/100 行几乎等于"正常分段的文章"，旧阈值把大量人工素材判成了 AI。
   const mdHeadings = (body.match(/^#{1,6}\s+\S/gm) ?? []).length
   const mdBullets = (body.match(/^\s*[-*]\s+\S/gm) ?? []).length
   const lineCount = base.lines || 1
@@ -1135,7 +966,6 @@ function profileFile(filePath) {
     }
   }
 
-  // 判据四：口语化/第一人称特征（用户手写素材的典型特征）
   const proseSignals = ['我们', '你可以', '如果', '是否', '那么', '比如说', '例如我', '我想']
   const proseHits = proseSignals.reduce((n, s) => n + countOccurrences(body.slice(0, 8000), s), 0)
   if (proseHits >= 5 && mdDensity <= 3) {
@@ -1166,7 +996,6 @@ function countOccurrences(haystack, needle) {
   return n
 }
 
-/** 采集清单：把候选来源逐个画像（目录自动展开成它下一层的文件） */
 function inventorize(paths) {
   const files = paths.flatMap((p) => {
     const abs = path.resolve(p)
@@ -1177,7 +1006,6 @@ function inventorize(paths) {
   return files.map(profileFile)
 }
 
-/** 渲染成 markdown 表，便于人核对与批注 */
 function renderInventoryMarkdown(items, { title = '采集清单' } = {}) {
   const lines = [`# ${title}`, '', '> 结论均为**疑似**，请核对「疑似角色」列后再决定是否入库。', '']
   lines.push('| # | 文件 | 大小 | 行数 | 字符 | 形态 | 疑似角色 | 置信度 | 判据 |')
@@ -1196,7 +1024,5 @@ function renderInventoryMarkdown(items, { title = '采集清单' } = {}) {
   return lines.join('\n')
 }
 
-
 export { BEIJING_OFFSET_HOURS, DEFAULT_HOLIDAYS, DEFAULT_OFFPEAK_WINDOW, DEFAULT_PANEL_SETTINGS, DEFAULT_PEAK_WINDOWS, DEFAULT_TASK_PROMPT, DRAFT_ADVICE_LABEL, DRAFT_LEDGER_FILE, FEATURE_COUPLING, HISTORY_FILE, HISTORY_MD_FILE, OVERSIZE_BYTES, PROMPT_TAGS, PROMPT_TAG_ORDER, SETTINGS_FILE, SUSPECT, TWO_PHASE_STRONG_TOKENS, TWO_PHASE_SUGGEST_TOKENS, assertConsistent, classifySelection, composePrompt, countEntryRefs, describeOffpeakAt, draftAdviceLine, effectiveWindows, findHistoryMatch, fingerprintOf, formatDuration, honestyContract, inventorize, isPeak, keyOf, loadHistory, loadPanelSettings, mergeIntoHistory, nextOffpeakStart, nextPeakChangeAt, offpeakCountdown, offpeakStatus, parseHolidays, parseWindows, profileFile, promptLibrary, renderHistoryMarkdown, renderInventoryMarkdown, saveHistory, savePanelSettings, scanDrafts, setSettingsStore, settingsContract, settingsPath, statusForPanel, toBeijing }
-
 

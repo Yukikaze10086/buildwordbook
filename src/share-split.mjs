@@ -8,8 +8,8 @@ import { SOURCE_ROLES } from './source-roles.mjs'
 import { REPO_DIR_NAME, REPO_LINKS_DIR_NAME } from './workspace-layout.mjs'
 
 /** 拆出来的两个文件登记进来源清单时用的角色。 */
-export const SHARE_ROLE_USER = 'user-material'
-export const SHARE_ROLE_AI = 'assistant-output'
+const SHARE_ROLE_USER = 'user-material'
+const SHARE_ROLE_AI = 'assistant-output'
 
 /** 分享页标题为占位值时不拿它当文件名（分享适配器的已知告警）。 */
 const PLACEHOLDER_TITLES = new Set(['shared conversation', 'shared chat', 'deepseek', ''])
@@ -59,7 +59,7 @@ export const SHARE_URL_RE = /chat\.deepseek\.com\/share\//
 /* ---------------------------------- 命名 ---------------------------------- */
 
 /** 分享链接里可安全当文件名的字符集之外一律换成 `-`。 */
-export function safeName(text) {
+function safeName(text) {
   return String(text ?? '')
     .replace(/[\\/:*?"<>|\r\n\t]+/g, '-')
     .replace(/\s+/g, ' ')
@@ -69,7 +69,7 @@ export function safeName(text) {
 }
 
 /** 文件名前缀：显式指定 > 真标题 > shareId（占位标题不配当文件名）。 */
-export function shareName({ shareId, title, override }) {
+function shareName({ shareId, title, override }) {
   const forced = safeName(override)
   if (forced) return forced
   const t = String(title ?? '').trim()
@@ -87,7 +87,7 @@ function sortKey(a, b) {
 }
 
 /** 扫描路径：直接吃 adapter 的会话消息。 */
-export function collectFromMessages(messages = []) {
+function collectFromMessages(messages = []) {
   const user = []
   const ai = []
   let skipped = 0
@@ -177,7 +177,7 @@ function renderDoc({ title, metaLines, indexNote, blocks, markerOf }) {
  * 组装一个链接的两份文本。
  * @returns {{name: string, user: {text,count,chars,tokens}, ai: {text,count,chars,tokens}}}
  */
-export function buildShareDocs({ shareId, url, items, sourceLabel, name: nameOverride, title, stamp }) {
+function buildShareDocs({ shareId, url, items, sourceLabel, name: nameOverride, title, stamp }) {
   const { user, ai, skipped = 0 } = items
   const name = shareName({ shareId, title, override: nameOverride })
   const relBase = `${REPO_DIR_NAME}/${REPO_LINKS_DIR_NAME}/${name}`
@@ -227,7 +227,7 @@ export function buildShareDocs({ shareId, url, items, sourceLabel, name: nameOve
 /* ---------------------------------- 落盘 ---------------------------------- */
 
 /** 冲突时保留用户已有文件？默认覆盖（这两个文件是脚本产物，可重生成）。 */
-export function writeShareDocs({ outDir, name, docs }) {
+function writeShareDocs({ outDir, name, docs }) {
   fs.mkdirSync(outDir, { recursive: true })
   const out = []
   for (const [kind, doc, suffix] of [
@@ -293,7 +293,7 @@ function normPathKey(p) {
 }
 
 /** 组装两个文件对应的清单条目（角色已定，其余客观信息来自实际写出的文件）。 */
-export function shareSourceEntries({ written, docs, url }) {
+function shareSourceEntries({ written, docs, url }) {
   const byKind = new Map(written.map((w) => [w.path.endsWith('-附件.txt') ? 'ai' : 'user', w]))
   const out = []
   const userFile = byKind.get('user')

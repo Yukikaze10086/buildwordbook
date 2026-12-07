@@ -1,5 +1,7 @@
 // 草稿流转（`wb_draft_write` / `wb_draft_read`）：工作流 B 的"细碎临时文件"。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-drafts
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -12,10 +14,10 @@ const DRAFT_DIR = '拆解'
 const MAX_DRAFT_BYTES = 512 * 1024
 
 function draftRoot(context) {
-  return path.join(context.dirs.tempDocs, DRAFT_DIR, context.group.dir || '')
+  const sub = context.layout === 'v2' ? '' : context.group.dir || ''
+  return path.join(context.dirs.tempDocs, DRAFT_DIR, sub)
 }
 
-/** 把用户给的名字变成一个安全的 .md 文件名（拒绝越界、拒绝奇怪后缀）。 */
 function safeDraftName(raw) {
   const text = String(raw ?? '').trim()
   if (!text) throw wbError(CODES.INVALID_CONTENT, '草稿要带 name。', { hint: '例如 {"name":"示例稿-人物"}' })
@@ -29,10 +31,6 @@ function safeDraftName(raw) {
   return base.toLowerCase().endsWith('.md') ? base : `${base}.md`
 }
 
-/**
- * 写一份草稿。
- * `mode: 'create'`（默认，已存在就报错）/ `'append'`（续写）/ `'replace'`（整篇覆盖）。
- */
 export function draftWrite(context, { name = null, text = '', mode = 'create', reason = '' } = {}) {
   const content = String(text ?? '')
   if (!content.trim()) throw wbError(CODES.INVALID_CONTENT, '草稿内容不能为空。')
@@ -57,9 +55,6 @@ export function draftWrite(context, { name = null, text = '', mode = 'create', r
   if (mode === 'append' && existed) fs.appendFileSync(abs, `\n${content}`, 'utf8')
   else fs.writeFileSync(abs, content, 'utf8')
 
-  // ── 台账：这份草稿覆盖了哪些来源区间 ─────────────────────────
-  // 写条目时的两段式闸门（core/two-phase.mjs）就靠这份台账对账：
-  // 条目声明「用户原文：路径#行区间」，必须能追到覆盖同段区间的草稿。
   const spans = extractSpans(fs.readFileSync(abs, 'utf8'), { mode: 'draft' })
   recordDraft(context, { name: path.basename(fileName, '.md'), file: relPath(context, abs), chars: bytes, spans })
 
@@ -73,19 +68,14 @@ export function draftWrite(context, { name = null, text = '', mode = 'create', r
     reason: String(reason ?? '') || null,
     next:
       spans.length === 0
-        ? '草稿里没认出「来源路径#行区间」。写条目时这段来源会被判成"没拆过"而拒写——补上形如 大肥鱼仓库/投递/xxx.txt#12-40 的行。'
+        ? '草稿里没认出「来源路径#行区间」。写条目时这段来源会被判成"没拆过"而拒写——补上形如 大肥鱼仓库/<组>/投递/xxx.txt#12-40 的行。'
         : `覆盖 ${spans.length} 段来源；聚合阶段用 wb_draft_read{entity:"…"} 只读该实体碎片。`,
   }
 }
 
-/** 读草稿：不带 name = 列目录；带 name = 读那一份（超长给 nextRange）。 */
 export function draftRead(context, { name = null, entity = null, maxChars = 6000, range = null } = {}) {
   const root = draftRoot(context)
 
-  /**
-   * 按实体取碎片：聚合阶段**只面对单一实体的草稿**，不重喂整份语料。
-   * 这是两段式省钱的那一半——拆解时把语料嚼碎，聚合时按实体取。
-   */
   if (entity && !name) {
     const keyword = String(entity).trim()
     if (!keyword) throw wbError(CODES.INVALID_CONTENT, 'entity 不能为空。')

@@ -1,7 +1,100 @@
 # 变更记录
 
-## 2.1.1（未发布）
+## 2.1.0（未发布，版本号锁死）
 
+### 2026-12-07 · 布局 v2 路径模型（L1，未接线）
+
+- 新增 `src/workspace-layout-v2.mjs`：**组优先**——`大肥鱼仓库/<组>/{投递,分享链接}`、
+  `大肥鱼工作室/<组>/{设定,设定.db,成品,工作区}`；默认组也建文件夹（`未分组`），
+  没有 `dir === ''` 特判；全局状态收进 `大肥鱼工作室/.wb/`；`未分组/投递/分享链接/设定/成品/工作区/.wb`
+  为保留名。
+- 新增 `src/core/groups-registry.mjs`：`.wb/groups.json` 组注册表（默认组 seed、建组/改名/归档、
+  保留名与 `..` 校验、原子写）；解决"每组分库后没有中央 groups 表"的先后问题。
+- 新增 `r38`（30 断言）、`r39`（16 断言）、`r40`（13 断言）：默认组/新组路径、任务书/回收站/草稿位置、保留名、
+  `..` 拒绝、空工作区建目录、注册表读写/建组/改名/归档、**context v2 接线**（默认组库/路径）。
+- **部分接线**：`context` 已支持 `layout: 'v2'`（`.wb/layout.json` 存在或显式指定）；`wb_groups` 的
+  list/create/rename/archive 与 `wb_status.groups` 已走 v2 注册表 + 逐组库；`status{init}` 在 v2 走
+  `ensureWorkspaceV2`；`layoutModeOf` 空工作区默认 v2、旧布局指纹（创作台/成品库/设定条目/工作区）仍走 v1。
+  面板书列表/迁移脚本/文档下一批。
+- **v2 面板流水线接线**：`groupDirsOf`/`ensureGroupDirsFor` 识别 v2；`buildTask` 目标组从注册表取、
+  任务书落组内 `工作区/任务书.md`；`groupProductsOf` 按组库路径算成品；`write/fileRelOf`、`reconcile`、
+  `drafts`、`export` 去掉 v2 下重复拼接 `group.dir` 的旧假设。新增 `r42`（11 断言）：
+  扫描 → 确认 → 任务书 → 写条目 → 导出全部落在 `工作室/未分组/`。
+- 新增 `r43`（15 断言）：建组后绑定 01，扫描/确认/任务书/写/导出全部落 `天使卷/`，`未分组/` 不串。
+- 新增 `scripts/relayout-v2.mjs`：复制式 v1→v2 迁移（输入 `投递/<组>` → `<组>/投递`、输出 `创作台/设定条目` → `<组>/设定`、
+  根库按组分库、条目/清单/历史引用前缀改写、注册表/layout 写入；`--dry-run`/`--apply`）。
+- 用 `世界书工作区` 副本迁移出 v2 新工作区：3 组、25 条目；`wb_status` 计数正确；第三组导出 21 条；
+  同一批 txt 在 2.0.0 跑 `store_init/import/verify/scan/export` 得 21 条/4 子条/9 来源/48 引用；
+  2.0 与 2.1 成品逐条对比：`summary/detail/sources/children` 差异均为 0。
+- **文档 v2 重写**：`AGENTS.md` 路径速查/构建/草稿/任务书/成品示例全部改为组优先；`插件说明.md` §3 工作区树重写；
+  `README.md`/`README.zh.md` 目录块重写；`常见问题.md`、`安装说明.md`、`docs/守卫总表.md`、
+  `skills/worldbook/SKILL.md`、`docs/代码解析.md` 同步组优先路径；`client.js` 引导与导出提示同步。
+  `r16` 的 README 守卫改为断言 `未分组/设定/成品/工作区` 且不再出现 `创作台/成品库`。
+  `CLIENT_BUILD` / `SPLASH_VERSION` 升到 `2026-12-07.3`。
+- **2.0/2.1 全量对比**：2.1 `54 套件 / 2655 断言 / 3 skip` 全绿；2.0 逐文件跑 `29 pass / 10 fail / 1 timeout`，
+  失败均为缺夹具/依赖/交互脚本（非布局回归）；同批 21 篇 txt 的 2.0/2.1 成品逐条差异 0。
+  详见 `报告/2.0-vs-2.1-全量对比-2026-12-07.md`。
+- **项目书 v2**：`报告/项目书-世界书助手2.1.0.md` §7.1 目录布局与数据/契约段落改为组优先路径。
+- **迁移收尾**：`scripts/relayout-v2.mjs` 现按 `来源分组.json` 把链接清单拆进各组、
+  按 `sources[].group` 把旧 `来源清单.json` 拆进各组 `工作区/`；旧根库/旧工作日志收进
+  `.wb/legacy-db`、`.wb/legacy-logs`；递归清理空的 `创作台/成品库/回收站`。
+- **新增 `r44`**（15 断言）：v2 面板路由 status / groups(create) / scan / confirm / task 全落
+  `未分组/工作区`，建组落 `天使卷/{投递,设定}`。
+- **工具描述与守卫路径 v2**：`src/tool-catalog.mjs` 的草稿/回收站/成品描述改为组优先；
+  `core/proxy-guard.mjs`、`core/native-audit.mjs` 的受管目录标记补 `/设定/`、`/设定.db`、`/成品/`、`/工作区/`；
+  `panel/pipeline.mjs`、`mindmap.mjs`、`docs-to-worldbook.mjs` 的提示路径同步。
+  golden 因 `policy.entry` 文案从「设定条目/」改为「设定/」而重生成（`test/tools/regen-golden.mjs`）。
+- **2.0 夹具基线**：用可用 session 重新生成 `out/test-export.zip`，`adapters-new` 10/10；复制
+  `@deepseek-ai/schemastery`/`cosmokit`/`@standard-schema/spec` 到 2.0 沙箱；2.0 单文件测试从
+  29/40 提到 **31/40**，剩余 8 fail + 1 timeout 均为 2.0 自身夹具/宿主依赖。
+- 迁移后的 v2 工作区补验 `wb_list` / `wb_read`（第三组 21 条，`brief`/`full` 都能按组内 `设定/` 读）。
+- **最终提示路径清理**：`wb_restore` 描述去掉重复的组段；`reconcile` 的 `STRUCTURE_LOST` 恢复路径、
+  `sources`/`drafts` 的示例路径、`pipeline` 的绕过工具提示全部改为组优先。
+- **面板描述性旧词清理**：`client.js` 的索引/台账、导出文件、权威源、features、工作区、链接清单、
+  进度、条目目录等说明改为组优先；`CLIENT_BUILD` / `SPLASH_VERSION` 升到 `2026-12-07.4`。
+- **修复迁移丢引用历史**：`relayout-v2.mjs` 之前只拆 `来源清单.json`，没拆 `引用历史.json`，导致 v2 组内
+  `wb_sources{check}` 看不到历史来源、面板“引用”为空。现在按来源路径/URL 拆到各组，并把绝对路径
+  归一化、`key` 重写为 `file:<组内相对路径>`。重迁后第三组 28 条历史来源，
+  `wb_sources{check}` 返回 `status:"historical"`、`times:3`。
+
+### 2026-12-07 · P0（契约与守门）
+
+- **`wb_move` 旧参数归一**：`newCategory` / `newSubPath` 是 schema 与所有文档的写法，实现曾只读
+  `category` / `subPath`——传旧名会得到 `NO_CHANGE + ok:true`（文件不动、看起来成功）。现在两个名字都收，
+  并回 `LEGACY_ARG` 警告；`move-batch` 的每个 target 同样支持。
+- **新增 `r37` 客户端动作面守卫**：从 `client.js` 抽 `send/run/produce` 的字面量动作，断言全部能被
+  服务端 `coreActionOf` 或 `PIPELINE_ALIASES` 认；12-02 的 `merge_docs/export_docs` 事故不会再靠人眼。
+- **新增 `scripts/check-doctor.mjs`**：接 `wb-doctor` 的只读 `preflight` 进 `verify`；检测器不在发布包时
+  自动跳过，不影响用户侧安装。`doctor:contract` 仍作开发机手动检查（当前会报 6 条历史遗留，见报告）。
+- **文档数字同步**：`docs/守卫总表.md` 的语法文件数 129 → 132（新增 r37 与 check-doctor）。
+
+### 2026-12-05 · B 批（设置/分组/规范/守卫）
+
+- **设置统一到服务侧**：客户端不再写 `localStorage`；`send('settings',{patch})` 写工作区 `settings.json`
+  + 联动 `features.json` + 数据目录镜像。修掉「面板明明开着、agent 读到全关」。
+- **链接与文件同组**：扫描给 `url` 条目补 `gid`（按 `来源分组.json` 归属）；导入新组时从旧组摘掉该 URL。
+- **任务书按组落盘**：`任务书-<组号>-<组名>.md`，多组互不覆盖；头部新增「生效能力」「清单指纹」「任务书路径」，
+  面板口径与 `features` 不一致时打 `⚠`。`phaseOf` 改认任意 `任务书*.md`。
+- **清单收缩保护**：`confirm{replace:true}` 若会丢掉「正被条目引用」（台账 `times>0`）的来源 → 拒绝，需 `force:true`。
+- **历史来源放行**：台账里确认过的来源即使掉出当前清单，也不再报 V9（降级为 warning）。
+- **去重按组**：键从 `hash` 改 `gid｜hash`；同组内挡重复、跨组允许。
+- **分组越权修复**：流水线动作的 context 不再把 `body.group` 当"要操作的组"（消除 `GROUP_FORBIDDEN`）；
+  确认后按勾选条目的 `gid` 同步待执行组。
+- **主语/别名校验器**：`wb_validate` 新增 `ALIAS_IN_BODY` / `ALIAS_CROSS_BODY`（正文只许一个主语）。
+- **工具注册启动断言 + CLIENT_BUILD 守卫**：`r35` 钉住"19 个工具真的注册了"；`scripts/check-client-build.mjs`
+  接进 `verify`/`prepack`，改了 `client.js` 不升构建号直接失败。
+- **`index.js` 214 行**（预算 ≤300）：辅助函数拆到 `src/server/plugin-support.mjs`。
+- **导出面裁剪**：125 个"没人引用"的导出降级为文件内私有（不删代码）；新增模块 60 个。
+- **改名**：包名 `dsh-worldbook` → **`dsh-build-worldbook`**（npm 上旧名被占）；`cordis.patch.yml`、
+  `client.js` 模块 id、`r14` 的标签页 key 同步；**浏览器 localStorage 前缀保持不变**（避免丢用户引导状态）。
+  迁移：`node scripts/migrate-profile-name.mjs --apply` 改 profile 依赖键，再 `pnpm install`。
+- **规范重写**：`docs/写作规则.md` → `设定文档规范`（四部分：文档格式 / 写作规则 / 题材细分 / 终止条件），
+  格式取自工作区 `短文档/` 的真实文档；成人向口径落 §3.2「录信息，不写过程」。
+- **测试**：46 套件 / 2517 断言全绿；`r5` 支持 `--no-build`；`r6` 精简 9 条历史/计数断言。
+
+> **版本策略（2026-12-04 用户裁决）：版本号锁死在 2.1.0**，后续改动只更新本文件与 `CLIENT_BUILD`，
+> 不再升 2.1.1 / 2.2.x。`release.yml` 的「tag 必须等于 package.json version」因此始终指向 2.1.0。
+>
 > 一轮"代码质量审计 → 全量修复 → 复检"的产出。**行为有变更**，升级前请读「行为变更」一节。
 > 口径：31 个测试套件 / 2028 条断言全绿（审计前是 30 套件 / 1868 条，其中 4 条是恒真假绿）。
 > 规模：67 个文件，+1222 / −5800 行（净减 4578 行）；零引用导出 56 → 3。

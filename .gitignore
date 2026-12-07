@@ -34,6 +34,7 @@ Thumbs.db
 
 # 分发用压缩包不进仓库
 *.rar
+dist-pkg/
 
 # 手动备份（如删改前的 panel-legacy 副本），不进仓库
 *.bak-*
@@ -43,3 +44,6 @@ Thumbs.db
 !test/fixtures/workspace/
 !test/fixtures/workspace/大肥鱼仓库/
 !test/fixtures/workspace/大肥鱼仓库/**
+
+# 内测/发布压缩包（作为 Release 资产，不进源码）
+发布包/

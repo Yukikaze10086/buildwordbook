@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { FEATURE_ORDER } from '../core/features.mjs'
 import { RESULTS_BOOK_HTML, RESULTS_BOOK_JSON, RESULTS_EVOLUTION_MD, RESULTS_GRAPH_HTML, RESULTS_MINDMAP_HTML, RESULTS_MINDMAP_JSON } from '../workspace-layout.mjs'
+import { groupDirsV2 } from '../workspace-layout-v2.mjs'
+import { listGroupRowsV2 } from '../core/groups-v2.mjs'
 import { buildForExport, exportWorldbook } from '../core/export.mjs'
 import { categoryById } from '../shortdoc.mjs'
 import { loadPanelSettings, promptLibrary } from '../panel-settings.mjs'
@@ -10,67 +12,27 @@ import { readEntry } from '../core/read.mjs'
 import { relPath } from '../core/context.mjs'
 import { renderMindmapJson } from '../mindmap.mjs'
 import * as dao from '../store/dao.mjs'
-// 2.0 面板兼容层（2026-11-27 从 server/index.mjs 拆出）。
-// 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-server-panel-legacy
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-// 铁律不变：这一层**只做形状翻译**，不写 SQL、不开库、不碰 fs
-// （唯一的 fs 是成品文件的 stat + 读 `成品/世界书*.json`，与 status 原有的
-//  productState 同口径 —— 面板要显示「已生成 / 无」，这个判断只能看盘）。
-//
-// 动作三态表（保留 / 降级 / 不再提供）见
-// `开发文档/03-迁移与对齐/对齐-2.0面板与2.1接口.md`，这里是它的落点。
-
-
-/**
- * 投料流水线动作（**面板专属**，不进工具面）：`scan` / `confirm` / `task` / `pipeline`。
- *
- * 2.0 的同名动作在这里被接回来（用户 2026-11-25 的要求），所以它们**不在**退役表里：
- *   scan_sources → scan（扫描 大肥鱼仓库/ 生成清单）
- *   confirm      → confirm（勾选 → 来源清单 + 引用台账 + 分组映射）
- *   （2.0 的 task 生成任务书，现在由 `task` 按三种运行模式重做）
- */
 export const PIPELINE_ALIASES =  Object.freeze({
   scan: 'scan',
   scan_sources: 'scan',
   confirm: 'confirm',
   task: 'task',
   pipeline: 'pipeline',
-  /** 用户 2026-11-25：智能导入（拖文件 / 填链接 / 建语料组） */
+
   import: 'import',
-  /** 面板基础设置（警告 / 工作日志 / 自动打开 / 时段窗口）；高级功能走 features.json */
+
   settings: 'settings',
-  /** 区域2 的执行概览：进度（面板自己的 busy + agent 推断/上报的里程碑） */
+
   progress: 'progress',
-  /** W-09：勾选状态落盘（面板每次勾选变更同步一次） */
+
   check: 'check',
-  /** 2026-11-29：清单内建组 / 把来源拖进组（待确认阶段） */
+
   regroup: 'regroup',
-  /** 2026-11-29：新手引导看过没有（profile 级） */
+
   onboarding: 'onboarding',
 })
 
-
-/**
- * 2.1 的**面板动作表**（HTTP 通道认的动作名，全部是 core 动作名）。
- *
- * 只列原生动作；2.0 的旧名已在 2.2 摘除。
- * "哪些名字算原生动作"决定了"哪些名字要靠兼容层翻译"。
- * 2026-11-27 拆文件时把 NATIVE 留在这里、表却留在 index.mjs，导致模块初始化就 ReferenceError
- * （教训：跨文件派生一个 const，拆文件时最容易漏）。
- */
 export const PANEL_ACTIONS =  Object.freeze([
   'status',
   'list',
@@ -82,29 +44,19 @@ export const PANEL_ACTIONS =  Object.freeze([
   'features',
   'groups',
   'locate',
-  /** W-08：修订时间线（只读）—— 面板「设定条目」格里看某条改了哪几版 */
+
   'revisions',
-  /** 2026-11-26：面板设置里的「版本迁移」一键升级（跑 scripts/migrate-2.1.0.mjs） */
+
   'migrate',
-  /** 2026-11-27：工具分类表（写/读/维护/生成）+ 面板复用映射，供面板按同一套分组展示 */
+
   'catalog',
 ])
 
-/**
- * 2.1 的原生动作名（= PANEL_ACTIONS）。
- *
- * 以前这里是一张 13 条的**手抄副本**，与 `PANEL_ACTIONS` 逐条同义 —— 加一个动作要改两处，
- * 漏改就出现"表里有、这里没有"的幽灵拒绝。现在直接派生。
- */
 const NATIVE = new Set(PANEL_ACTIONS)
-
 
 export function coreActionOf(name) {
   return NATIVE.has(String(name ?? '')) ? String(name) : null
 }
-
-
-/* ---------------------------- 成品 / 产品真相 ---------------------------- */
 
 function fileState(file) {
   try {
@@ -123,13 +75,6 @@ function readJsonIfExists(file) {
   }
 }
 
-/**
- * 当前**组**的成品落点（默认组 = `成品/` 根，其它组 = `成品/<组目录>/`）。
- *
- * 落点跟组走：`export.mjs` 的 `assertOutDir()` 在 `context.group.dir` 存在时会把
- * `成品/` 补成 `成品/<组目录>/`。凡是"这份成品到底在不在"的判断都必须按这里算，
- * 否则面板的产出区会跟导出行为对不上（导出成功、界面仍说"还没出"）。
- */
 export function productFilesOf(context) {
   const dir = context.dirs.results
   return {
@@ -142,11 +87,6 @@ export function productFilesOf(context) {
   }
 }
 
-/**
- * 2.0 的 `products` 载荷（面板的 GET 通道与「路径与维护 / 版本迁移 / 工作日志」都读它）。
- *
- * 拿不到的项一律 `null` —— 面板对每一项都有 `?.` 兜底，写 0 或空串反而会骗人。
- */
 export function productsOf(context) {
   const { paths, db, dirs } = context
   const files = productFilesOf(context)
@@ -170,10 +110,10 @@ export function productsOf(context) {
     workdir: dirs.docs,
     worldbook: { html: files.bookHtml, json: files.bookJson },
     mindmap: { html: files.mindmapHtml, json: files.mindmapJson, tree: null },
-    docs: null, // 2.0 的短文档校验报告（scan_docs）；2.1 改成按需 wb_validate，不落这份文件
+    docs: null,
     snapshot: null,
     diffText: '',
-    legacyLayout: null, // 2.1 是破坏性版本，不探测旧结构（D-4）
+    legacyLayout: null,
     library: { dir: paths.aiLibrary, done: false, entries: 0 },
     store: {
       ok: Boolean(db),
@@ -192,15 +132,6 @@ export function productsOf(context) {
   }
 }
 
-/**
- * 整本世界书（面板「世界书」视图要 `{title, sections[]}`）。
- *
- * 先读 `成品/世界书.json`；没有就**当场派生**一份（`buildForExport` 是导出的同一套
- * 确定性函数，不花 token）。派生失败（结构有错 / 一篇都没有）就回 null ——
- * 面板显示「还没有可查看的世界书」，而不是一块空白或一份假的。
- *
- * @returns {{ worldbook: object|null, source: 'file'|'derived'|null }}
- */
 export function worldbookOf(context, { prepareLevel = 'write' } = {}) {
   const files = productFilesOf(context)
   const fromFile = readJsonIfExists(files.bookJson)
@@ -213,7 +144,6 @@ export function worldbookOf(context, { prepareLevel = 'write' } = {}) {
   }
 }
 
-/** 思维导图树（面板「思维导图」视图要 `{counts, categories[]}`）。同样先读盘再派生。 */
 export function mindmapTreeOf(context, worldbook = null) {
   const files = productFilesOf(context)
   const fromFile = readJsonIfExists(files.mindmapJson)
@@ -227,13 +157,22 @@ export function mindmapTreeOf(context, worldbook = null) {
   }
 }
 
-/**
- * 每个组的成品存在性（③ 产出区的「组切换」用）。
- *
- * 只 stat 三样东西：世界书.html / 思维导图.html / 知识图谱.html。
- * 组目录名来自 groups 表的 `dir`（默认组是 ''，落根 `成品/`）。
- */
 export function groupProductsOf(context) {
+  if (context.layout === 'v2') {
+    return listGroupRowsV2(context, { includeArchived: false }).map((row) => {
+      const dir = groupDirsV2({ repo: context.paths.repo, studio: context.paths.studio }, row).results
+      return {
+        gid: row.gid,
+        name: row.name,
+        dir: row.dir ?? '',
+        book: fs.existsSync(path.join(dir, RESULTS_BOOK_HTML)),
+        bookJson: fs.existsSync(path.join(dir, RESULTS_BOOK_JSON)),
+        mindmap: fs.existsSync(path.join(dir, RESULTS_MINDMAP_HTML)),
+        graph: fs.existsSync(path.join(dir, RESULTS_GRAPH_HTML)),
+        resultsDir: dir,
+      }
+    })
+  }
   const rows = groupOptionsSafe(context.db)
   const out = []
   for (const row of rows) {
@@ -255,7 +194,7 @@ export function groupProductsOf(context) {
 function groupOptionsSafe(db) {
   try {
     if (!db) return []
-    // 只要三个字段（面板下拉用），但行来源仍是 dao.listGroups，别在这里另立一份 SQL
+
     return dao.listGroups(db, { includeArchived: false }).map((row) => ({ gid: row.gid, name: row.name, dir: row.dir }))
   } catch {
     return []
@@ -268,8 +207,7 @@ function countsOf(context) {
   if (!db) return empty
   try {
     const counts = dao.groupCounts(db, context.groupId)
-    // 面板这一格叫 entries 但指的是**顶层**条目（子条目单列 children）——映射在这里写清楚，
-    // 别再让"entries 到底含不含子条目"靠读 SQL 猜。
+
     return {
       entries: counts.topEntries,
       children: counts.children,
@@ -282,22 +220,25 @@ function countsOf(context) {
   }
 }
 
-/* ------------------------------ 形状：status ------------------------------ */
-
-/**
- * W-16：面板真实会出现的阶段名（2.1 没有状态机，不要再编 2.0 的 11 个名字）。
- *
- * `running` / `deferred` / `cost_ready` / `offpeak_decided` / `done` 这些在 2.1
- * **永远不会出现**，面板里对应的分支就是死分支 —— 这里只按盘上的真实文件判：
- *   清单.json 在 → inventory_ready；来源清单.json 在 → confirmed；任务书.md 在 → task_ready。
- */
 export const REAL_PHASES =  Object.freeze(['workspace_ready', 'inventory_ready', 'confirmed', 'task_ready'])
 
-/** 按盘上文件判当前阶段（只在真实取值里选，绝不回一个"永远不会出现"的名字）。 */
 export function phaseOf(context) {
   const logs = context?.paths?.logs ?? null
   const exists = (file) => Boolean(file) && fs.existsSync(file)
-  if (exists(context?.paths?.task)) return 'task_ready'
+  /**
+   * 任务书现在按组落盘（`任务书-<gid>-<组>.md`，2026-12-05），
+   * 所以判相不能只看 `任务书.md` 这一个文件名 —— 否则生成过任务书也一直停在 confirmed。
+   */
+  const hasTaskbook = () => {
+    const base = context?.paths?.task ? path.dirname(context.paths.task) : null
+    if (!base) return false
+    try {
+      return fs.readdirSync(base).some((name) => /^任务书.*\.md$/i.test(name))
+    } catch {
+      return false
+    }
+  }
+  if (exists(context?.paths?.task) || hasTaskbook()) return 'task_ready'
   if (exists(logs ? path.join(logs, '来源清单.json') : null)) return 'confirmed'
   if (exists(logs ? path.join(logs, '清单.json') : null)) return 'inventory_ready'
   return 'workspace_ready'
@@ -306,17 +247,14 @@ export function phaseOf(context) {
 export function statusShape(data, context) {
   const counts = data.counts ?? countsOf(context)
   const products = productsOf(context)
-  // 骨架只算一次（自查修正：先前一个表达式里调了两遍，白跑 9 次 existsSync）
+
   const layout = layoutReport(context)
   return {
     ok: true,
     phase: phaseOf(context),
     version: data.version ?? null,
     workspace: context.cwd,
-    /**
-     * 目录骨架的**真判据**（2026-11-26）：面板据此决定「检查工作区」要不要补建，
-     * 也据此显示"还缺哪几项"。以前这里没有，面板只好相信一句"已就绪"。
-     */
+
     ready: layout.ready,
     layout,
     group: data.group ?? null,
@@ -340,13 +278,7 @@ export function statusShape(data, context) {
     },
     features: data.features ?? {},
     featureOrder: [...FEATURE_ORDER],
-    /**
-     * ⚠️ 这里必须回**真实设置**，不能回 `{}`。
-     *
-     * 面板用 `mergeResult()` 合并回包：新值里带了 `settings` 这个键（哪怕是空对象），
-     * 就会把上一次的整份设置覆盖掉。于是"点一下开关 → 保存成功 → 下一次 status 回来 → 又变回未勾选"，
-     * 用户看到的就是**设置页点不动**。提示词同理（它存在 settings.prompt 里）。
-     */
+
     settings: loadPanelSettings(context.paths).settings,
     promptLibrary: promptLibrary(),
     log: [],
@@ -354,17 +286,6 @@ export function statusShape(data, context) {
   }
 }
 
-/* --------------------------- 形状：条目目录树 --------------------------- */
-
-/**
- * 2.0 的 `list_shortdocs` 载荷。
- *
- * `tree` 必须由服务端算好（面板只负责画）：
- *   `categories[{categoryId,categoryName,count,sections[{sectionName,entries[{fileName,entryName}]}]}]`
- *
- * `fileName` 在兼容层里**就是 sid**：面板把它当成不透明字符串用（select 的 value、
- * React key、再交给 read_shortdoc），换成 sid 之后"读这一篇"不需要再按文件名猜路径。
- */
 export function docsTreeShape(data, context) {
   const rows = Array.isArray(data?.rows) ? data.rows : []
   const categories = new Map()
@@ -408,14 +329,6 @@ export function docsTreeShape(data, context) {
   }
 }
 
-/* ---------------------------- 形状：读一篇 ---------------------------- */
-
-/**
- * 2.0 的 `read_shortdoc` 载荷：面板要的是**原文全文**（它自己按 `# ` 分块排版）。
- *
- * 2.1 的 `readEntry` 回的是带水印的 markdown（第一行是 `<!-- … -->`），
- * 这里去掉水印行再给面板 —— 水印是给 agent 看 `rev` 用的，面板读的是正文。
- */
 export function docShape(data, context) {
   const markdown = String(data?.markdown ?? '')
   const lines = markdown.split('\n')
@@ -441,8 +354,6 @@ export function docShape(data, context) {
     rev: data?.rev ?? 0,
   }
 }
-
-/* --------------------------- 形状：导出 / 校验 --------------------------- */
 
 export function exportShape(data) {
   const file = data?.path ?? ''
@@ -478,12 +389,6 @@ export function validateShape(data) {
   }
 }
 
-/**
- * 2.0 的 `set_settings` 载荷（`{changed, rejected, settings}`）。
- *
- * 2.1 只剩 10 个功能开关；2.0 的 showSize / showTokens / aiLibrary / forceTwoPhase
- * 这些键会进 `rejected`，面板会照实说「这几项没生效」，而不是假装存上了。
- */
 export function featuresShape(data) {
   return {
     ok: true,
@@ -494,9 +399,6 @@ export function featuresShape(data) {
   }
 }
 
-/* -------------------------------- 出口 -------------------------------- */
-
-/** 工作区目录骨架（2.0 的 check_workspace 就是按这张表判"齐不齐"）。 */
 function layoutReport(context) {
   const paths = context?.paths ?? {}
   const dirs = context?.dirs ?? {}
@@ -509,26 +411,18 @@ function layoutReport(context) {
     ['设定条目', dirs.docs],
     ['草稿', dirs.tempDocs],
     ['成品', dirs.results],
-    ['工作日志', paths.logs],
+    ['工作区', paths.logs],
   ].filter(([, dir]) => typeof dir === 'string' && dir)
   const missing = wanted.filter(([, dir]) => !fs.existsSync(dir)).map(([label, dir]) => ({ label, dir }))
   return { total: wanted.length, ready: missing.length === 0, missing, missingLabels: missing.map((item) => item.label) }
 }
 
-/** 按 2.0 动作名把 core 的返回值翻成面板读得懂的 `result`。 */
-/**
- * 面板回执形状：**按原生动作名**分发（2026-11-30）。
- *
- * 历史：这里曾经按 2.0 的旧名字分发形状，导致面板控件只能一直发旧名；
- * 只能继续发旧动作名，兼容层就永远拆不掉。现在键换成 core 动作名：
- * 名字先经 coreActionOf 归一，再由这里按"这件事是什么"选形状。
- */
 export function shapeAction(action, data, context, body = {}, raw = '') {
   switch (action) {
     case 'status': {
       const base = statusShape(data, context)
       if (!body?.init) return base
-      // 「检查/准备工作区」的额外回执：盘上目录骨架真判 + 刚建了哪几项
+
       const layout = layoutReport(context)
       return {
         ...base,
@@ -541,7 +435,7 @@ export function shapeAction(action, data, context, body = {}, raw = '') {
     case 'list':
       return docsTreeShape(data, context)
     case 'read':
-      // 面板"读一篇条目"用 docShape（要 markdown/字段）；原生 read 的常规回执保持原样
+
       return body?.fileName || raw === 'read_shortdoc' ? docShape(data, context) : { ok: true, ...(data ?? {}) }
     case 'validate':
       return validateShape(data)
@@ -556,26 +450,12 @@ export function shapeAction(action, data, context, body = {}, raw = '') {
   }
 }
 
-
-/**
- * 面板 GET 通道（`loadBook()`：`GET api/worldbook?sessionId=…&cwd=…`，**不带 action**）。
- *
- * 2.0 的形状是 `{ ok, route, count, builds, worldbook, products, version, selectedCwd }`，
- * 面板据此画「世界书」整本视图与「思维导图」视图。2.1 没有内存快照，
- * 直接读 `成品/世界书.json` / `成品/世界书思维导图.json`（都是脚本派生的，存在即权威）。
- */
 export function legacyGetPayload(context, config) {
   const products = productsOf(context)
   const { worldbook, source } = worldbookOf(context, { prepareLevel: 'read' })
   products.mindmap.tree = mindmapTreeOf(context, worldbook)
   const counts = products.counts
-  /**
-   * 快照也带 `phase` / `ready` / `layout`（2026-11-28）。
-   *
-   * 以前只有动作类回执带这几个字段，于是"只读快照"这条路给不出面板判断按钮所需的信号；
-   * 一旦动作请求出任何问题，面板就只剩"有工作区但控件不动"。
-   * 加在这里是纯增量：老客户端不读这些键，新客户端可以直接拿。
-   */
+
   const layout = layoutReport(context)
   return {
     ok: true,
@@ -606,7 +486,6 @@ export function versionOf(config) {
   }
 }
 
-/** 面板要显示的「可用动作」（错误提示里用）。 */
 export function actionCatalog() {
   return {
     native: [...NATIVE],

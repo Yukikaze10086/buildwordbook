@@ -9,7 +9,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..', '..')
 const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href)
 
-export async function makeWorkspace({ docs = [], features = null, bind = '00', name = 'ws', twoPhase = 'warn' } = {}) {
+export async function makeWorkspace({ docs = [], features = null, bind = '00', name = 'ws', twoPhase = 'warn', layout = 'legacy' } = {}) {
   const { layoutPaths, ensureWorkspaceLayout } = await load('src/workspace-layout.mjs')
   const { createContext } = await load('src/core/context.mjs')
   const { withSubject } = await load('src/core/context.mjs')
@@ -37,7 +37,7 @@ export async function makeWorkspace({ docs = [], features = null, bind = '00', n
   const sessionId = `session-${name}`
   const subject = withSubject({ sessionId, dataDir })
   if (bind) subject.bind(bind)
-  const config = { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', dataDir, twoPhase }
+  const config = { repoDir: '大肥鱼仓库', studioDir: '大肥鱼工作室', dataDir, twoPhase, layout }
   const context = createContext({ cwd, config, subject, mode: 'rw' })
   const { closeAllStores } = await load('src/store/index.mjs')
   const cleanup = () => {

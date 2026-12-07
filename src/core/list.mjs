@@ -1,5 +1,7 @@
 // 目录视图（`wb_list`）：把"有哪些条目"一次列清楚 —— 比 search 的 index 模式更适合"先看全景"。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-list
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import * as dao from '../store/dao.mjs'
 import { wbError, CODES } from './envelope.mjs'
@@ -12,7 +14,6 @@ export function listCatalog(context, { group = null, category = null, includeDel
   const rows = dao.listEntries(db, { groupId: gid, includeDeleted: Boolean(includeDeleted) })
   const filtered = category ? rows.filter((row) => row.category_code === category || row.category_id === category) : rows
 
-  /** 组 → 分类 → 小节 → 条目；层级用缩进表达，agent 一眼能看出结构 */
   const byCategory = new Map()
   for (const row of filtered) {
     const key = row.category_code ?? row.category_id ?? 'other'
@@ -48,7 +49,7 @@ export function listCatalog(context, { group = null, category = null, includeDel
     children: categories.reduce((sum, item) => sum + item.children, 0),
     hasEntries: total > 0,
   }
-  // 空书是最常见的"下一步不知道干嘛"：直接给一句能做的事，而不是空数组
+
   if (total === 0) data.next = '这个组还没有条目：先 wb_sources{action:"list"} 看来源，再 wb_write{action:"create"} 建第一条。'
   return data
 }

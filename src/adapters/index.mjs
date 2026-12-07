@@ -14,7 +14,7 @@ import path from 'node:path'
 
 
 /** 消息角色 */
-export const ROLE = Object.freeze({
+const ROLE = Object.freeze({
   USER: 'user',
   ASSISTANT: 'assistant',
   SYSTEM: 'system',
@@ -46,7 +46,7 @@ export const KIND = Object.freeze({
 })
 
 /** 四层归属 */
-export const LAYER = Object.freeze({
+const LAYER = Object.freeze({
   BASELINE: 'baseline', // ★ 用户基准
   BASELINE_CANDIDATE: 'baseline-candidate', // ◇ 基准候选（AI 忠实整理）
   SUPPLEMENT: 'supplement', // + AI 补充
@@ -55,17 +55,17 @@ export const LAYER = Object.freeze({
 })
 
 /** 一条消息 */
-export function makeMessage({ role, kind, text = '', attachments = [], ref = {}, time = null, turn = null, meta = {} }) {
+function makeMessage({ role, kind, text = '', attachments = [], ref = {}, time = null, turn = null, meta = {} }) {
   return { role, kind, text, attachments, ref, time, turn, meta }
 }
 
 /** 一个采集来源（一次会话 / 一份导出 / 一条分享链接 / 一份资料文件） */
-export function makeSession({ id, title = '', sourceKind, sourcePath = null, sourceUrl = null, createdAt = null, messages = [], warnings = [] }) {
+function makeSession({ id, title = '', sourceKind, sourcePath = null, sourceUrl = null, createdAt = null, messages = [], warnings = [] }) {
   return { id, title, sourceKind, sourcePath, sourceUrl, createdAt, messages, warnings }
 }
 
 /** 附件引用 */
-export function makeAttachment({ name, size = null, digest = null, path = null, signedPath = null, isImage = false }) {
+function makeAttachment({ name, size = null, digest = null, path = null, signedPath = null, isImage = false }) {
   return { name, size, digest, path, signedPath, isImage }
 }
 
@@ -202,7 +202,7 @@ const ATTACHMENT_ITEM = /^\s*[-•]\s*(.+?)\s*$/
 const SHARE_COPY_MARKERS = ['来自分享的对话', '该对话来自分享', 'This conversation was shared', 'Shared Conversation']
 
 /** 解码一个字节缓冲区：UTF-8 优先，失败回退 GBK（中文导出常见） */
-export function decodeText(buf) {
+function decodeText(buf) {
   if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
     return { text: buf.subarray(3).toString('utf8'), encoding: 'utf-8-bom' }
   }
@@ -431,13 +431,13 @@ function kindForMarker(marker) {
 export const SHARE_URL_RE = /^https?:\/\/chat\.deepseek\.com\/share\/([A-Za-z0-9_-]+)/
 
 /** 从分享链接里取出 share_id */
-export function parseShareId(input) {
+function parseShareId(input) {
   const m = SHARE_URL_RE.exec(String(input).trim())
   if (!m) throw new Error(`不是有效的 DeepSeek 分享链接：${input}（期望形如 https://chat.deepseek.com/share/<id>）`)
   return m[1]
 }
 
-export function shareEndpoint(shareId) {
+function shareEndpoint(shareId) {
   return `https://chat.deepseek.com/api/v0/share/content?share_id=${encodeURIComponent(shareId)}`
 }
 
@@ -448,7 +448,7 @@ const NOISE_FRAGMENTS = new Set(['TIP'])
  * 拉取分享内容。必须用 Node 原生 fetch：实测 PowerShell 的 .NET TLS 栈会被拒，
  * 而 undici 正常。
  */
-export async function fetchShare(shareId, { fetchImpl = globalThis.fetch, timeoutMs = 30000 } = {}) {
+async function fetchShare(shareId, { fetchImpl = globalThis.fetch, timeoutMs = 30000 } = {}) {
   if (typeof fetchImpl !== 'function') throw new Error('当前运行时没有可用的 fetch')
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -481,7 +481,7 @@ export async function fetchShare(shareId, { fetchImpl = globalThis.fetch, timeou
  * 把分享接口的 payload 映射成规范化会话。
  * 纯函数，便于离线回放测试。
  */
-export function shareToSession(payload, { shareId, url = null } = {}) {
+function shareToSession(payload, { shareId, url = null } = {}) {
   const biz = payload?.data?.biz_data
   if (!biz || typeof biz !== 'object') throw new Error('分享接口返回结构异常：缺少 data.biz_data')
   const rawMessages = biz.messages

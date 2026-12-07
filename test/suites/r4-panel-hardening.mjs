@@ -61,7 +61,13 @@ export const suite = {
         for (const dead of ['cost_ready', 'offpeak_decided', 'deferred', 'ready_for_agent', 'workspace_checked']) {
           t.eq(block.includes(dead), false, `W-16 PHASE_LABEL 不再有 ${dead}（死分支）`)
         }
-        t.eq(client.includes("const confirmedReady = phase === 'confirmed' || phase === 'task_ready'"), true, 'W-16 confirmedReady 改判真实阶段')
+        /**
+         * 2026-12-04：原断言钉的是 `confirmedReady` —— 那是个**零引用死变量**（客户端已不再用它判就绪），
+         * 随死代码一并删除。这里换成真正会漂的跨层契约：客户端阶段表必须与 REAL_PHASES 一一对应，
+         * 服务端加/改阶段而客户端忘同步时这条会红。
+         */
+        const labels = [...block.matchAll(/^\s*([a-z_]+):/gm)].map((m) => m[1]).sort()
+        t.eq(labels.join(','), ['idle', ...REAL_PHASES].sort().join(','), 'W-16 客户端阶段表与 REAL_PHASES 一一对应')
       } finally {
         closeAllStores()
         ws.cleanup()

@@ -1,5 +1,7 @@
 // 身份层：名字校验、文件名投影、sid、码、display_id。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-core-identity
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import crypto from 'node:crypto'
 import path from 'node:path'
@@ -13,7 +15,6 @@ const CONTROL = /[\u0000-\u001F\u007F]/
 const RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i
 const MAX_SEGMENT = 64
 
-/** 校验一段名字。返回 {ok} 或 {ok:false, reason, example}。 */
 export function validateName(raw, { label = '名称' } = {}) {
   const text = String(raw ?? '')
   if (!text.trim()) {
@@ -53,14 +54,12 @@ export function validateName(raw, { label = '名称' } = {}) {
   return { ok: true, value: trimmed }
 }
 
-/** 通过即返回规范值；不通过就抛 INVALID_NAME。 */
 export function safeSegment(raw, options = {}) {
   const result = validateName(raw, options)
   if (!result.ok) throw wbError(result.code, result.reason, { hint: result.example, data: { value: String(raw ?? '') } })
   return result.value
 }
 
-/** 文件名 = 分类名｜子路径…｜条目名 .txt（分隔符是全角竖线）。 */
 export function fileNameOf({ categoryId, subPath = [], name }) {
   const category = categoryById(categoryId)
   if (!category) {
@@ -72,13 +71,11 @@ export function fileNameOf({ categoryId, subPath = [], name }) {
   return segments.join(SEPARATOR) + '.txt'
 }
 
-/** 子条目的 key 里要带父名（P0-1：祖先名路径从 txt 就能推，不依赖 parent_sid）。 */
 export function entryKeyOf({ groupId, categoryId, sectionPath = '', ancestorPath = '', name }) {
   const material = [groupId, categoryId, sectionPath, ancestorPath, name].join('|')
   return crypto.createHash('sha256').update(material, 'utf8').digest('hex').slice(0, 16)
 }
 
-/** 写盘前的前缀断言：任何 rel 解析后必须仍在 root 里。 */
 export function assertInside(root, rel) {
   const base = path.resolve(root)
   const abs = path.resolve(base, rel)
@@ -100,26 +97,17 @@ function toBase36(n, width) {
   return out.padStart(width, '0')
 }
 
-/**
- * 6 位 base36 冻结码。碰撞就重取。
- * `sid` 要跨表唯一可追踪：entries（含软删）+ revisions 都查一遍，
- * 免得 reset 之后复用了一个旧 sid、让台账指到新条目上。
- */
 export function newSid(db, { attempts = 32 } = {}) {
   for (let i = 0; i < attempts; i += 1) {
     let sid = ''
     for (let c = 0; c < 6; c += 1) sid += BASE36[crypto.randomInt(0, 36)]
-    // 跨表查重收在 dao.sidTaken（2026-12-01）：以前这里两条裸 SQL，与别处的查重各写一份
+
     if (dao.sidTaken(db, sid)) continue
     return sid
   }
   throw wbError(CODES.INTERNAL_ERROR, '分配 sid 失败：连续 32 次撞码。', { hint: '库太大或随机源异常；重试一次，仍失败就报告。' })
 }
 
-/**
- * 分类码：2 位十进制。**全库单调**（P0-7）：
- * 两个组各自的第 1 个分类不能都拿 01，否则 UNIQUE(scope,code) 直接炸。
- */
 export function ensureCategoryCode(db, groupId, categoryId, { now = () => new Date().toISOString() } = {}) {
   const key = `${groupId}|${categoryId}`
   const hit = dao.getCodebookCode(db, { scope: 'category', key })
@@ -132,10 +120,6 @@ export function ensureCategoryCode(db, groupId, categoryId, { now = () => new Da
   return dao.insertCodebookEntry(db, { scope: 'category', key, code, createdAt: now() })
 }
 
-/**
- * 文件码：3 位 base36（上限 46655）。
- * key 是**文件相对路径**，不是 entry_key——一篇 txt 里的父条目与子条目共用同一个文件码（§4.1 / P0-2）。
- */
 export function ensureFileCode(db, file, { now = () => new Date().toISOString() } = {}) {
   const hit = dao.getCodebookCode(db, { scope: 'file', key: file })
   if (hit) return hit
@@ -147,12 +131,10 @@ export function ensureFileCode(db, file, { now = () => new Date().toISOString() 
   return dao.insertCodebookEntry(db, { scope: 'file', key: file, code, createdAt: now() })
 }
 
-/** `组码-分类码-文件码-sid`。 */
 export function displayId(row) {
   return [row.group_id, row.category_code, row.file_code, row.sid].join('-')
 }
 
-/** 从右往左切：末 6 = sid，前 3 = file，前 2 = category，剩下 = gid。 */
 export function parseDisplayId(text) {
   const raw = String(text ?? '').trim()
   const m = /^([0-9A-Za-z]{2})-([0-9A-Za-z]{2})-([0-9A-Za-z]{3})-([0-9A-Za-z]{6})$/.exec(raw)
@@ -160,12 +142,10 @@ export function parseDisplayId(text) {
   return { gid: m[1], categoryCode: m[2], fileCode: m[3], sid: m[4] }
 }
 
-/** 内容指纹：读回来的 hash 与库里比，抓"外部改过 txt 但 rev 没变"。 */
 export function contentHash(buffer) {
   return crypto.createHash('sha256').update(buffer).digest('hex')
 }
 
-/** 拒收/抢救文件名的安全写法：`{ts}-{sha256(name)[:8]}.md`（绝不用未通过校验的 name）。 */
 export function safeDumpName(name, { stamp = new Date().toISOString().replace(/[:.]/g, '-') } = {}) {
   const digest = crypto.createHash('sha256').update(String(name ?? ''), 'utf8').digest('hex').slice(0, 8)
   return `${stamp}-${digest}.md`

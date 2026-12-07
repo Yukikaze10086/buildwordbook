@@ -1,5 +1,5 @@
 {
-  "name": "dsh-worldbook",
+  "name": "dsh-build-worldbook",
   "version": "2.1.0",
   "description": "DeepSeek Harness plugin: a traceable worldbook workspace where plain-text setting entries are the only source of truth — 19 wb_* tools in four families (read / write / maintain / generate), a revision ledger, groups, a knowledge graph, on-demand brief injection, and a single-file publish bundle.",
   "type": "module",
@@ -34,6 +34,7 @@
     "skills",
     "docs",
     "scripts",
+    "test",
     "assets",
     "cordis.patch.yml",
     "icon.svg",
@@ -55,7 +56,8 @@
     "!scripts/build-dist.mjs",
     "!scripts/check-syntax.mjs",
     "!scripts/sync-doc-numbers.mjs",
-    "!scripts/check-package.mjs"
+    "!scripts/check-package.mjs",
+    "!test/.tmp-*"
   ],
   "keywords": [
     "dsh",
@@ -68,14 +70,17 @@
   ],
   "scripts": {
     "check": "node scripts/check-syntax.mjs",
+    "doctor": "node scripts/check-doctor.mjs",
+    "doctor:contract": "node scripts/check-doctor.mjs contract",
     "build": "node scripts/build-dist.mjs",
     "pretest": "node scripts/check-syntax.mjs && node scripts/build-dist.mjs",
     "test": "node test/run.mjs",
-    "verify": "node scripts/check-syntax.mjs && node scripts/build-dist.mjs && node test/run.mjs && node scripts/sync-doc-numbers.mjs --check && node scripts/check-package.mjs",
+    "verify": "node scripts/check-syntax.mjs && node scripts/check-client-build.mjs && node scripts/build-dist.mjs && node test/run.mjs && node scripts/sync-doc-numbers.mjs --check && node scripts/check-doctor.mjs && node scripts/check-package.mjs",
     "migrate": "node scripts/migrate-2.1.0.mjs",
-    "prepack": "node scripts/check-syntax.mjs && node scripts/build-dist.mjs && node test/run.mjs && node scripts/check-package.mjs",
+    "prepack": "node scripts/check-syntax.mjs && node scripts/check-client-build.mjs && node scripts/build-dist.mjs && node test/run.mjs && node scripts/check-package.mjs",
     "docnumbers": "node scripts/sync-doc-numbers.mjs",
-    "pack:check": "node scripts/check-package.mjs"
+    "pack:check": "node scripts/check-package.mjs",
+    "check:client-build": "node scripts/check-client-build.mjs"
   },
   "dsh": {
     "bundle": {

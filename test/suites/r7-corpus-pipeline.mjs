@@ -96,7 +96,7 @@ export const suite = {
       // ④ 三种任务书
       for (const mode of ['light', 'full', 'incremental']) {
         const task = pipeline.buildTask(ctx, { mode, group: null })
-        const taskFile = path.join(ws.cwd, '大肥鱼工作室', '任务书.md')
+        const taskFile = path.join(ws.cwd, task.taskPath)
         t.eq(fs.existsSync(taskFile), true, `${mode}：任务书已生成`)
         const text = fs.readFileSync(taskFile, 'utf8')
         t.includes(text, `${manifest.sources.length} 份来源`, `${mode}：任务书写明已确认来源数（${manifest.sources.length}）`)
@@ -134,7 +134,7 @@ export const suite = {
        */
       const incrementalAfter = pipeline.buildTask(ctx, { mode: 'incremental', group: null })
       t.eq(incrementalAfter?.degraded !== true, true, '有产物后 incremental 不再退化为全量')
-      const taskAfter = fs.readFileSync(path.join(ws.cwd, '大肥鱼工作室', '任务书.md'), 'utf8')
+      const taskAfter = fs.readFileSync(path.join(ws.cwd, incrementalAfter.taskPath), 'utf8')
       t.includes(taskAfter, '增量', '任务书标的是增量运行')
 
       // ⑧ 多写门禁：同一条不带 baseRev 再写 → REV_CONFLICT

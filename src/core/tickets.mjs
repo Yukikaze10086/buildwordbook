@@ -27,9 +27,9 @@ import { acquireLock } from './lock.mjs'
 import { CODES, wbError } from './envelope.mjs'
 import { safeControlFile } from './control-plane.mjs'
 
-export const TICKETS_FILE = '写票.json'
+const TICKETS_FILE = '写票.json'
 /** 票的有效期：持有者崩了也不能把文件永久锁死。一次写入远小于这个时间。 */
-export const HOLDER_TTL_MS = 5 * 60 * 1000
+const HOLDER_TTL_MS = 5 * 60 * 1000
 /** 热冲突窗口：30 分钟内的同一设定名改写才提示；更久一律不提示。 */
 export const CONFLICT_WINDOW_MS = 30 * 60 * 1000
 /** 每个文件保留最近几次写入（够做长期对比，又不至于把 json 撑大）。 */
@@ -74,7 +74,7 @@ function requireTicketsFile(context) {
 }
 
 /** 票的键：文档**绝对**路径 —— 自带 cwd 与组目录，跨工作区不会撞。 */
-export function ticketKeyOf(context, fileRel) {
+function ticketKeyOf(context, fileRel) {
   const docs = context?.paths?.docs ?? context?.dirs?.docs ?? ''
   return path.resolve(docs, String(fileRel ?? '')).split(path.sep).join('/')
 }

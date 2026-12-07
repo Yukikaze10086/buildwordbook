@@ -12,7 +12,7 @@ const QUOTE_LIMIT = 600
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
 /** 固定页面框架的默认位置。 */
-export const DEFAULT_TEMPLATE_PATH = path.resolve(HERE, '..', '..', 'templates', 'worldbook.template.html')
+const DEFAULT_TEMPLATE_PATH = path.resolve(HERE, '..', '..', 'templates', 'worldbook.template.html')
 
 const TEMPLATE_CACHE = new Map()
 
@@ -23,7 +23,7 @@ const TEMPLATE_CACHE = new Map()
  * "下次渲染即同步"必须真的成立 —— 旧实现只按路径缓存，改模板得重启 DSH 才生效。
  * @param {string} [templatePath]
  */
-export function loadTemplate(templatePath = DEFAULT_TEMPLATE_PATH) {
+function loadTemplate(templatePath = DEFAULT_TEMPLATE_PATH) {
   const file = path.resolve(templatePath)
   const cached = TEMPLATE_CACHE.get(file)
   if (cached) {
@@ -49,7 +49,7 @@ export function loadTemplate(templatePath = DEFAULT_TEMPLATE_PATH) {
  * 把 `{{KEY}}` 占位符替换成内容。
  * 值里的 `$&` 之类不会被当成替换模式（用函数形式），因此正文含 `$` 也安全。
  */
-export function fillTemplate(template, vars) {
+function fillTemplate(template, vars) {
   return String(template).replace(/\{\{([A-Z0-9_]+)\}\}/g, (whole, key) =>
     Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key] ?? '') : whole,
   )
@@ -587,7 +587,7 @@ function renderRefList(refs, refIndex) {
 
 /* ---------------------------------- 时间线 ---------------------------------- */
 
-export function buildTimeline(sections, refIndex) {
+function buildTimeline(sections, refIndex) {
   const rows = []
   for (const section of sections) {
     for (const entry of section.entries ?? []) {
@@ -613,7 +613,7 @@ export function buildTimeline(sections, refIndex) {
   return rows
 }
 
-export function renderTimelineSection(rows) {
+function renderTimelineSection(rows) {
   const groups = new Map()
   for (const row of rows) {
     if (!groups.has(row.sourceId)) groups.set(row.sourceId, [])
@@ -657,7 +657,7 @@ function renderValidationBanner(validation) {
   )}</div></div>`
 }
 
-export function renderFooter(worldbook, sources) {
+function renderFooter(worldbook, sources) {
   const policyList = Object.entries(worldbook?.policy ?? {})
     .map(([k, v]) => `<li><b>${esc(k)}</b>：${esc(v)}</li>`)
     .join('')

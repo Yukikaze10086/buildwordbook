@@ -1,41 +1,28 @@
-// * 工作区语料自动发现。
+// 工作区语料自动发现。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#src-workspace-corpus
+// 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
+// 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。
 
 import fs from 'node:fs'
 import path from 'node:path'
 import { REPO_DIR_NAME, LINKS_FILE_NAME as LAYOUT_LINKS, CONTROL_FILES as LAYOUT_CONTROL } from './workspace-layout.mjs'
 
-/** 仓库文件夹名（相对工作区）。v3 起叫「大肥鱼仓库」（旧名「资料」由归位逻辑改名迁移）。 */
-export const CORPUS_DIR_NAME = REPO_DIR_NAME
+const CORPUS_DIR_NAME = REPO_DIR_NAME
 
-/** 网页链接文件名（相对工作区；按规格位于仓库文件夹内）。 */
 export const LINKS_FILE_NAME = LAYOUT_LINKS
 
-/**
- * 仓库内、但不作为语料采集的控制文件（含 prepare_workspace 生成的模板）。
- * 名单与 `src/workspace-layout.mjs` 单一真相保持一致 —— 旧名 `链接.txt` 也在名单里，
- * 万一同名两版并存（迁移告警的情形），旧的那份也不会被当语料读进去。
- */
 export const CONTROL_FILES = LAYOUT_CONTROL
 
-/** 支持采集的扩展名（与 pipeline 的 TEXT_EXT + 会话/归档一致）。 */
 const INGESTIBLE_EXT = new Set([
   '.txt', '.md', '.markdown', '.html', '.htm', '.log', '.docx',
   '.jsonl', '.zstd', '.zip',
 ])
 
-/** 忽略的噪音文件。 */
 function isNoise(name) {
   return name.startsWith('.') || name.startsWith('~$') || name.endsWith('.tmp')
 }
 
-/**
- * 扫描语料文件夹（递归，跳过隐藏与临时文件）。
- * @param {string} cwd 会话工作区
- * @param {string} [dirName] 文件夹名，默认「语料」
- * @returns {{ dir: string, exists: boolean, files: string[], skipped: string[] }}
- */
-export function scanCorpus(cwd, dirName = CORPUS_DIR_NAME) {
+function scanCorpus(cwd, dirName = CORPUS_DIR_NAME) {
   const dir = path.resolve(cwd, dirName)
   if (!fs.existsSync(dir)) return { dir, exists: false, files: [], skipped: [] }
 
@@ -68,14 +55,7 @@ export function scanCorpus(cwd, dirName = CORPUS_DIR_NAME) {
   return { dir, exists: true, files, skipped }
 }
 
-/**
- * 解析链接文件（按规格位于语料文件夹内）：一行一个链接。
- * 容忍 `#` 注释、行内空白、以及行尾的说明文字（取第一个 http(s) 片段）。
- * @param {string} cwd 会话工作区
- * @param {{ dir?: string, file?: string }} [opts]
- * @returns {{ file: string, exists: boolean, urls: string[], invalid: string[] }}
- */
-export function readLinksFile(cwd, { dir = CORPUS_DIR_NAME, file: fileName = LINKS_FILE_NAME } = {}) {
+function readLinksFile(cwd, { dir = CORPUS_DIR_NAME, file: fileName = LINKS_FILE_NAME } = {}) {
   const file = path.resolve(cwd, dir, fileName)
   if (!fs.existsSync(file)) return { file, exists: false, urls: [], invalid: [] }
 
@@ -98,25 +78,17 @@ export function readLinksFile(cwd, { dir = CORPUS_DIR_NAME, file: fileName = LIN
       invalid.push(text)
     }
   }
-  // 去重但保序
+
   return { file, exists: true, urls: [...new Set(urls)], invalid }
 }
 
-/**
- * 给用户的固定提示：这条约定必须让用户一眼看到。
- */
-export function corpusHint(cwd) {
+function corpusHint(cwd) {
   return [
     `约定：把设定资料放进工作区里的「${CORPUS_DIR_NAME}/」文件夹；`,
     `要抓的网页写进「${CORPUS_DIR_NAME}/${LINKS_FILE_NAME}」，一行一个链接。`,
   ].join('\n')
 }
 
-/**
- * 一次性发现：语料文件夹 + 链接文件。
- * @param {string} cwd 会话工作区
- * @param {{ dir?: string, file?: string }} [opts]
- */
 export function discoverCorpus(cwd, opts = {}) {
   const corpus = scanCorpus(cwd, opts.dir)
   const links = readLinksFile(cwd, opts)
@@ -127,7 +99,7 @@ export function discoverCorpus(cwd, opts = {}) {
     cwd,
     corpus,
     links,
-    /** 是否有可做的活：两者都空就不打扰用户。 */
+
     hasWork: anyFiles || anyLinks,
     hint: corpusHint(cwd),
   }

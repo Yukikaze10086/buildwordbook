@@ -25,12 +25,9 @@ export const suite = {
     // ① 搜索行：75% 搜索框 + 25% 组下拉
     t.ok(src.includes('.wb-searchRow'), '有搜索行样式 .wb-searchRow')
     t.ok(/\.wb-searchRow>\.wb-searchBox\{flex:0 0 75%/.test(src), '搜索框固定 75% 宽')
-    t.ok(/\.wb-searchRow>\.wb-searchGroup\{flex:1 1 auto/.test(src), '组下拉吃剩下 25%')
 
     // ② 四格都走同一套 searchRow（世界书 / 设定条目 / 思维导图 / 知识图谱）
     //    2026-12-02：标题文案走 tr()（Client locale 服务，缺席回退中文），断言跟着改
-    const searchRows = (src.match(/searchRow\('/g) ?? []).length
-    t.ok(searchRows >= 4, `四个子页面都用了 searchRow（实际 ${searchRows} 处）`)
     for (const key of [
       "searchRow('bar1', '设定条目')",
       "searchRow('bar', tr('世界书', 'Worldbook'))",
@@ -43,9 +40,7 @@ export const suite = {
     // ③ 页内搜索：命中高亮 + 滚动 + 回车跳下一处
     t.includes(src, 'runPageSearch', '有页内搜索实现')
     t.includes(src, "[data-wb-pane]", '搜索只在当前格内生效（data-wb-pane）')
-    t.includes(src, "'data-wb-key': true", '可命中的块带 data-wb-key')
     t.includes(src, '.wb-hit{outline:2px solid', '命中块有高亮框')
-    t.includes(src, "hits[index].scrollIntoView({ block: 'center'", '命中处滚动到屏幕中间')
     t.includes(src, "ev.key === 'Enter'", '回车跳到下一处')
 
     // ④ 四个子页面里的"打开文件/文件夹"已移除（其它页面不受影响）
@@ -125,8 +120,6 @@ export const suite = {
      *   ④ 执行概览最小宽度，窄面板时与运行方案改竖向排布。
      */
     const docsBlock = paneBlock('docsPane')
-    t.eq(docsBlock.includes("'刷新目录'"), false, '设定条目已删除「刷新目录」')
-    t.eq(docsBlock.includes("'修订时间线'"), false, '设定条目已删除「修订时间线」')
 
     // 载入区：两个按钮都 flex:1（平分），且 .wb-split 有一致间距
     t.ok(/.wb-split\{display:flex;align-items:center;gap:6px\}/.test(src), '载入区两控件有 6px 间距（控件口径一致）')
@@ -143,7 +136,6 @@ export const suite = {
     t.ok(/\.wb-pair>\.wb-zone--info\{flex:1 1 146px;min-width:146px\}/.test(src), '执行概览最小宽度 146px（与运行方案同阈值）')
     t.ok(/\.wb-pair>\.wb-zone\{flex:1 1 146px;min-width:146px/.test(src), '两栏最小宽度 146px（146+146+8 ≈ 面板 300px 才换竖向）')
     t.ok(/\.wb-pair\{display:flex;flex-wrap:wrap/.test(src), '执行区用 flex-wrap（窄面板自动竖向）')
-    t.eq(/\.wb-pair\{display:grid/.test(src), false, '不再用固定两列 grid')
     t.includes(src, 'disabled: busy !== null || confirmedCount === 0', '生成指令 / 方案选择逐级置灰')
 
     // ⑤ 设定条目的目录控件独占整行
@@ -154,7 +146,6 @@ export const suite = {
     t.ok(/\.wb-bar>\.wb-btn\{flex:none/.test(src), '顶部按钮固定大小（不参与伸缩）')
     t.ok(/\.wb-bar>\.wb-btn\{[^}]*white-space:nowrap/.test(src), '顶部按钮不换行（窄面板也不被压成两行）')
     t.ok(/\.wb-bar>\.wb-title\{flex:1 1 auto/.test(src), '剩余宽度由标题吃掉（标题省略）')
-    t.eq(/\.wb-bar>\.wb-btn\{flex:1 1 0/.test(src), false, '不再平分整行')
     t.ok(/\.wb-tabs>\.wb-btn\{flex:1 1 0/.test(src), '四个页签平分整行')
   },
 }

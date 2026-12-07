@@ -152,6 +152,37 @@ export const suite = {
       const aliasIssue = (check?.conflicts ?? []).find((item) => item.code === 'ALIAS_CONFLICT')
       t.ok(Boolean(aliasIssue), '⑥ wb_validate 报出别名与条目名冲突')
 
+      /* ⑧ 主语纪律：正文不许用别名当第二种写法，也不许写串到别的条目 */
+      await call('wb_write', {
+        action: 'create',
+        target: { category: 'world', name: '月神' },
+        markdown: '# 月神\n简介：夜里的神。\n详情：详情。\n',
+        alias: ['银月'],
+        reason: '建一个带别名的条目',
+      })
+      await call('wb_write', {
+        action: 'create',
+        target: { category: 'geography', name: '夜港' },
+        markdown: '# 夜港\n简介：南方的港。\n详情：银月照在港口上，渔火点点。\n',
+        reason: '正文里误用了别人的别名',
+      })
+      const subjectCheck = await call('wb_validate', { scope: 'chapter' })
+      const cross = (subjectCheck?.conflicts ?? []).find((item) => item.code === 'ALIAS_CROSS_BODY')
+      t.ok(Boolean(cross), '⑧ 正文用了别人的别名 → 报 ALIAS_CROSS_BODY')
+      t.eq(cross?.owner, '月神', '⑧ 回执指出别名属于哪个条目')
+
+      const moon = await call('wb_read', { detail: 'brief', name: '月神', category: 'world' })
+      await call('wb_write', {
+        action: 'update',
+        sid: moon.ref.sid,
+        baseRev: moon.rev,
+        markdown: '# 月神\n简介：银月是夜里的神。\n详情：银月升起时，银月会照亮夜港。\n',
+        reason: '故意在正文里混用别名',
+      })
+      const ownCheck = await call('wb_validate', { scope: 'chapter' })
+      const own = (ownCheck?.conflicts ?? []).find((item) => item.code === 'ALIAS_IN_BODY' && item.name === '月神')
+      t.ok(Boolean(own), '⑧ 正文里混用自己的别名 → 报 ALIAS_IN_BODY')
+
       /* ⑦ schema v5 → v6：老库打开时自动加 aliases 表，且版本写回 6 */
       const { closeAllStores, openStore } = await load('src/store/index.mjs')
       const { SCHEMA_VERSION } = await load('src/store/schema.mjs')
