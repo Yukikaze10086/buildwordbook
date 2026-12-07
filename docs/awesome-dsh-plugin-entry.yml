@@ -1,4 +1,4 @@
-# 提交到插件市场（dsh-market 用的精选列表）的条目文件。
+﻿# 提交到插件市场（dsh-market 用的精选列表）的条目文件。
 #
 # 这份文件要**原样**放到 awesome-dsh-plugin 仓库的：
 #     data/plugins/<你的 GitHub 用户名>__dsh-worldbook.yml
@@ -24,3 +24,5 @@ description:
   en: 'Traceable worldbuilding compendium: plain-text setting entries stay the only source of truth, with 19 wb_* tools, a revision ledger, groups, a knowledge graph and an evolution timeline (graph and timeline are opt-in).'
   zh: '可溯源的世界观设定书：条目是纯文本、是唯一真相，配 19 个 wb_* 工具、台账、分组、知识图谱与演变时间线（图谱与时间线默认关闭）。'
 icon: https://raw.githubusercontent.com/Yukikaze10086/dsh-worldbook/main/assets/icon-180.png
+tarball: https://github.com/Yukikaze10086/dsh-worldbook/releases/download/v2.1.0/dsh-build-worldbook-2.1.0.tgz
+
