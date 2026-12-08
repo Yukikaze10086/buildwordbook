@@ -5,6 +5,8 @@
 ![Node](https://img.shields.io/badge/node-%E2%89%A524.9-3c873a)
 ![DSH](https://img.shields.io/badge/dsh-%E2%89%A50.2.0-6f9bff)
 
+> **中文用户**：完整中文说明见 **[README.zh.md](README.zh.md)**（仓库 About 也附了中文简介）。下面是英文版。
+
 A DeepSeek Harness (DSH) plugin that turns conversations and source material into a **browsable, traceable**
 worldbuilding compendium.
 
