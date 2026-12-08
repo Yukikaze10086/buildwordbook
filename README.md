@@ -1,6 +1,6 @@
-# Worldbook assistant · dsh-worldbook 2.1.0
+# DSH-buildwordbook · 2.1.0
 
-[![CI](https://github.com/Yukikaze10086/dsh-worldbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukikaze10086/dsh-worldbook/actions/workflows/ci.yml)
+[![CI](https://github.com/Yukikaze10086/buildwordbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukikaze10086/buildwordbook/actions/workflows/ci.yml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524.9-3c873a)
 ![DSH](https://img.shields.io/badge/dsh-%E2%89%A50.2.0-6f9bff)
@@ -57,23 +57,23 @@ else from it:
 
 ```bash
 # npm (once published; until then use the GitHub line below)
-dsh plugin add dsh-build-worldbook
+dsh plugin add dsh-buildwordbook
 
 # local directory (development)
-dsh plugin add /absolute/path/to/dsh-worldbook
+dsh plugin add /absolute/path/to/buildwordbook
 
 # or: Settings → Plugins → Add plugin → pick the directory
 
 # straight from GitHub (no clone; the same path the plugin market uses)
-dsh plugin add github:Yukikaze10086/dsh-worldbook
+dsh plugin add github:Yukikaze10086/buildwordbook
 
 # or clone, then add the directory (when you want to edit the code)
-git clone https://github.com/Yukikaze10086/dsh-worldbook.git
-dsh plugin add /absolute/path/to/dsh-worldbook
+git clone https://github.com/Yukikaze10086/buildwordbook.git
+dsh plugin add /absolute/path/to/buildwordbook
 ```
 
 > On DSH Desktop the profile is managed by the app: a CLI install may land in `profiles/web` and never
-> show up in Desktop. Add `github:Yukikaze10086/dsh-worldbook` from **Plugins → Add plugin** instead.
+> show up in Desktop. Add `github:Yukikaze10086/buildwordbook` from **Plugins → Add plugin** instead.
 
 **Restart DSH afterwards** (server-side modules are not hot-reloaded), then open a new session.
 The panel lives in the DSH right sidebar as “世界书助手”. No daily CLI, no install scripts, **zero runtime

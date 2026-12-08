@@ -85,7 +85,7 @@
   接进 `verify`/`prepack`，改了 `client.js` 不升构建号直接失败。
 - **`index.js` 214 行**（预算 ≤300）：辅助函数拆到 `src/server/plugin-support.mjs`。
 - **导出面裁剪**：125 个"没人引用"的导出降级为文件内私有（不删代码）；新增模块 60 个。
-- **改名**：包名 `dsh-worldbook` → **`dsh-build-worldbook`**（npm 上旧名被占）；`cordis.patch.yml`、
+- **改名**：包名 `buildwordbook` → **`buildwordbook`**（npm 上旧名被占）；`cordis.patch.yml`、
   `client.js` 模块 id、`r14` 的标签页 key 同步；**浏览器 localStorage 前缀保持不变**（避免丢用户引导状态）。
   迁移：`node scripts/migrate-profile-name.mjs --apply` 改 profile 依赖键，再 `pnpm install`。
 - **规范重写**：`docs/写作规则.md` → `设定文档规范`（四部分：文档格式 / 写作规则 / 题材细分 / 终止条件），
@@ -113,9 +113,9 @@
 - 实测包体：**87 个文件 / 2.18 MB**（dist 830.6 KB + src 776.3 KB + 根目录 536.7 KB）；
   开发脚本（build-dist / check-syntax / sync-doc-numbers / check-package）不进包。
 - 注意：npm 渠道**还没发布**；首次发布需要 npm 账号、`NPM_TOKEN` 与一次手工 `npm publish`。
-- **包名冲突（2026-12-04 实测）**：`dsh-worldbook` 在 npm 上已被他人占用（maintainer `hyyh`，
+- **包名冲突（2026-12-04 实测）**：`buildwordbook` 在 npm 上已被他人占用（maintainer `hyyh`，
   最新 `0.2.4`，是另一个 SillyTavern 风格的世界书插件）。发布前必须改成 scoped 名
-  （如 `@<npm用户名>/dsh-worldbook`）或换一个未占用的名字；改名的文件清单见交接文档 §5。
+  （如 `@<npm用户名>/buildwordbook`）或换一个未占用的名字；改名的文件清单见交接文档 §5。
 
 ### 许可证（2026-12-03）
 
@@ -190,7 +190,7 @@
   22px / 1.95 / 字距 .04em）保证清晰可读；中文第二行缩进 2.6em，英文收尾行不缩进。
   **纯 CSS 画背景，零图片资源**（面板没有图片引用机制，内联一张 1.2MB 的图会把单文件
   `client.js` 翻几倍）；明暗跟随宿主主题（`--dsw-alias-*`）。看过记在本机
-  （`dsh-worldbook:splash` + 版本戳 `SPLASH_VERSION`），换版本文案才会再出现一次；
+  （`buildwordbook:splash` + 版本戳 `SPLASH_VERSION`），换版本文案才会再出现一次；
   顶部「版本 · 构建号」双击可重看。
   **退出只有一条路**：点「开始吧 →」；整层与内层都不接点击、也不再提示"点任意处"
   （2026-12-03 用户裁决：读一读和跳过不该是同一个动作）。

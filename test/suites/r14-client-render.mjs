@@ -196,7 +196,7 @@ export const suite = {
       return { ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) }
     }
 
-    const bodyComponent = registered.find((item) => item.key === 'dsh-build-worldbook/pane')?.component ?? registered[0]?.component
+    const bodyComponent = registered.find((item) => item.key === 'buildwordbook/pane')?.component ?? registered[0]?.component
     t.ok(Boolean(bodyComponent), '拿到页签正文组件')
 
     // 渲染若干轮：effect 里的 refresh() 走桩 → setState → 下一轮把数据画出来

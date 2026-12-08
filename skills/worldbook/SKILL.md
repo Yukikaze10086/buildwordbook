@@ -1,6 +1,6 @@
 ---
 name: worldbook
-description: 用 dsh-worldbook 维护世界观设定书：条目文档是唯一真相，先读后写，写必带 reason 与 baseRev，导出与导图由脚本派生。
+description: 用 buildwordbook 维护世界观设定书：条目文档是唯一真相，先读后写，写必带 reason 与 baseRev，导出与导图由脚本派生。
 whenToUse: 用户要把对话/资料整理成世界观设定（人物、种族、地理、势力、器物、历史），或要读、改、删、导出已有设定条目时。
 ---
 

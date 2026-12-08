@@ -1,16 +1,16 @@
 {
-  "name": "dsh-build-worldbook",
+  "name": "dsh-buildwordbook",
   "version": "2.1.0",
   "description": "DeepSeek Harness plugin: a traceable worldbook workspace where plain-text setting entries are the only source of truth — 19 wb_* tools in four families (read / write / maintain / generate), a revision ledger, groups, a knowledge graph, on-demand brief injection, and a single-file publish bundle.",
   "type": "module",
   "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Yukikaze10086/dsh-worldbook.git"
+    "url": "git+https://github.com/Yukikaze10086/buildwordbook.git"
   },
-  "homepage": "https://github.com/Yukikaze10086/dsh-worldbook#readme",
+  "homepage": "https://github.com/Yukikaze10086/buildwordbook#readme",
   "bugs": {
-    "url": "https://github.com/Yukikaze10086/dsh-worldbook/issues"
+    "url": "https://github.com/Yukikaze10086/buildwordbook/issues"
   },
   "engines": {
     "node": ">=24.9.0",

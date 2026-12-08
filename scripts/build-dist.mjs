@@ -141,7 +141,7 @@ export function buildDist({ quiet = false } = {}) {
   /* ③ 组装 */
   const prelude = [
     '// ─────────────────────────────────────────────────────────────',
-    '// dsh-worldbook 发布产物（由 scripts/build-dist.mjs 生成，勿手改）',
+    '// buildwordbook 发布产物（由 scripts/build-dist.mjs 生成，勿手改）',
     '// 源码：index.js + src/**.mjs —— 这里压成一个文件，宿主只解析一次模块图。',
     '// ─────────────────────────────────────────────────────────────',
     "import path from 'node:path'",

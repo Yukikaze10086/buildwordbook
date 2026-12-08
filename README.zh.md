@@ -1,6 +1,6 @@
-# 世界书助手 · dsh-worldbook 2.1.0
+# 世界书助手 · dsh-buildwordbook 2.1.0
 
-[![CI](https://github.com/Yukikaze10086/dsh-worldbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukikaze10086/dsh-worldbook/actions/workflows/ci.yml)
+[![CI](https://github.com/Yukikaze10086/buildwordbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukikaze10086/buildwordbook/actions/workflows/ci.yml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524.9-3c873a)
 ![DSH](https://img.shields.io/badge/dsh-%E2%89%A50.2.0-6f9bff)
@@ -50,22 +50,22 @@ DeepSeek Harness（DSH）插件：把对话与资料整理成一份**可查阅�
 
 ```bash
 # 方式一：npm（发布后可用；未发布时用方式四）
-dsh plugin add dsh-build-worldbook
+dsh plugin add dsh-buildwordbook
 
 # 方式二：本地目录（开发时）
-dsh plugin add /绝对路径/dsh-worldbook
+dsh plugin add /绝对路径/buildwordbook
 
 # 方式三：设置 → 插件 → 添加插件 → 选择目录
 
 # 方式四：直接从 GitHub 仓库装（不用 clone；市场收录后也是这条路径）
-dsh plugin add github:Yukikaze10086/dsh-worldbook
+dsh plugin add github:Yukikaze10086/buildwordbook
 
 # 方式五：clone 后按本地目录装（要改代码时用）
-git clone https://github.com/Yukikaze10086/dsh-worldbook.git
-dsh plugin add /绝对路径/dsh-worldbook
+git clone https://github.com/Yukikaze10086/buildwordbook.git
+dsh plugin add /绝对路径/buildwordbook
 ```
 
-> Desktop 版的 profile 由应用管理，命令行加的插件可能装进 `profiles/web` 而不出现在桌面端 —— 桌面端请在**插件 → 添加插件**里填 `github:Yukikaze10086/dsh-worldbook`。
+> Desktop 版的 profile 由应用管理，命令行加的插件可能装进 `profiles/web` 而不出现在桌面端 —— 桌面端请在**插件 → 添加插件**里填 `github:Yukikaze10086/buildwordbook`。
 
 npm 渠道发布后可用；**装完必须重启 DSH**（后端模块不会热重载），再开新会话。面板在 DSH 右侧栏「世界书助手」。
 插件不含日常 CLI、不跑安装脚本、**零运行时依赖**。

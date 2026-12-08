@@ -687,7 +687,7 @@ export const suite = {
       run(windowStub, { querySelector: () => null }, () => { throw new Error('no fetch in test') }, windowStub.localStorage)
 
       t.ok(captured, 'client.js 通过 window.__ModuleLoader__.load 注册')
-      t.eq(captured.id, 'dsh-build-worldbook', '模块 id 与包名一致')
+      t.eq(captured.id, 'buildwordbook', '模块 id 与包名一致')
       const mod = captured.factory(requireStub)
       t.eq(mod.inject, ['slots', 'sidebarRightTabs', 'sidebarRight'], 'inject 声明了三个客户端服务')
       t.eq(typeof mod.apply, 'function', '有 apply')
@@ -728,7 +728,7 @@ export const suite = {
       // 2026-11-26：面板设置改由 localStorage 存（用户裁决），但**工作区**绝不写进去
       t.eq(/localStorage[\s\S]{0,80}workspace/i.test(source), false, '客户端不把工作区写进 localStorage')
       // 2026-12-05 用户裁决（推翻 11-26）：设置改由**服务侧统一保存**，浏览器不再存，避免与工作区 features 分叉
-      t.eq(source.includes("'dsh-worldbook:settings'"), false, '面板设置不再存 localStorage（服务侧权威）')
+      t.eq(source.includes("'buildwordbook:settings'"), false, '面板设置不再存 localStorage（服务侧权威）')
       t.includes(source, "send('settings'", '设置写入走服务端 settings 动作')
       /**
        * 2026-12-04 用户实测：打开「智能导入」后拖文件，插件把宿主（DSH）的拖拽事件整条掐断

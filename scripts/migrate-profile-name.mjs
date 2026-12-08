@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// P17 收尾：把 profile 里 `dsh-worldbook` 的依赖键改名成 `dsh-build-worldbook`。
+// P17 收尾：把 profile 里 `buildwordbook` 的依赖键改名成 `buildwordbook`。
 //
 // 用法：
 //   node scripts/migrate-profile-name.mjs [--profile <dir>]           # 预演（默认）
@@ -11,8 +11,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-const OLD = 'dsh-worldbook'
-const NEW = 'dsh-build-worldbook'
+const OLD = 'buildwordbook'
+const NEW = 'buildwordbook'
 const argv = process.argv.slice(2)
 const idx = argv.indexOf('--profile')
 const profileDir = idx >= 0 ? argv[idx + 1] : process.env.DSH_PROFILE_DIR || path.join(os.homedir(), '.dsh', 'profiles', 'desktop')

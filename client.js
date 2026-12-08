@@ -3,7 +3,7 @@
 // 可改：面板内部实现（渲染 / 样式 / 交互）—— 改完必须 bump 下一行的 CLIENT_BUILD，否则用户浏览器跑旧面板。
 // 不可改：面板动作名（/api/worldbook 的 action）、`data-wb-*` 属性、CSS 类名里被测试断言的那批（见 r6/r14）。
 window.__ModuleLoader__.load({
-  id: 'dsh-build-worldbook',
+  id: 'buildwordbook',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -66,7 +66,7 @@ window.__ModuleLoader__.load({
     }
     const TAB_SLOT = 'sidebar.right.pane.tab'
     const TITLE_SLOT = 'sidebar.right.pane.tab.title'
-    const TAB_ID = 'dsh-build-worldbook/pane'
+    const TAB_ID = 'buildwordbook/pane'
     const TAB_KIND = 'worldbook'
 
     const BASE_NAME = '世界书助手'
@@ -85,7 +85,7 @@ window.__ModuleLoader__.load({
 
 const COPY_VERIFY = 'verify'
 
-const LAST_FAIL_KEY = 'dsh-worldbook:last-fail'
+const LAST_FAIL_KEY = 'buildwordbook:last-fail'
 
 function readLocalJson(key, fallback) {
   try {
@@ -97,7 +97,7 @@ function readLocalJson(key, fallback) {
   }
 }
 
-const ONBOARD_KEY = 'dsh-worldbook:onboarded'
+const ONBOARD_KEY = 'buildwordbook:onboarded'
 function readOnboardFlag() {
   try {
     return typeof window !== 'undefined' && window.localStorage?.getItem?.(ONBOARD_KEY) === '1'
@@ -113,7 +113,7 @@ function markOnboardFlag() {
   }
 }
 
-const SPLASH_KEY = 'dsh-worldbook:splash'
+const SPLASH_KEY = 'buildwordbook:splash'
 const SPLASH_VERSION = '2026-12-07.4'
 /**
  * 开屏语言：真实浏览器里随机；测试/无 crypto 的环境固定中文（保证渲染断言确定）。

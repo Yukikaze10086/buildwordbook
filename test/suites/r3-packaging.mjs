@@ -17,7 +17,7 @@ export const suite = {
   batch: 'R3',
   async run(t) {
     /* ── 清单基础 ──────────────────────────────────────── */
-    t.eq(pkg.name, 'dsh-build-worldbook', '包名与 patch/README 一致（⚠️ npm 上 dsh-worldbook 已被他人占用，发布前必须改名或加 scope，见 报告/交接-世界书插件-2026-12-03-全量.md §5）')
+    t.eq(pkg.name, 'dsh-buildwordbook', '包名与 patch/README 一致（⚠️ npm 上 buildwordbook 已被他人占用，发布前必须改名或加 scope，见 报告/交接-世界书插件-2026-12-03-全量.md §5）')
     t.eq(pkg.version, '2.1.0', '版本 2.1.0')
     t.eq(pkg.private, undefined, '没有 private:true（市场装不了私有包）')
     t.eq(pkg.type, 'module', 'ESM')
@@ -222,6 +222,6 @@ export const suite = {
     /* ── 版本一致性 ────────────────────────────────────── */
     const ddl = fs.readFileSync(path.join(ROOT, 'src/store/schema.mjs'), 'utf8')
     t.match(ddl, /app_version',\s*'2\.1\.0'|'app_version', String\(SCHEMA_VERSION\)\)|app_version/, 'schema 里带 app_version')
-    t.includes(fs.readFileSync(path.join(ROOT, 'cordis.patch.yml'), 'utf8'), 'name: dsh-build-worldbook', 'patch 里的包名与 package.json 一致')
+    t.includes(fs.readFileSync(path.join(ROOT, 'cordis.patch.yml'), 'utf8'), 'name: dsh-buildwordbook', 'patch 里的包名与 package.json 一致')
   },
 }

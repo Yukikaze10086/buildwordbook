@@ -6,7 +6,7 @@
 # 新旧并存会重复注册工具名 `wb_*`、技能 `worldbook` 与路由 `/api/worldbook`。
 - insert:
     - id: worldbook
-      name: dsh-build-worldbook
+      name: dsh-buildwordbook
       config:
         # 仓库：用户投料与分享链接（相对会话工作区）
         repoDir: 大肥鱼仓库

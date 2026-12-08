@@ -1,4 +1,4 @@
-// dsh-worldbook 2.1.0 —— Host 半边：只做**注册与转发**（施工 §4：≤300 行）。
+// buildwordbook 2.1.0 —— Host 半边：只做**注册与转发**（施工 §4：≤300 行）。
 // 设计说明、历史取舍与踩过的坑见 docs/代码解析.md#index.js
 // 可改：内部实现（重构 / 性能 / 注释）—— 改完跑 node scripts/check-syntax.mjs && node test/run.mjs。
 // 不可改：工具名与参数、错误码、工作区目录名、台账与库结构字段；这些是对外契约（见 docs/守卫总表.md）。

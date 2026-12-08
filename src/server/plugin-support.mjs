@@ -72,8 +72,8 @@ function resolveDataDir(ctx, config) {
   if (config.dataDir) return path.resolve(config.dataDir)
   const fromCtx = optionalService(ctx, 'dataDir')
   if (fromCtx) return path.resolve(String(fromCtx))
-  if (process.env.DSH_PROFILE_DIR) return path.join(process.env.DSH_PROFILE_DIR, '.dsh-worldbook')
-  return path.join(os.homedir(), '.dsh', 'plugin-data', 'dsh-worldbook')
+  if (process.env.DSH_PROFILE_DIR) return path.join(process.env.DSH_PROFILE_DIR, '.buildwordbook')
+  return path.join(os.homedir(), '.dsh', 'plugin-data', 'buildwordbook')
 }
 
 export function normalizeConfig(ctx, raw = {}, { defaults, packageDir }) {
