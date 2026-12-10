@@ -6,11 +6,11 @@
   "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Yukikaze10086/buildwordbook.git"
+    "url": "git+https://github.com/Yukikaze10086/dsh-buildwordbook.git"
   },
-  "homepage": "https://github.com/Yukikaze10086/buildwordbook#readme",
+  "homepage": "https://github.com/Yukikaze10086/dsh-buildwordbook#readme",
   "bugs": {
-    "url": "https://github.com/Yukikaze10086/buildwordbook/issues"
+    "url": "https://github.com/Yukikaze10086/dsh-buildwordbook/issues"
   },
   "engines": {
     "node": ">=24.9.0",
