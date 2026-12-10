@@ -39,6 +39,7 @@
     "cordis.patch.yml",
     "icon.svg",
     "README.md",
+    "README.en.md",
     "README.zh.md",
     "AGENTS.md",
     "插件说明.md",
@@ -99,3 +100,4 @@
     "access": "public"
   }
 }
+

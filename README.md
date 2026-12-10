@@ -1,111 +1,117 @@
-# DSH-buildwordbook
+﻿# 世界书助手 · dsh-buildwordbook
 
 [![CI](https://github.com/Yukikaze10086/dsh-buildwordbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukikaze10086/dsh-buildwordbook/actions/workflows/ci.yml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524.9-3c873a)
 ![DSH](https://img.shields.io/badge/dsh-%E2%89%A50.2.0-6f9bff)
 
-English | [简体中文](README.zh.md)
+简体中文 | [English](README.en.md)
 
-A DeepSeek Harness (DSH) plugin that turns conversations and source material into a **browsable, traceable worldbuilding compendium**.
+DeepSeek Harness（DSH）插件：把对话与资料整理成一份**可查阅、可溯源、可修订、可导出**的世界观设定书。
 
-## Positioning
+## 自身定位
 
-`dsh-buildwordbook` is a **workspace + toolchain**, not a chat-only prompt pack.
+`dsh-buildwordbook` 是**工作区 + 工具链**，不是一段聊天提示词。
 
-- The setting itself is plain text: one entry = one `.txt` file.
-- SQLite is an index and revision ledger, never the source of truth.
-- HTML / JSON / mind map / knowledge graph are derived artifacts.
-- Every write has a reason, a revision, and a source anchor.
+- 设定本身是纯文本：一条设定 = 一个 `.txt` 文件；
+- SQLite 只做索引与台账，**不是真相**；
+- HTML / JSON / 思维导图 / 知识图谱都是派生物；
+- 每次写入都有 `reason`、修订版本与来源定位。
 
-It is for people maintaining a long-lived setting library across novels, campaigns, games, or shared worldbuilding projects.
+它适合长期维护同一套设定库的人：写长篇小说、跑团、做游戏世界观，或多人共享一个世界观项目。
 
-## What it can do
+## 它可以做什么
 
-- **Write and maintain entries**: create / update / section / append / variant / move / merge / archive, with `baseRev` conflict checks.
-- **Keep provenance**: `用户原文` must point to confirmed sources; two-phase gate requires a covering draft before claiming a source.
-- **Group by work**: group-first workspace, one `设定.db` per group, default group `未分组` also has its own folder.
-- **Search and inject**: full-text search, index listing, on-demand brief packs for a scene or entity.
-- **Build a knowledge graph**: 16 relation types, relationship queries, graph export, optional evolution timeline.
-- **Export deliverables**: self-contained HTML, JSON, Markdown, mind map, graph.
-- **Panel workflow**: import material, confirm sources, generate a task book, export products; the agent writes through the tools.
+- **写与维护条目**：create / update / section / append / variant / move / merge / archive，带 `baseRev` 冲突检查。
+- **保留溯源**：`用户原文` 必须指向已确认来源；两段式闸门要求先有覆盖同区间的拆解草稿。
+- **按作品分组**：组优先工作区，每个组一个 `设定.db`；默认组 `未分组` 也有自己的文件夹。
+- **检索与注入**：全文搜索、索引浏览、按场景/实体生成 `wb_brief` 注入包。
+- **知识图谱**：16 类关系、关系查询、图谱导出、可选的演变时间线。
+- **导出成品**：自包含 HTML、JSON、Markdown、思维导图、知识图谱。
+- **面板工作流**：导入语料、确认来源、生成任务书、导出成品；写条目的动作由 agent 走工具完成。
 
-## What it cannot do
+## 它不能做什么
 
-- It cannot decide which sources are authoritative for you; source confirmation is a human step in the panel.
-- It cannot guarantee semantic truth or canon consistency; it guarantees structure, provenance, and traceability.
-- It does not write a novel or generate a whole setting from nothing; it organizes and derives what you give it.
-- It does not edit user material in place; intake is copied into the workspace.
-- It does not replace review: `wb_validate` checks deterministic rules, not whether a setting is a good idea.
+- 不能替你判断哪些来源算数；来源确认是面板里的人工步骤。
+- 不能保证“设定在语义上一定正确/不自相矛盾”；它保证结构、来源与可追溯性。
+- 不会凭空写出一整本设定；它负责组织、校验与派生你提供的内容。
+- 不会原地修改用户投料；导入是复制进工作区。
+- 不替代人工 review：`wb_validate` 只做确定性检查，不判断“这个设定好不好”。
 
-## Workspace layout (v2)
+## 工作区结构（v2）
 
 ```text
 大肥鱼仓库/
-├── 未分组/                      ← default group
+├── 未分组/                      ← 默认组
 │   ├── 投递/
 │   └── 分享链接/链接清单.txt
-└── <group>/
+└── <组>/
     ├── 投递/
     └── 分享链接/链接清单.txt
 
 大肥鱼工作室/
-├── .wb/                         ← global: features / panel settings / layout / registry
+├── .wb/                         ← 全局：features / 面板设置 / layout / 组注册表
 ├── 未分组/
-│   ├── 设定/*.txt               ← source of truth
-│   ├── 设定.db                  ← index + ledger
-│   ├── 成品/                    ← book / mind map / graph / timeline
+│   ├── 设定/*.txt               ← 唯一真相
+│   ├── 设定.db                  ← 索引 + 台账
+│   ├── 成品/                    ← 世界书 / 导图 / 图谱 / 时间线
 │   └── 工作区/
 │       ├── 草稿/
 │       ├── 回收站/
 │       ├── 任务书.md
 │       ├── 清单.json
 │       └── 来源清单.json
-└── <group>/                     ← same shape as 未分组
+└── <组>/                        ← 与未分组同构
 ```
 
-## Install
+## 安装
 
 ```bash
-# from GitHub (recommended during beta)
+# 从 GitHub 安装（内测推荐）
 dsh plugin add github:Yukikaze10086/dsh-buildwordbook
 
-# or install a local checkout
-dsh plugin add /absolute/path/to/dsh-buildwordbook
+# 或安装本地目录
+dsh plugin add /绝对路径/dsh-buildwordbook
 ```
 
-Or download the beta zip from the [latest release](https://github.com/Yukikaze10086/dsh-buildwordbook/releases/tag/v2.1.0), extract it, and add the extracted plugin folder from **Plugins → Add plugin**.
+也可以从 [最新 Release](https://github.com/Yukikaze10086/dsh-buildwordbook/releases/tag/v2.1.0) 下载内测 zip，解压后从 **插件 → 添加插件** 选择解压出的插件目录。
 
-> Uninstall the old 2.0 bundle first. Old and new bundles register the same `wb_*` tool names.
+> 升级前先卸载 2.0 的旧 bundle；新旧并存会重复注册同名 `wb_*` 工具。
 
-## Quick start
+## 五分钟上手
 
-1. Open the right-side **世界书助手** panel and click **检查工作区**.
-2. Drop material into `大肥鱼仓库/<group>/投递/` or use **智能导入**.
-3. Generate the source list, confirm the sources that count, then generate the task book.
-4. Let the agent write entries with `wb_write`.
-5. Run `wb_validate`, then `wb_export_book` to produce `成品/世界书.html`.
+1. 打开右侧栏「世界书助手」，点 **检查工作区**。
+2. 把资料放进 `大肥鱼仓库/<组>/投递/`，或用 **智能导入**。
+3. 生成清单，勾选并确认来源，生成任务书。
+4. 让 agent 通过 `wb_write` 写条目。
+5. `wb_validate` 后 `wb_export_book`，成品在 `成品/世界书.html`。
 
-## Compatibility and quality
+## 兼容与质量
 
-- DSH `>= 0.2.0`; Node `>= 24.9.0`
-- Zero runtime dependencies (Node built-ins + `node:sqlite`)
-- 2.1.0: **55 suites / 2,670 assertions / 3 skipped, all green**
-- Same-corpus 2.0 vs 2.1 product comparison: `summary/detail/sources/children` differences = 0
-
-## Documentation
-
-| Reader | Start here |
+| 运行时 | 版本 |
 |---|---|
-| Humans (Chinese) | [`插件说明.md`](插件说明.md) · [`常见问题.md`](常见问题.md) |
-| Agents / automation | [`AGENTS.md`](AGENTS.md) · [`skills/worldbook/SKILL.md`](skills/worldbook/SKILL.md) |
-| Design and guards | [`docs/`](docs) |
-| Changelog | [`CHANGELOG.md`](CHANGELOG.md) |
+| Node | >= 24.9.0 |
+| DSH | >=0.2.0 |
 
-## Roadmap
+- 零运行时依赖（Node 内置模块 + `node:sqlite`）
+- 2.1.0：**55 套件 / 2,670 断言 / 3 skip，全绿**
+- 同语料 2.0 / 2.1 成品对比：`summary/detail/sources/children` 差异 = 0
 
-_No roadmap entries yet._
+## 文档
 
-## License
+| 读者 | 先读 |
+|---|---|
+| 人（安装 / 使用 / 排错） | [`插件说明.md`](插件说明.md) · [`常见问题.md`](常见问题.md) |
+| agent / 自动化 | [`AGENTS.md`](AGENTS.md) · [`skills/worldbook/SKILL.md`](skills/worldbook/SKILL.md) |
+| 设计与守卫 | [`docs/`](docs) |
+| 变更记录 | [`CHANGELOG.md`](CHANGELOG.md) |
 
-[AGPL-3.0-or-later](LICENSE).
+## 预期更新路线
+
+_暂未公布路线图。_
+
+## 许可
+
+[AGPL-3.0-or-later](LICENSE)。
+
+

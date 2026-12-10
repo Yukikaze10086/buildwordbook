@@ -1,4 +1,4 @@
-// 契约守卫（2026-11-27 新增）：把"发出去必炸"的三类漂移钉在测试里。
+﻿// 契约守卫（2026-11-27 新增）：把"发出去必炸"的三类漂移钉在测试里。
 //
 // 为什么要有这一套：1868 条断言全绿，但发布包漏了 `src/`、`wb_append` 的参数名不在 schema 里、
 // `wb_graph{action:"link"}` 被 schema 挡在门外 —— 三件事都是"测试全绿、用户装不上"。
@@ -80,7 +80,7 @@ export const suite = {
     /* ── ②' README ⇄ 代码 一致性（缺口 2，2026-12-02）───────────────────
      * 目录改名之后两份 README 都还写着「工作区/成品」，兼容性表也还写着旧 Node 下限 ——
      * 文档漂移没有任何守卫，全靠人记得改。这里把它钉住：目录块只认新名，engines 对得上。 */
-    for (const readme of ['README.md', 'README.zh.md']) {
+    for (const readme of ['README.md', 'README.en.md']) {
       const text = fs.readFileSync(path.join(ROOT, readme), 'utf8')
       const layoutBlock = (text.match(/```[\s\S]*?```/g) ?? []).find((block) => block.includes('未分组') && block.includes('设定')) ?? ''
       t.ok(layoutBlock.includes('未分组'), `${readme} 的目录块有默认组「未分组」`)
@@ -364,3 +364,4 @@ export const suite = {
     t.eq(glued.length, 0, `没有"注释和 export 粘在一行"（会破坏 dist 打包）：${glued.map((f) => path.relative(ROOT, f)).join(', ')}`)
   },
 }
+
