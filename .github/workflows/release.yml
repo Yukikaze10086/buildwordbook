@@ -1,6 +1,6 @@
-name: Release
+﻿name: Release
 
-# 打 tag（v2.1.0）或手动触发：先跑与 CI 相同的守门，再发 npm（带 provenance）。
+# 打 tag（v2.1.1）或手动触发：先跑与 CI 相同的守门，再发 npm（带 provenance）。
 # 前置：仓库 Settings → Secrets 里配 NPM_TOKEN（Automation token，绕过 2FA 用）；
 #       npm 账号对该包名有发布权；tag 必须与 package.json 的 version 一致。
 on:

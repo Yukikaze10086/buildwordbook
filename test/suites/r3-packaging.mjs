@@ -18,7 +18,7 @@ export const suite = {
   async run(t) {
     /* ── 清单基础 ──────────────────────────────────────── */
     t.eq(pkg.name, 'dsh-buildwordbook', '包名与 patch/README 一致（⚠️ npm 上 buildwordbook 已被他人占用，发布前必须改名或加 scope，见 报告/交接-世界书插件-2026-12-03-全量.md §5）')
-    t.eq(pkg.version, '2.1.0', '版本 2.1.0')
+    t.eq(pkg.version, '2.1.1', '版本 2.1.1')
     t.eq(pkg.private, undefined, '没有 private:true（市场装不了私有包）')
     t.eq(pkg.type, 'module', 'ESM')
     t.eq(pkg.license, 'AGPL-3.0-or-later', 'license 字段是 AGPL-3.0-or-later')

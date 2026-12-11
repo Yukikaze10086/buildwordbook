@@ -1,4 +1,4 @@
-# DSH-buildwordbook
+﻿# DSH-buildwordbook
 
 [![CI](https://github.com/Yukikaze10086/dsh-buildwordbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukikaze10086/dsh-buildwordbook/actions/workflows/ci.yml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
@@ -81,7 +81,7 @@ dsh plugin add github:Yukikaze10086/dsh-buildwordbook
 dsh plugin add /absolute/path/to/dsh-buildwordbook
 ```
 
-Or download the beta zip from the [latest release](https://github.com/Yukikaze10086/dsh-buildwordbook/releases/tag/v2.1.0), extract it, and add the extracted plugin folder from **Plugins → Add plugin**.
+Or download the beta zip from the [latest release](https://github.com/Yukikaze10086/dsh-buildwordbook/releases/tag/v2.1.1), extract it, and add the extracted plugin folder from **Plugins → Add plugin**.
 
 > Uninstall the old 2.0 bundle first. Old and new bundles register the same `wb_*` tool names.
 
@@ -101,7 +101,7 @@ Or download the beta zip from the [latest release](https://github.com/Yukikaze10
 | DSH | >=0.2.0 |
 
 - Zero runtime dependencies (Node built-ins + `node:sqlite`)
-- 2.1.0: **55 suites / 2,670 assertions / 3 skipped, all green**
+- 2.1.1: **55 suites / 2,670 assertions / 3 skipped, all green**; the release tarball now uses npm's required single `package/` root
 - Same-corpus 2.0 vs 2.1 product comparison: `summary/detail/sources/children` differences = 0
 
 ## Documentation

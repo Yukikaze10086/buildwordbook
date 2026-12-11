@@ -81,7 +81,7 @@ dsh plugin add github:Yukikaze10086/dsh-buildwordbook
 dsh plugin add /绝对路径/dsh-buildwordbook
 ```
 
-也可以从 [最新 Release](https://github.com/Yukikaze10086/dsh-buildwordbook/releases/tag/v2.1.0) 下载内测 zip，解压后从 **插件 → 添加插件** 选择解压出的插件目录。
+也可以从 [最新 Release](https://github.com/Yukikaze10086/dsh-buildwordbook/releases/tag/v2.1.1) 下载内测 zip，解压后从 **插件 → 添加插件** 选择解压出的插件目录。
 
 > 升级前先卸载 2.0 的旧 bundle；新旧并存会重复注册同名 `wb_*` 工具。
 
@@ -101,7 +101,7 @@ dsh plugin add /绝对路径/dsh-buildwordbook
 | DSH | >=0.2.0 |
 
 - 零运行时依赖（Node 内置模块 + `node:sqlite`）
-- 2.1.0：**55 套件 / 2,670 断言 / 3 skip，全绿**
+- 2.1.1：**55 套件 / 2,670 断言 / 3 skip，全绿**；发布包改为 npm 规范的单一 `package/` 顶层目录
 - 同语料 2.0 / 2.1 成品对比：`summary/detail/sources/children` 差异 = 0
 
 ## 文档

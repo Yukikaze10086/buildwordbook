@@ -13,7 +13,7 @@
   ],
   "format": 1,
   "title": "Worldbook plugins",
-  "description": "A minimal index for buildwordbook.",
+  "description": "A minimal index for dsh-buildwordbook.",
   "metadata": {
     "categories": [
       { "id": "tools", "title": "Tools" }
@@ -24,8 +24,8 @@
       "name": "dsh-buildwordbook",
       "metadata": {
         "title": "Worldbook assistant",
-        "description": "Traceable worldbuilding compendium: plain-text setting entries are the only source of truth, with ten wb_* tools, a revision ledger, groups, a knowledge graph and an evolution timeline.",
-        "author": "buildwordbook contributors",
+        "description": "Traceable worldbuilding compendium: plain-text setting entries are the only source of truth, with 19 wb_* tools, a revision ledger, groups, a knowledge graph and an evolution timeline.",
+        "author": "Yukikaze10086",
         "homepage": "https://github.com/Yukikaze10086/dsh-buildwordbook",
         "category": "tools",
         "labels": ["worldbuilding", "writing", "sqlite"],
@@ -37,13 +37,13 @@
       },
       "versions": [
         {
-          "version": "2.1.0",
+          "version": "2.1.1",
           "publishTimestamp": "2026-11-24T00:00:00Z",
           "source": { "type": "npm", "registry": "https://registry.npmjs.org/" },
           "engines": { "dsh": ">=0.2.0" }
         },
         {
-          "version": "2.1.0",
+          "version": "2.1.1",
           "publishTimestamp": "2026-11-24T00:00:00Z",
           "source": { "type": "git", "url": "https://github.com/Yukikaze10086/dsh-buildwordbook", "commit": "<40 位 commit>", "path": "/" },
           "engines": { "dsh": ">=0.2.0" }
