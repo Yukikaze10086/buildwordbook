@@ -1,4 +1,4 @@
-// R4-1：面板通道（/api/worldbook）+ 浏览器半包契约。
+﻿// R4-1：面板通道（/api/worldbook）+ 浏览器半包契约。
 //
 // 面板不走工具，所以这套要分别验两头：
 //   ① Host 侧动作：直接调 handlePanelRequest，断言动作表、错误码、core 同源、成品落点；
@@ -687,7 +687,7 @@ export const suite = {
       run(windowStub, { querySelector: () => null }, () => { throw new Error('no fetch in test') }, windowStub.localStorage)
 
       t.ok(captured, 'client.js 通过 window.__ModuleLoader__.load 注册')
-      t.eq(captured.id, 'buildwordbook', '模块 id 与包名一致')
+      t.eq(captured.id, 'dsh-buildwordbook', '模块 id 与包名一致')
       const mod = captured.factory(requireStub)
       t.eq(mod.inject, ['slots', 'sidebarRightTabs', 'sidebarRight'], 'inject 声明了三个客户端服务')
       t.eq(typeof mod.apply, 'function', '有 apply')
@@ -1051,3 +1051,4 @@ export const suite = {
     }
   },
 }
+
