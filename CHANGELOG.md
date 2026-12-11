@@ -2,6 +2,15 @@
 
 ## 2.1.0（未发布，版本号锁死）
 
+### 2026-12-12 · 升级提醒与 client 修复
+
+- **2.0 → 2.1 升级提醒**：2.0 的包名是 `@local/dsh-worldbook` / `dsh-worldbook`，2.1 起改为
+  `dsh-buildwordbook`；升级前必须备份 `大肥鱼仓库/`、`大肥鱼工作室/` 与插件数据目录，
+  先卸载旧 bundle，再安装新版本，避免重复注册 `wb_*` / `worldbook` / `/api/worldbook`。
+- **client 半包修复**：`client.js` 模块 id 从 `buildwordbook` 改为 `dsh-buildwordbook`，
+  与包名一致；`CLIENT_BUILD` / `SPLASH_VERSION` 升到 `2026-12-07.5`。修复右侧栏不显示页签。
+- `r4-panel` 的模块 id 断言同步。
+
 ### 2026-12-07 · 布局 v2 路径模型（L1，未接线）
 
 - 新增 `src/workspace-layout-v2.mjs`：**组优先**——`大肥鱼仓库/<组>/{投递,分享链接}`、
