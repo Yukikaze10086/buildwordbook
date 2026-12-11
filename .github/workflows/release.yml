@@ -9,8 +9,10 @@ name: Release
 #      YAML 会把整行当成嵌套键解析，**整份 workflow 因此无效** —— Actions 上表现为
 #      0 个 job 的失败运行（#28 / #29 / #30 都是），npm 其实从来没有被发布过一次。
 #      改用 `run: |` 块标量，冒号不再是语法。
-#   2. 仓库里没有 NPM_TOKEN 时 publish 步骤必然红。改成「有 secret 才发、没有就跳过」，
-#      免得每次推 main 都留下一个红叉。
+#   2. 仓库里配的 NPM_TOKEN 已失效（2026-12-12 实测：publish 走到 registry 后返回
+#      `E404 PUT https://registry.npmjs.org/dsh-buildwordbook`，即 token 无发布权/已过期），
+#      每次打 tag 都会留一个红叉。改为**显式开关**：仓库变量 PUBLISH_NPM=true 才发 npm，
+#      其余情况跳过（市场走 Release 里的 tarball，不依赖 npm）。
 on:
   push:
     tags: ['v*']
@@ -23,8 +25,6 @@ permissions:
 jobs:
   publish:
     runs-on: windows-latest
-    env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -50,5 +50,7 @@ jobs:
           node -e "const v=require('./package.json').version; const t=(process.env.GITHUB_REF_NAME||'').replace(/^v/,''); if(!process.env.GITHUB_REF_NAME){console.log('workflow_dispatch: 跳过 tag 校验')}else if(t!==v){console.error('tag',t,'!= package.json',v);process.exit(1)}else{console.log('tag ok:',v)}"
 
       - name: 发布到 npm
-        if: env.NODE_AUTH_TOKEN != ''
+        if: vars.PUBLISH_NPM == 'true'
         run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
