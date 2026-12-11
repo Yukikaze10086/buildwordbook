@@ -3,7 +3,7 @@
 // 可改：面板内部实现（渲染 / 样式 / 交互）—— 改完必须 bump 下一行的 CLIENT_BUILD，否则用户浏览器跑旧面板。
 // 不可改：面板动作名（/api/worldbook 的 action）、`data-wb-*` 属性、CSS 类名里被测试断言的那批（见 r6/r14）。
 window.__ModuleLoader__.load({
-  id: 'buildwordbook',
+  id: 'dsh-buildwordbook',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -71,7 +71,7 @@ window.__ModuleLoader__.load({
 
     const BASE_NAME = '世界书助手'
 
-    const CLIENT_BUILD = '2026-12-07.4'
+    const CLIENT_BUILD = '2026-12-07.5'
 
     const PHASE_LABEL = {
       idle: '未开始',
@@ -114,7 +114,7 @@ function markOnboardFlag() {
 }
 
 const SPLASH_KEY = 'buildwordbook:splash'
-const SPLASH_VERSION = '2026-12-07.4'
+const SPLASH_VERSION = '2026-12-07.5'
 /**
  * 开屏语言：真实浏览器里随机；测试/无 crypto 的环境固定中文（保证渲染断言确定）。
  * 想固定看某一页：控制台执行 `window.__WB_SPLASH_LANG__ = 'en'` 后刷新。
@@ -5046,4 +5046,5 @@ summary.wb-ddHead,.wb-ddHead{display:flex;align-items:center;gap:6px;min-height:
     }
   },
 })
+
 
