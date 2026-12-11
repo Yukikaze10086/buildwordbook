@@ -64,6 +64,13 @@ It is for people maintaining a long-lived setting library across novels, campaig
 └── <group>/                     ← same shape as 未分组
 ```
 
+## Upgrading from 2.0.0 (back up first)
+
+- The 2.0 package name was `@local/dsh-worldbook` / `dsh-worldbook`; **2.1 is `dsh-buildwordbook`**, and the repository is `dsh-buildwordbook`.
+- Back up `大肥鱼仓库/`, `大肥鱼工作室/`, and the plugin data directory (`bindings.json`, `panel-settings.json`, tickets, keys) before upgrading.
+- **Uninstall the old 2.0 bundle first, then install 2.1.** Running both registers duplicate `wb_*` tools, the `worldbook` skill, and `/api/worldbook`.
+- Old workspaces are not migrated automatically. Run `scripts/relayout-v2.mjs --dry-run`, review the report, then `--apply`; migration is copy-based and leaves the source workspace untouched.
+
 ## Install
 
 ```bash
