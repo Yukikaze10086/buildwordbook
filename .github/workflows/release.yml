@@ -1,8 +1,16 @@
-﻿name: Release
+name: Release
 
 # 打 tag（v2.1.1）或手动触发：先跑与 CI 相同的守门，再发 npm（带 provenance）。
 # 前置：仓库 Settings → Secrets 里配 NPM_TOKEN（Automation token，绕过 2FA 用）；
 #       npm 账号对该包名有发布权；tag 必须与 package.json 的 version 一致。
+#
+# 2026-12-12 修（两个一直没被发现的问题）：
+#   1. 「校验 tag」那一步的 run: 是一行 node -e 脚本，脚本里的字符串含有「冒号 + 空格」，
+#      YAML 会把整行当成嵌套键解析，**整份 workflow 因此无效** —— Actions 上表现为
+#      0 个 job 的失败运行（#28 / #29 / #30 都是），npm 其实从来没有被发布过一次。
+#      改用 `run: |` 块标量，冒号不再是语法。
+#   2. 仓库里没有 NPM_TOKEN 时 publish 步骤必然红。改成「有 secret 才发、没有就跳过」，
+#      免得每次推 main 都留下一个红叉。
 on:
   push:
     tags: ['v*']
@@ -15,6 +23,8 @@ permissions:
 jobs:
   publish:
     runs-on: windows-latest
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -36,9 +46,9 @@ jobs:
         run: node scripts/check-package.mjs
 
       - name: 校验 tag 与 package.json version 一致
-        run: node -e "const v=require('./package.json').version; const t=(process.env.GITHUB_REF_NAME||'').replace(/^v/,''); if(!process.env.GITHUB_REF_NAME){console.log('workflow_dispatch: 跳过 tag 校验')}else if(t!==v){console.error('tag',t,'!= package.json',v);process.exit(1)}else{console.log('tag ok:',v)}"
+        run: |
+          node -e "const v=require('./package.json').version; const t=(process.env.GITHUB_REF_NAME||'').replace(/^v/,''); if(!process.env.GITHUB_REF_NAME){console.log('workflow_dispatch: 跳过 tag 校验')}else if(t!==v){console.error('tag',t,'!= package.json',v);process.exit(1)}else{console.log('tag ok:',v)}"
 
       - name: 发布到 npm
+        if: env.NODE_AUTH_TOKEN != ''
         run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
