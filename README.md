@@ -64,6 +64,13 @@ DeepSeek Harness（DSH）插件：把对话与资料整理成一份**可查阅�
 └── <组>/                        ← 与未分组同构
 ```
 
+## 从 2.0.0 升级（务必先备份）
+
+- 2.0 的包名是 `@local/dsh-worldbook` / `dsh-worldbook`；**2.1 起改为 `dsh-buildwordbook`**，仓库名是 `dsh-buildwordbook`。
+- 升级前请备份：`大肥鱼仓库/`、`大肥鱼工作室/`，以及插件数据目录（`bindings.json`、`panel-settings.json`、写票、钥匙）。
+- **先卸载 2.0 的旧 bundle，再安装 2.1**；新旧同时启用会重复注册 `wb_*`、`worldbook` 技能与 `/api/worldbook`。
+- 旧工作区不会自动迁移。先跑 `scripts/relayout-v2.mjs --dry-run` 看报告，确认后再 `--apply`；迁移是复制式，源工作区不变。
+
 ## 安装
 
 ```bash
