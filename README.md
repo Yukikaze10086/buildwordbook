@@ -1,4 +1,4 @@
-﻿# 世界书助手 · dsh-buildwordbook
+# 世界书助手 · dsh-buildwordbook
 
 [![CI](https://github.com/Yukikaze10086/dsh-buildwordbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukikaze10086/dsh-buildwordbook/actions/workflows/ci.yml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
@@ -105,6 +105,12 @@ dsh plugin add /绝对路径/dsh-buildwordbook
 | agent / 自动化 | [`AGENTS.md`](AGENTS.md) · [`skills/worldbook/SKILL.md`](skills/worldbook/SKILL.md) |
 | 设计与守卫 | [`docs/`](docs) |
 | 变更记录 | [`CHANGELOG.md`](CHANGELOG.md) |
+
+## 反馈与支持
+
+- **GitHub Issues**：<https://github.com/Yukikaze10086/dsh-buildwordbook/issues>
+- **QQ 群**：**1033522020**（在 QQ 里搜索群号加入；内测问题、使用交流、需求反馈）
+- 提问时请带上：DSH 版本、插件版本、`wb_status` 回执、复现步骤
 
 ## 预期更新路线
 

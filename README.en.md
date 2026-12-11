@@ -1,4 +1,4 @@
-﻿# DSH-buildwordbook
+# DSH-buildwordbook
 
 [![CI](https://github.com/Yukikaze10086/dsh-buildwordbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukikaze10086/dsh-buildwordbook/actions/workflows/ci.yml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
@@ -105,6 +105,12 @@ Or download the beta zip from the [latest release](https://github.com/Yukikaze10
 | Agents / automation | [`AGENTS.md`](AGENTS.md) · [`skills/worldbook/SKILL.md`](skills/worldbook/SKILL.md) |
 | Design and guards | [`docs/`](docs) |
 | Changelog | [`CHANGELOG.md`](CHANGELOG.md) |
+
+## Feedback and support
+
+- **GitHub Issues**: <https://github.com/Yukikaze10086/dsh-buildwordbook/issues>
+- **QQ group**: **1033522020** (search the group number in QQ; beta questions, usage, feature requests)
+- Please include: DSH version, plugin version, `wb_status` receipt, reproduction steps
 
 ## Roadmap
 
